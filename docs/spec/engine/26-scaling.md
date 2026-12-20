@@ -39,8 +39,9 @@ libraries prebuilt, and each season has a build cap.
 
 ## 3. Size check
 
-A rough estimate for stage 1: 1 000 children × 200 inputs × 20 ms is about 67 CPU-minutes, so about 5 minutes on
-16 cores. It must be measured, because turning off copy-on-write memory setup makes each fresh sandbox slower (Q-12).
+A rough estimate for stage 1: 1 000 children × 200 inputs × 20 ms is about 67 CPU-minutes, so about 5 minutes on 16
+cores. It must be measured, because turning off copy-on-write memory setup makes each fresh sandbox slower. Measuring it
+is an MVP 1 exit item (D-40).
 
 `herd` does not scale the engine. It runs between the owner's devices, next to the runtime; rumors reach the engine
 through the outcome feed.

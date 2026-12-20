@@ -1,7 +1,7 @@
 # 92 — Decisions, Open Questions and Risks
 
-**Covers:** why each non-obvious design choice was made (`D-n`), what is still open (`Q-n`), recommendations for
-MVP 1, what two design reviews found, and the risks Sporo carries.
+**Covers:** why each non-obvious design choice was made (`D-n`), the questions that were open and the decision that
+settled each (`Q-n`), what two design reviews found, and the risks Sporo carries.
 **Read when:** you are about to change a decision, or you want the reasoning a rule does not carry.
 **Owns:** `D-n`, `Q-n`. Rules live in their owning files. A new decision gets the next free number and the rules it
 changes point back to it.
@@ -10,7 +10,8 @@ changes point back to it.
 
 ## 1. Decisions
 
-D-1 to D-15 settle where the first idea and the reviewed design disagreed; the design wins.
+D-1 to D-15 settle where the first idea and the reviewed design disagreed; the design wins. D-30 to D-36 settle the
+questions that blocked MVP 0; D-37 to D-47 settle the rest.
 
 **D-1 — The body is a typed WIT interface, not `plan(input, senses) -> output` over bytes.**
 Bytes plus JSON let every candidate parse its own input and write its own output, so `1` and `1.0` compared unequal
@@ -149,34 +150,172 @@ follow demand (C# for Unity likely first). A WASM simulator adapter, determinist
 option behind the same seam. Habitats where the candidate must act inside the simulation (an evolved bot) need
 callbacks and are out of MVP 1. → `concept/10` R-CORE-18..21, `engine/25` R-SEC-09, `docs/architecture` S-3.
 
-## 2. Open questions
+**D-30 — The MVP 0 game is Legends of Code and Magic 1.2, and the baseline is its published card values (Q-1).**
+A game invented for the test has no human baseline: the person who builds the search would also tune the numbers.
+Legends of Code and Magic (LOCM) 1.2 is a small two-player card game made for AI research. Its 160 cards (116
+creatures, 24 green items, 12 red items, 8 blue items) were tuned by its designers, and those published values are the
+baseline. Nobody in this project tunes them. What follows from it:
 
-| ID | Question | Blocks |
+- **The card list is vendored** from an MIT-licensed copy (the authors' repository
+  `acatai/Strategy-Card-Game-AI-Competition`, or `gym-locm`), with the MIT copyright notice and a citation of the LOCM
+  paper. It is never copied from `CodinGame/LegendsOfCodeAndMagic`, which has no license. → `mvp0/30` R-M0-14.
+- **Genes:** the cost, attack and defense of the 116 creatures, 348 genes. Ranges are those the published creatures
+  span: cost 0 to 12, attack 0 to 12, defense 1 to 12. Items keep their published values: an item's attack and defense
+  are signed changes (a red item's are negative), so one range cannot hold a creature's numbers and an item's.
+- **`sporo0` has its own small LOCM 1.2 battle engine** and does not use `gym-locm` at run time. `gym-locm` reads the
+  global `random` in some bots, reseeds without a seed when a state is cloned, ships a wheel without the card list, and
+  takes fixed decks only through private attributes. A parity test against `gym-locm`, for developers only, checks the
+  engine. → R-M0-15.
+- **Bots:** deterministic ports of `gym-locm`'s rule-based and max-attack battle agents. No random bot and no search
+  bot. There is no draft phase: a deck is a fixed list of 30 card ids.
+- **Play styles**, set by a deck's cards (by published values, never a candidate's) and the bot that plays it: `fast`
+  (cheap creatures, the max-attack bot), `slow` (costly cards, Guard creatures and red or blue items, the rule-based
+  bot) and `combo` (green items on creatures with Lethal, Ward or Drain, the rule-based bot). → R-M0-03.
+- **`plan(input, senses)`** runs once for a candidate. Its input is the card list; its output is the card list with the
+  genes applied. A match is `simulate(tuned, pairing, match_seed) -> {winner, turns}` (`concept/10` R-CORE-14).
+
+The first plan, an invented 40-card game with a time-boxed hand-tuning step, is dropped. → `mvp0/30` R-M0-03,
+R-M0-14, R-M0-15, `concept/12` §3.
+
+**D-31 — `decks_played` is the effective number of decks under a fixed pick model (Q-2).**
+A deck's pick weight is `w = max(0, win_rate - 0.40)^2`, and `decks_played = (sum of w)^2 / (sum of w^2)` over all decks
+of the set (the inverse Simpson index). It runs from 1 to the number of decks and is never zero. One dominant deck
+lowers it sharply and a weak deck hardly counts, while `distance_from_50pct_win_rate` is linear and the same on both
+sides, so one goal is not counted twice. It uses only `+ - * /`, so no `exp` or `log` can differ between machines
+(R-QA-08). The cost is a made-up pick model with two fixed numbers. → `mvp0/30` R-M0-05.
+
+**D-32 — The score is a weighted mean of gains over the baseline; a zero baseline needs a `scale`; a `must` is a named
+check (Q-16).**
+For each `thrive` line, `n = value / baseline value`, so the baseline is exactly 1.0. The gain is `1 - n` for a `less`
+line and `n - 1` for a `more` line, and `score = sum(weight * gain) / sum(weight)`. The baseline scores 0 and higher is
+better. The sign form keeps a `less` line bounded; an inverse (`baseline / value`) grows without limit as the value
+nears zero. When the baseline's value is zero, the line must carry a `scale`, and `n = 1 + value / scale`; a zero
+baseline without a `scale` is refused. `changes_from_current_cards` is such a line. A `must` line is a named check with
+parameters, registered like a measure; free text is refused (R-LANG-04). The line `"every cost between 1 and 8"` could
+never fail, because the gene range already holds it, so the MVP 0 file gates on `cards_changed_at_most` instead. The
+baseline must pass every gate. → `engine/23` R-SEA-06, `concept/11` R-ORG-02, `concept/12` §3, `mvp0/30` R-M0-05.
+
+**D-33 — A niche is a play style's own archive and objective over whole card sets, and a run proposes one fossil
+(Q-15).**
+A candidate is always one full set of card numbers, scored once on every train match, because a game ships one set.
+Niche `s` ranks candidates by the score of D-32 with the distance line taken over the decks tagged `s`; the other lines
+cover the whole set, so a candidate that helps one style by breaking another still pays. Each niche has one pyribs
+`GridArchive` with one measure, the number of cards changed, in 10 cells, so a niche keeps its best answer for each
+size of patch. pyribs only stores: its emitters and its sampling are never used. A child enters only its own niche's
+archive, which keeps niches independent across seasons (AC-M0-09). A run proposes the one elite with the best overall
+score, so one promotion test is run, not three. The other choice, one archive of behaviour cells, would end "one archive
+per niche". → `mvp0/30` R-M0-06, R-M0-07.
+
+**D-34 — The search's details, the seed encodings and the generator are fixed (Q-17).**
+The generator is `sporo0`'s own: SHA-256 in counter mode, with integers by rejection. Python's `random.Random` promises
+the same `random()` across versions but not the same `shuffle` or `randrange`, and R-QA-08 needs 3.12 and 3.13 to
+agree. Every seed and stream key is SHA-256 over a tag and fixed-width fields. The first population is the baseline
+and mutated baselines: a random start would change every card and fail the gate of D-32. Each later season two
+children per niche are fresh mutated baselines (R-SEA-03). Parents are the top 20% of the niche's archive at the start
+of the season. A child takes each card whole from one parent. Mutation is a chance per gene, one step up or down.
+`population` is children per niche per season, and the season count is a new key, `[run] seasons`. By D-25 none of this
+binds the engine. → `mvp0/30` R-M0-06, R-M0-16, `engine/24` R-DET-02.
+
+**D-35 — The promotion test is a paired bootstrap over promotion decks of the whole score, once per promotion set
+(Q-10).**
+The paired unit is a promotion deck: the baseline and the candidate play the same seeded matches, so each deck has two
+win rates. Decks are resampled within each play style 10 000 times; each resample recomputes every `thrive` line for
+both sides and the score of D-32. The candidate passes if the 5th percentile of the score is above the minimum gain,
+0.05. One rule covers the confidence (95%, one-sided), the gain and the per-candidate line, which a sign test cannot.
+The set has 60 decks, from a power estimate: with a per-deck spread of about 0.46 in score, a true gain of 0.20 is
+found four times in five. A run proposes one candidate (D-33), so several niches cannot inflate a pass. A promotion set
+is tested once: every test is a row in a log kept in git, and a new attempt needs a newly generated set (D-4, D-23). A
+test of the test checks that candidates no better than the baseline pass no more often than the confidence allows. A
+"no" is a result: it is logged, no fossil is written, and after three attempts that changed only `seasons` or
+`population` the answer "the search did not beat the published values" is recorded as a decision, and MVP 1 then needs
+an RFC. Decks share matches, so they are not fully independent; the test of the test is the guard.
+→ `mvp0/30` R-M0-07, R-M0-11, R-M0-17, `engine/23` R-SEA-09.
+
+**D-36 — Matches run in parallel worker processes, and the run is sized for one to two hours on 8 cores.**
+A LOCM match takes about 1 to 2 ms in Python. Each match has its own seed and no state (R-M0-10), so matches are spread
+over worker processes and joined in input order; the worker count never changes a byte of any result. The train set is
+30 decks (10 per play style), every pair played 8 times, 3 480 matches for each candidate. With 20 children for each
+of 3 niches and 100 seasons, a run is at most 6 000 candidates, about 21 million matches: 6 to 12 CPU-hours, so about
+one to two hours on 8 cores. The promotion set (60 decks, every pair played 6 times, 10 620 matches) is played only by
+the baseline and the one proposed candidate, so its size costs almost nothing and D-35's power estimate stands.
+→ `mvp0/30` R-M0-04, R-M0-13.
+
+**D-37 — `grow` is a deterministic, depth-capped expansion; its math waits for a template that needs it (Q-3).**
+A grow rule `part -> [smaller parts]` picks by gene value, stops at a depth cap, and the expanded tree, written as
+canonical bytes, is part of the genome hash. The number-tuning template (D-17) has no grow rules, so the exact math is
+written with the first template that has them. The math of `field` and `trail` is written when those organs are built
+(Later). → `engine/20` §2.
+
+**D-38 — No grammar is written before the engine works (Q-4).**
+Level 1 of the language is a one-to-one surface of the TOML keys in use after MVP 1's two habitats, and it compiles to
+the same plan (R-LANG-07). → `concept/12` §5.
+
+**D-39 — A body template aims at a manifest and under 50 lines of code (Q-5).**
+`sporo template test` checks a template. The number-tuning template covers the first audience (D-17), so they write
+none; a second template waits for MVP 2. → `engine/20` §2.
+
+**D-40 — Real job and worker sizes are measured as an MVP 1 exit item (Q-12).**
+The estimate of `engine/26` §3 stays a hypothesis until then. MVP 1 measures a sandbox start, a simulator batch
+round trip and cases per second, and its defaults come from those numbers. One job stays one child (R-SCL-04).
+
+**D-41 — Prompt injection is a risk Sporo carries, not a blocker (Q-6).**
+The AI sees only made-up or redacted examples and never the promotion set, its answer is only source code for the build
+sandbox (INV-6), and every fossil waits for the owner's yes. → `engine/25`, §4.
+
+**D-42 — A lost owner key is not recovered; only the owner's key enrolls devices (Q-7).**
+A new key is a new root of trust, brought in by the offline recovery key. Fossils approved under the old key stay valid
+until their valid-until date. → `engine/25` (Later).
+
+**D-43 — Every saved real input has an end date and can be deleted by its hash; fossils hold no personal data (Q-8).**
+This is the default stance. Before the first real user, a lawyer checks deletion rules per country, and how a deletion
+request meets rows that are never edited (INV-8). → `engine/25` (Later).
+
+**D-44 — componentize-py builds are treated as not reproducible until a test shows otherwise (Q-9).**
+The test: build the same source twice in two clean microVMs and compare the hashes. Replay never rebuilds (R-DET-12),
+so the answer only limits the audit job. → `engine/24` (Python candidates, Later).
+
+**D-45 — Learner mode shows the plain word first; the reference docs show the nature word first (Q-11).**
+The parser accepts both (R-LRN-04). → `concept/14`.
+
+**D-46 — Routing stays a stretch test with a stated compute budget, and a loss is published (Q-13).**
+A small search may never beat OR-Tools on routing (P-7). Nothing is built for it before the stretch test is planned.
+
+**D-47 — The name is checked before the first release (Q-14).**
+The check covers web domains, the package registries (crates.io, PyPI, npm), the GitHub name and a trademark search by
+a lawyer. The crate and PyPI names are reserved early. → `reference/91`.
+
+## 2. Questions and how they were settled
+
+No question is open. A new question gets the next free number.
+
+| ID | Question | Settled by |
 |---|---|---|
-| **Q-1** | The card game itself: the spec gives 40 cards, attack 1–10, cost 1–8, play styles fast, slow and combo, and 10 000 bot matches per season, but no rules (turns, mana curve, how attack and cost interact, the bot policy per play style), no deck size or deck count per play style, no statement of what `plan` takes as input and returns, and no hand-tuned baseline numbers or who tunes them (§2.1). | MVP 0 step 1 |
-| **Q-2** | What `decks_played` measures without real players, and how it stays a different measure from `distance_from_50pct_win_rate` (§2.1). | MVP 0 steps 3, 4 |
-| **Q-3** | The exact math for `grow`, `field` and `trail`. | MVP 1 (`grow`), Later |
-| **Q-4** | The full grammar of the setup language. | Level 1 of the language |
-| **Q-5** | Each new kind of problem needs a body template written once, so "you do not write the program" is true only after a template exists. How small can a template be? | MVP 1 |
-| **Q-6** | Prompt injection: planted text in real data can push the AI toward bad code. Redaction, made-up examples and the owner's yes reduce it but cannot remove it. | MVP 2 |
-| **Q-7** | How to recover a lost owner key, and who may enroll devices for `herd`. | Later |
-| **Q-8** | Data deletion rules per country; needs legal advice. | Later (real users) |
-| **Q-9** | Whether componentize-py builds are reproducible. | Python candidates |
-| **Q-10** | The promotion test: sign test or bootstrap, the confidence, the minimum gain, how many inputs or matches it needs, what one paired unit is, and how several niches and repeated runs are kept from inflating a pass (§2.1). | MVP 0 step 7 |
-| **Q-11** | Whether the nature word or the plain word comes first in learner mode. | MVP 3 |
-| **Q-12** | Real sizes for jobs and workers, until measured. | MVP 1 |
-| **Q-13** | 20 programs over a few nights is a small search. Sporo may never beat OR-Tools on routing. | stretch test |
-| **Q-14** | Web domains and a legal trademark check for the name. | first release |
-| **Q-15** | What a niche holds in MVP 0. Play style tags a deck, but a candidate is one set of numbers for all cards, and a game ships one set. Either a niche scores candidates only on that style's matches (three card sets, and a rule to pick one), or niches are cells of a behaviour measure of the candidate (true MAP-Elites, one overall winner). This also decides what a pyribs archive "per niche" is: its measures, its cell count, and whether one fossil or one per niche is proposed. | MVP 0 steps 5, 7 |
-| **Q-16** | The scoring formula. How `less` and `more` lines combine into one number (sign or inverse). What a line scores when the baseline's value is zero: `changes_from_current_cards` is always zero for the baseline, so dividing by it fails. How a `must` line written as a sentence (`"every cost between 1 and 8"`) is checked: a named check, like a measure, or a small expression. That `must` line can never fail, because the gene range already holds it. | MVP 0 steps 3, 4 |
-| **Q-17** | The search's details, each of which changes the fossil. The first population (random in range, copies of the baseline, or mutated baselines). Whether some children come fresh from the seed (R-SEA-03). "Top 20%" of the archive or of the season's 20. "3% mutation" as a chance per gene or a share of genes, and the step size. How many seasons a run has, and where that number is written (the setup file has no key for it). The byte encoding of `hash(project_seed, season_no)` and of the stream derivation. The generator: Python's `random.Random` promises the same `random()` across versions but not the same `shuffle` or `randrange`, and R-QA-08 needs 3.12 and 3.13 to agree. | MVP 0 steps 5, 6 |
-| **Q-18** | Settled by D-17 (the number-tuning template) and D-29 (the owner's process, any language, one protocol). | — |
-| **Q-19** | Settled by D-18 (a game economy). | — |
-| **Q-20** | Settled by D-19 (the archive in MVP 1). | — |
+| **Q-1** | The card game itself: its rules, bots, decks, what `plan` takes and returns, and the baseline numbers. | D-30 (LOCM 1.2, its published values), D-36 (sizes) |
+| **Q-2** | What `decks_played` measures without real players, and how it stays a different measure from `distance_from_50pct_win_rate`. | D-31 |
+| **Q-3** | The exact math for `grow`, `field` and `trail`. | D-37 |
+| **Q-4** | The full grammar of the setup language. | D-38 |
+| **Q-5** | Each new kind of problem needs a body template written once. How small can a template be? | D-39, D-17 |
+| **Q-6** | Prompt injection: planted text in real data can push the AI toward bad code. | D-41 (a risk, §4) |
+| **Q-7** | How to recover a lost owner key, and who may enroll devices for `herd`. | D-42 |
+| **Q-8** | Data deletion rules per country; needs legal advice. | D-43 (a default; legal check before real users) |
+| **Q-9** | Whether componentize-py builds are reproducible. | D-44 (a default; a test before Python candidates) |
+| **Q-10** | The promotion test: the test, the confidence, the minimum gain, the set size, the paired unit, several niches and repeated runs. | D-35 |
+| **Q-11** | Whether the nature word or the plain word comes first in learner mode. | D-45 |
+| **Q-12** | Real sizes for jobs and workers, until measured. | D-40 |
+| **Q-13** | 20 programs over a few nights is a small search. Sporo may never beat OR-Tools on routing. | D-46 |
+| **Q-14** | Web domains and a legal trademark check for the name. | D-47 (a check before the first release) |
+| **Q-15** | What a niche holds in MVP 0, what a pyribs archive per niche is, and whether one fossil or one per niche is proposed. | D-33 |
+| **Q-16** | The scoring formula: how `less` and `more` lines combine, a baseline value of zero, and how a `must` line is checked. | D-32 |
+| **Q-17** | The search's details: the first population, fresh children, "top 20%", the mutation, the season count, the seed encodings and the generator. | D-34 |
+| **Q-18** | Where the simulator runs, in which languages, and whether a template is needed for number tuning. | D-17 (the number-tuning template) and D-29 (the owner's process, any language, one protocol) |
+| **Q-19** | MVP 1's second test habitat. | D-18 (a game economy) |
+| **Q-20** | Whether `niches` is in MVP 1. | D-19 (the archive in MVP 1) |
 
-### 2.1 Options for the MVP 0 blockers
+### 2.1 Options weighed for the MVP 0 blockers (kept for the reasoning)
 
-These are options, not decisions. Each is settled as a `D-n` before its slice (`docs/plan/mvp-plan.md` §1).
+These were the options. The choices are D-30 (Q-1), D-31 (Q-2) and D-35 (Q-10). For Q-1 none of the three rows was
+taken as written: the third (an existing open card game) came closest, with LOCM answering its two objections, since
+the card list is MIT-licensed and the battle rules are small.
 
 **Q-1, the baseline.** The test means nothing if the baseline is weak, and the person who builds the search also
 tunes the baseline.
@@ -187,8 +326,7 @@ tunes the baseline.
 | Start from balanced numbers and break a few cards on purpose | the true answer is known, so a win is easy to check | it tests repair of a known fault, not "beat a human" |
 | Take the rules and numbers of an existing open card game | a real human baseline | licence, and far more rules than a small simulator needs |
 
-Also open under Q-1: the cost of the simulator. 10 000 matches for each of 20 candidates each season, in plain Python,
-sets how many seasons a run can afford.
+Also weighed under Q-1: the cost of the simulator, which sets how many seasons a run can afford (D-36).
 
 **Q-2, `decks_played`.**
 
@@ -219,8 +357,8 @@ Points either choice must settle:
   generated.
 - **A check of the test itself:** a candidate no better than the baseline passes no more often than the confidence
   allows, over many seeds (alongside AC-M0-11).
-- **A "no" is a result.** MVP 0 asks whether the search can win. AC-M0-14 only describes a win; what is recorded and
-  what happens next if the search loses is not written.
+- **A "no" is a result.** MVP 0 asks whether the search can win. What is recorded and what happens next if the search
+  loses is in D-35.
 
 ### 2.2 MVP 1 choices (kept for the reasoning)
 
@@ -282,3 +420,9 @@ review and settled as a game economy (D-18): data cleaning serves no first-row a
 | **Privacy:** sleep replays real user inputs. | redaction, encryption at rest, end dates. |
 | **Too many organs at once.** | a small core first (`seed`, `habitat`, `thrive`, `pain`, `fossil`), one organ per MVP step (P-2). |
 | **CPU types:** the same answers on another CPU type are expected, not promised. | checked by replay (P-4). |
+| **The LOCM card list's license:** the vendored list is MIT-licensed, but no statement covers the card names and texts on their own. | vendored only from an MIT-licensed copy, with its copyright notice and a citation of the paper (D-30, R-M0-14); the genes touch only numbers; if the authors object, the names and texts can be replaced by ids without changing a result. |
+| **The published values were tuned for another game:** LOCM is balanced for a draft and for many kinds of player, not for three fixed-deck styles played by two bots. | the claim is kept small: a win shows the search beats the published values in this habitat, on decks it never saw, not that LOCM is badly balanced (P-4, P-7). |
+| **`sporo0`'s LOCM engine may differ from the real game.** | a parity test against `gym-locm` (R-M0-15); the baseline and every candidate go through the same engine, so the comparison stays fair even where a rule differs. |
+| **The parity test depends on a package Sporo does not control:** `gym-locm` may stop installing on a new Python. | it is a developer-only check on one pinned Python version, never needed at run time (D-30). |
+| **Promotion decks are not independent:** they share matches, so the bootstrap may be too sure. | the test of the test over many seeds (AC-M0-20); one test per promotion set (D-35). |
+| **Prompt injection:** planted text in real data can push the AI toward bad code. | redaction, made-up examples, no promotion data in prompts, the build sandbox, the owner's yes (D-41); never fully solved. |

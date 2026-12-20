@@ -16,10 +16,16 @@ These apply to all code in the repo. MVP 0 is Python; the Rust rules are added w
 - **CC-DET-01** Never use the global `random` module, `numpy.random` without a seed, `time`, `uuid4` or `hash()` of a
   `str` in anything that affects a result. Every generator is built from a seed passed in by the caller (R-DET-03).
 - **CC-DET-02** Seeds are derived, never invented: `season_seed = hash(project_seed, season_no)`, and a stream per
-  (season seed, purpose, niche, child number). Derive with SHA-256 over a fixed byte encoding (R-DET-02).
+  (season seed, purpose, niche, child number). Derive with SHA-256 over the byte encodings of `mvp0/30` R-M0-16, and
+  draw only from the generator in `sporo0/streams.py`: never `random.Random` or `numpy.random`, even with a seed,
+  because their numbers may change between versions (R-DET-02, R-QA-08).
 - **CC-DET-03** Iterate in a defined order: sort dict keys and file names before using them to make a choice.
 - **CC-DET-04** Write files that are compared or committed (fossils, inputs, saved scores) in a fixed key order, so the
   same value is the same bytes.
+- **CC-DET-05** Scores use plain Python floats with `+ - * /` only, summed in a fixed order. No `numpy` sum and no
+  `math` function such as `exp` or `log` in anything that reaches a score (`mvp0/30` R-M0-05).
+- **CC-DET-06** Work done in worker processes is joined in input order, and the worker count never reaches a result
+  or a file (`mvp0/30` R-M0-13).
 
 ## Data (INV-2)
 

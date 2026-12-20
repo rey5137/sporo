@@ -77,28 +77,29 @@ MVP 0 file:
 name = "CardGame"
 input = "decks"
 simulate = "bot_matches"
-matches_per_season = 10000
+matches_per_season = 3480  # the size of the train set; every candidate plays all of it
 
 [seed]
 name = "Cards"
 genes = [
-  { name = "attack", each = "card", min = 1, max = 10 },
-  { name = "cost",   each = "card", min = 1, max = 8 },
+  { name = "cost",    each = "creature", min = 0, max = 12 },
+  { name = "attack",  each = "creature", min = 0, max = 12 },
+  { name = "defense", each = "creature", min = 1, max = 12 },
 ]
 
 [thrive]
-must = ["every cost between 1 and 8"]
+must = [{ check = "cards_changed_at_most", value = 40 }]
 less = [
   { measure = "distance_from_50pct_win_rate", weight = 10 },
-  { measure = "changes_from_current_cards",  weight = 1 },
+  { measure = "changes_from_current_cards",  weight = 1, scale = 40 },
 ]
 more = [{ measure = "decks_played", weight = 2 }]
-population = 20
+population = 20            # children for each niche in each season
 baseline = "examples/baseline_cards.toml"
 
 [breed]
 parents_top_pct = 20
-mutate_pct = 3
+mutate_pct = 1             # a chance for each gene
 mix_from_parents = 2
 
 [niches]
@@ -106,6 +107,7 @@ by = "play_style"          # fast, slow, combo
 
 [run]
 project_seed = 42
+seasons = 100
 mode = "fast"              # fast = seasons back-to-back on saved data
 
 [fossil]
@@ -113,15 +115,26 @@ every = "patch"
 ```
 
 **R-LANG-03** `MVP0` Tables map one to one onto the parts of §1: `[habitat]`, `[seed]`, `[thrive]`, `[breed]`, one
-table per optional organ, `[fossil]`, plus `[run]` for the project seed and the mode.
+table per optional organ, `[fossil]`, plus `[run]` for the project seed, the season count and the mode.
 
 **R-LANG-04** `MVP0` The reader accepts only the tables and keys the current MVP uses. An unknown table or key is an
 error, never ignored (P-2); so is a missing key or a value of the wrong type. In MVP 0 the accepted set is exactly the
 file above, and the error names the table and the key: the standard TOML reader gives no line numbers
-(`docs/code-conventions.md` CC-PY-03). From MVP 1 the error names the line.
+(`docs/code-conventions.md` CC-PY-03). From MVP 1 the error names the line. `matches_per_season` is the number of
+matches in the train set; a file whose number differs from the set on disk is refused.
 
-**R-LANG-05** `MVP0` A gene is `{ name, each, min, max }`: an integer per `each` item (a card), bounds inclusive.
-Choice genes (`{ name, from = [...] }`), lists and grow rules come with the parameter road in MVP 1.
+**R-LANG-05** `MVP0` A gene is `{ name, each, min, max }`: an integer per `each` item, bounds inclusive. In MVP 0 the
+only item kind is `creature`, and the gene names are `cost`, `attack` and `defense` (D-30). A baseline value outside
+its gene's range is refused. Choice genes (`{ name, from = [...] }`), lists and grow rules come with the parameter road
+in MVP 1.
+
+**R-LANG-08** `MVP0` A `must` line is a named check with its parameters, `{ check = "<name>", ... }`, registered like a
+measure. A sentence is refused: nothing in a setup file is guessed at (D-32). MVP 0 knows one check,
+`cards_changed_at_most` with `value`.
+
+**R-LANG-09** `MVP0` A `less` or `more` line is `{ measure, weight }`, with an optional `scale`. `scale` is the size of
+one unit of a measure whose baseline value is zero. It is required when the baseline's value is zero and refused with
+an error naming the line otherwise (D-32, `engine/23` R-SEA-06).
 
 ## 4. Errors
 
@@ -135,5 +148,5 @@ the language changes no stored result (P-5).
 
 ## 5. Open
 
-The full grammar of the language is not written yet (Q-4). It is designed after the engine works, from the TOML keys
-people actually use.
+The full grammar of the language is not written yet. It is designed after the engine works, from the TOML keys
+people actually use: Level 1 is a one-to-one surface of those keys (D-38).

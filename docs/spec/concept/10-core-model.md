@@ -147,7 +147,7 @@ the candidate, turns measures into scores (`engine/23` R-SEA-06). The baseline g
 same measures (P-3).
 
 ```
-# The shape, not a signature (the protocol is R-CORE-18; MVP 0's follows Q-1).
+# The shape, not a signature (the protocol is R-CORE-18; MVP 0's is `mvp0/30` R-M0-03).
 simulate(tuned, input, seed) -> result
   tuned    the game's numbers with one candidate's genes applied
   input    one saved case: two decks, or one run's scenario

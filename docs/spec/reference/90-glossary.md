@@ -11,7 +11,7 @@
 | Word | Meaning | Owner |
 |---|---|---|
 | App built on Sporo | a product a developer makes for people who cannot code (a café, a shop); its developer is the owner | `SPEC.md` §0 |
-| Baseline | the ordinary way a habitat must beat (hand-tuned numbers, a solver, default settings); scores are divided by its value | `concept/11` §3 |
+| Baseline | the ordinary way a habitat must beat (a game's published or hand-tuned numbers, a solver, default settings); scores are divided by its value | `concept/11` §3 |
 | Blob store | files named by the SHA-256 of their bytes | `engine/21` |
 | Body | the program built from the genes: a Python function in MVP 0, a WASM component from MVP 1 | `concept/10` R-CORE-01 |
 | Body template | the program skeleton for one kind of problem, with a manifest of the genes it reads | `engine/20` §2 |
@@ -33,8 +33,9 @@
 | Organ | one nature idea as a part of the life loop, plugged in at fixed points | `concept/11` |
 | Owner | the developer who writes the setup file and the habitat's simulator, reads `why` and `diff`, and signs approvals; first of all a game designer who can code. Never someone who cannot code: they use an app built on Sporo | `SPEC.md` §0 |
 | Plug point | one of the seven places an organ may change the engine | `engine/20` R-ARC-05 |
+| Promotion log | MVP 0's list of every promotion test, kept in git; a promotion set is tested once | `mvp0/30` R-M0-17 |
 | Promotion set | inputs used only to decide a fossil, never by the search | INV-2 |
-| Promotion test | a paired statistical test of a candidate against the baseline (and the live fossil) on the promotion set | `engine/23` R-SEA-09 |
+| Promotion test | a paired statistical test (a bootstrap of the score, D-35) of a candidate against the baseline (and the live fossil) on the promotion set | `engine/23` R-SEA-09 |
 | Season | one test round over a fixed set of saved inputs | `concept/10` R-CORE-04 |
 | Season seed | `hash(project_seed, season_no)`, the root of every random choice in a season | `engine/24` R-DET-02 |
 | Simulator | the owner's headless code that plays one saved case from its seed and returns the raw result; for a game, the rules and the bots | `concept/10` §6 |

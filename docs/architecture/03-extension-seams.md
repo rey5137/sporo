@@ -327,9 +327,9 @@ engine to the same outputs.
 
 ### 6.9 S-9: the judge's policies
 
-Four open questions (Q-10, Q-15, Q-16, Q-17) and Q-2 are about *which* formula, scheme or test. None is about
-structure. Each becomes a value in the plan, read by the pure judge library or the archive, and versioned by
-`judge_version` or `derivation`.
+Four questions (Q-10, Q-15, Q-16, Q-17) and Q-2 were about *which* formula, scheme or test. None was about structure,
+and MVP 0's answers are D-31 to D-35. Each becomes a value in the plan, read by the pure judge library or the archive,
+and versioned by `judge_version` or `derivation`.
 
 | Open point | Seam | What the plan holds | Both answers fit because |
 |---|---|---|---|

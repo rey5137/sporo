@@ -282,11 +282,11 @@ table shows where each of its modules lands later, so a lesson learned in Python
 | `sim.py` | the simulator of a habitat | the owner's side of `Simulator` (§6.3) | one call, one case, its own seed (R-M0-10 → R-CORE-14..16) | the built-in game |
 | `body.py` | genes → body, `plan(input, senses)` | a template + `sporo-grow` | "the body is steered only by genes, input and senses" | a Python function; no grow step |
 | the input generator and two loaders | input sets and the split | `BlobStore` inputs + `PromotionCap` | the wall as a thing code cannot do, not a habit (AC-M0-05, AC-M0-16) | folders as the wall |
-| `judge.py` | gates, measures, normalization, paired test | `sporo-judge` | the formula and the test as the decisions settle them (Q-16, Q-10) | one process |
+| `judge.py` | gates, measures, normalization, paired test | `sporo-judge` | the formula and the test as the decisions settle them (D-32, D-35) | one process |
 | `search.py` | season loop, streams, breed, archive | `sporo-engine` + `breed` in `sporo-organs` + `Archive` | the derivation tree (§7.1); logical indices; per-niche independence (AC-M0-09) | pyribs; an in-memory loop |
 | `fossil.py` | the fossil file | the fossil format in `sporo-core` | fixed key order; ids from logical values; no time, host or path (R-M0-08) | everything inline in one file |
 | `cli.py` | `run`, `why`, `diff` | `sporo` | the commands and what they answer | — |
-| `tests/` | AC-M0-01..16 | the fitness functions of §13 | twice-equal in separate processes; the wall test; no loosening (R-QA-02..05) | — |
+| `tests/` | AC-M0-01..22 | the fitness functions of §13 | twice-equal in separate processes; the wall test; no loosening (R-QA-02..05) | — |
 
 What MVP 0 teaches the engine, in order of weight: whether the search wins at all (D-14); the answers to Q-10, Q-15,
 Q-16 and Q-17, which become configuration of §6 seams rather than engine code; and how slow a simulator can be before

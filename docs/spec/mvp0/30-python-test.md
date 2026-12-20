@@ -10,8 +10,8 @@ general rules, and the acceptance criteria each step must meet.
 ## 1. The question
 
 MVP 0 is a small Python test. It answers one question before any time goes into the Rust engine: can the search beat a
-human on a real problem? The problem is card-game balance (`concept/13` §2); the baseline is hand-tuned card numbers
-(P-3, D-13).
+human on a real problem? The problem is card-game balance (`concept/13` §2). The game is Legends of Code and Magic
+(LOCM) 1.2, and the baseline is its published card values, tuned by its designers (P-3, D-13, D-30).
 
 The problem is the first audience's own (`SPEC.md` §0): a designer who tunes card numbers by hand. MVP 0 does not serve
 that designer yet, because the game is built in. Its simulator is the first example of the habitat contract
@@ -27,28 +27,32 @@ database and no organ beyond `thrive`, `breed` and `niches` (P-2).
 
 ```
 mvp0/
-  pyproject.toml         # Python 3.12+, pyribs, tomli-w
+  pyproject.toml         # Python 3.12+, pyribs, tomli-w; exact versions pinned
   sporo0/
     config.py            # reads the TOML setup file
-    sim.py               # the habitat: bot matches with a fixed seed
+    streams.py           # seeds, stream keys and the generator (R-M0-16)
+    sim.py               # the habitat: LOCM 1.2 bot matches with a fixed seed
     body.py              # plan(input, senses) for card-game balance
-    judge.py             # gates, normalized scores, baseline, paired test
+    judge.py             # gates, scores against the baseline, paired test
     search.py            # seasons, breed, mutate, pyribs archive per niche
     fossil.py            # writes and reads fossil TOML files
     cli.py               # sporo0 run | why | diff
+    locm/                # the vendored LOCM card list and its license (R-M0-14)
   examples/
     cardgame.toml        # the setup file
-    baseline_cards.toml  # the hand-tuned numbers
+    baseline_cards.toml  # the published creature values
   data/
     train/               # inputs the search may use
     promotion/           # inputs used only to decide a fossil
   fossils/               # one TOML file per fossil, kept in git
+    promotion_tests.toml # the log of every promotion test (R-M0-17)
   runs/                  # scratch runs, ignored by git
   tests/
 ```
 
 The input generator and the two loaders of step 2 get their own module under `sporo0/`, named when that slice is
-planned.
+planned. `pyribs` and `numpy` are pinned to exact versions, because a fossil must be the same bytes on every runner
+(R-QA-08).
 
 ## 3. Steps
 
@@ -56,53 +60,157 @@ planned.
 dataclasses. It accepts only the tables and keys of `concept/12` §3. An unknown table or key, a missing key or a value
 of the wrong type is refused with an error naming the table and the key (R-LANG-04).
 
-**R-M0-03** `MVP0` **Step 1, simulator.** Bot matches take card numbers and two decks and return win rates. Decks are
-tagged by play style (fast, slow, combo), which is the niche. Every random choice comes from a generator made only from
-the given seed. `body.plan(input, senses)` applies the genes to the card list. The game's rules, the hand-tuned
-baseline numbers, and what `plan` takes as input and returns are open (Q-1).
+**R-M0-03** `MVP0` **Step 1, simulator.** The game is the battle phase of Legends of Code and Magic (LOCM) 1.2, as its
+published rules state (D-30): 30 health, a 30-card deck, 4 cards in hand for the first player and 5 for the second,
+mana that grows by one a turn up to 12, at most 6 creatures on a board and 8 cards in hand, the six abilities
+(Breakthrough, Charge, Drain, Guard, Lethal, Ward), green, red and blue items, and runes. There is no draft phase. One
+match takes the tuned card list, two decks, which deck plays first and a match seed, and returns the winner and the
+number of turns. The match seed only shuffles the two decks; a bot makes no random choice. `body.plan(input, senses)`
+runs once for a candidate: its input is the card list, and its output is the card list with the genes applied (the
+cost, attack and defense of each creature; items are unchanged).
 
-**R-M0-04** `MVP0` **Step 2, inputs.** Sets of decks and match pairings are generated from a fixed seed. Most go to
-`data/train/`, some to `data/promotion/`. The two sets share no deck and no pairing. The search's loader can open only
-`train`, and no module the search imports reads `promotion` (INV-2).
+A deck is a list of 30 card ids, at most two of one card, tagged with a play style, which is the niche. The style is
+set from the published card values, never from a candidate's, so a deck is the same deck for every candidate:
+
+| Play style | The deck holds | Bot |
+|---|---|---|
+| `fast` | only creatures, at least 22 of them with a published cost of 3 or less | max-attack |
+| `slow` | at least 14 cards with a published cost of 5 or more, at least 6 creatures with Guard, at least 4 red or blue items | rule-based |
+| `combo` | exactly 10 green items and 20 creatures, at least 10 of them with Lethal, Ward or Drain | rule-based |
+
+The two bots are deterministic ports of `gym-locm`'s max-attack and rule-based battle agents. Where a bot finds two
+equal choices, it takes the one with the lower card id, then the lower place in hand or on the board.
+
+**R-M0-04** `MVP0` **Step 2, inputs.** Sets of decks and match pairings are generated from fixed seeds, one seed for
+each set. The train set has 30 decks, 10 for each play style; every pair of decks plays 8 matches, 4 with each deck
+first: 435 pairs, 3 480 matches, which is `matches_per_season`. The promotion set has 60 decks, 20 for each play style;
+every pair plays 6 matches, 3 with each deck first: 1 770 pairs, 10 620 matches (D-35, D-36). The two sets share no
+deck and no pairing. The search's loader can open only `train`, and no module the search imports reads `promotion`
+(INV-2).
 
 **R-M0-10** `MVP0` **One seed per match.** Each pairing in an input file carries its own match seed, and a match's
 random choices come only from that seed. So every candidate and the baseline play the same matches: the baseline can be
 scored once (R-M0-05), an elite's score does not change from season to season, and the paired test compares like with
 like (R-M0-07). The season seed feeds the search only, never the simulator.
 
-**R-M0-05** `MVP0` **Steps 3 and 4, baseline and judge.** The hand-tuned card numbers are scored once on both sets and
-the result is saved. The judge checks the `must` lines first; a candidate that fails one is out, never scored low
-(INV-3). Then each `thrive` line (`distance_from_50pct_win_rate`, `changes_from_current_cards`, `decks_played`) is
-divided by the baseline's value, weighted and summed (R-SEA-06). The search divides by the baseline's train values
-only; the baseline's promotion values are read only by the promotion test. What `decks_played` measures without real
-players is open (Q-2). The formula itself has open points (Q-16): how `less` and `more` lines combine into one number, a
-baseline value of zero (`changes_from_current_cards` is always zero for the baseline), and how a `must` line written as
-a sentence is checked.
+**R-M0-05** `MVP0` **Steps 3 and 4, baseline and judge.** The baseline (the published creature values) is scored once
+on both sets and the result is saved. The search uses the baseline's train values only; its promotion values are read
+only by the promotion test. The judge checks the `must` lines first; a candidate that fails one is out, never scored
+low (INV-3). A `must` line is a named check with parameters (`concept/12` R-LANG-08). `cards_changed_at_most` fails a
+candidate when more than `value` cards differ from the baseline in any gene. The baseline must pass every `must` line,
+or the run is refused.
 
-**R-M0-06** `MVP0` **Steps 5 and 6, search and fast mode.** For each season, `season_seed = sha256(project_seed,
-season_no)`. One seeded pyribs archive per niche. Parents from the top 20%, genes mixed from two parents, 3% mutation,
-population 20. Every random choice comes from a stream made from the season seed, the purpose, the niche and the child
-number (`engine/24` R-DET-02). Fast mode runs many seasons back-to-back on the train data; `sporo0 run` starts it. Open
-before this step is built: what a niche holds when the candidate is one set of card numbers (Q-15), and the search's
-details: the first population, what "top 20%" and "3% mutation" mean exactly, the number of seasons, and the byte
-encoding of the seed derivation (Q-17).
+The measures, each over the decks of one set (D-31, D-32):
 
-**R-M0-07** `MVP0` **Step 7, promotion test.** For the best of each niche, compare it with the baseline input by input
-on the promotion set, using a paired sign test or bootstrap with a set confidence and a minimum gain (R-SEA-09). The
-choice, the confidence, the minimum gain and the set size are recorded as a decision before the slice is built (Q-10).
+- `distance_from_50pct_win_rate`: the mean over decks of `|win_rate - 0.5|`. A deck's win rate is its wins divided by
+  its matches, both whole numbers.
+- `changes_from_current_cards`: the sum over creatures of `|cost change| + |attack change| + |defense change|` from
+  the baseline. It is one number for a candidate, and zero for the baseline.
+- `decks_played`: with `w = max(0, win_rate - 0.40)^2` for each deck, `(sum of w)^2 / (sum of w^2)`.
 
-**R-M0-11** `MVP0` **The promotion set is used once per run.** The promotion test runs after the last season of a
+The score (R-SEA-06, D-32): for each `thrive` line, `n = value / baseline value`; where the baseline's value is zero,
+`n = 1 + value / scale`. The gain is `1 - n` for a `less` line and `n - 1` for a `more` line.
+`score = sum(weight * gain) / sum(weight)`. The baseline scores 0, and higher is better. All of it is plain Python
+float arithmetic with `+ - * /` only, summed in a fixed order (decks by id, creatures by id, lines in file order); no
+`numpy` sum and no `math` function that may differ between machines (R-QA-08).
+
+**R-M0-06** `MVP0` **Steps 5 and 6, search and fast mode.** Fast mode runs `[run] seasons` seasons back-to-back on the
+train data; `sporo0 run` starts it. Every random choice comes from a stream of R-M0-16 (D-33, D-34).
+
+- **A candidate** is one full set of creature numbers. It is scored once on every train match. A genome already scored
+  in this run is not played again (INV-8).
+- **A niche** is one play style. Its score is the score of R-M0-05 with `distance_from_50pct_win_rate` taken over the
+  decks tagged with that style; the other lines cover the whole train set. The overall score takes the distance over
+  all decks.
+- **One pyribs `GridArchive` per niche,** with one measure, the number of cards changed from the baseline (0 to 40),
+  in 10 cells: `cell = min(cards_changed // 4, 9)`. A candidate takes a cell if the cell is empty, if its niche score
+  is higher, or if the scores are equal and its genome hash is smaller. pyribs only stores: no emitter and no pyribs
+  sampling is used. A child is offered only to the archive of its own niche.
+- **`population`** is the number of children for each niche in each season (20).
+- **Season 0:** child 0 of each niche is the baseline; children 1 to 19 are mutated copies of the baseline.
+- **Later seasons:** children 0 to 17 are bred; children 18 and 19 are fresh mutated copies of the baseline (R-SEA-03).
+- **Parents:** the niche's elites at the start of the season, ordered by niche score from the highest, then by genome
+  hash from the smallest. The first `ceil(parents_top_pct% of the elites)`, and at least 2, may be parents. Two
+  different parents are drawn evenly from them; if the archive holds one elite, it is both.
+- **Mixing:** for each creature in id order, one draw picks the parent that gives all three of its genes.
+- **Mutation:** for each gene (creatures in id order; cost, attack, defense), a change happens with a chance of
+  `mutate_pct` in 100. A change is one step up or down, picked by one more draw; a step that would leave the gene's
+  range goes the other way. If no gene changed, one gene is picked evenly and changed.
+- **The proposal:** after the last season, the elite with the highest overall score over all three archives, ties to
+  the smaller genome hash, is the run's one candidate for the promotion test.
+
+**R-M0-07** `MVP0` **Step 7, promotion test.** The test is a paired bootstrap over promotion decks (D-35, R-SEA-09).
+The baseline and the run's one candidate (R-M0-06) play every promotion match, so each deck has two win rates. Then,
+10 000 times: for each play style in name order, draw as many decks as the style has, with replacement, from the
+promotion stream (R-M0-16); on the drawn decks compute every `thrive` line for both sides and the candidate's score
+(R-M0-05), dividing by the drawn baseline's values. `changes_from_current_cards` is the candidate's one number in
+every draw. Sort the 10 000 scores from the lowest. The candidate passes if the score at index 500, counted from 0, is
+above the minimum gain, 0.05. That is 95% confidence, one-sided. The resample count, the index and the minimum gain
+are fixed in `judge.py`, not in the setup file, and are written to the log and the fossil.
+
+**R-M0-11** `MVP0` **The promotion set is used once.** The promotion test runs after the last season of a
 `sporo0 run`, never during the search, and nothing it reads or returns reaches a later season (INV-2, D-4). Any random
-choice the test makes (a bootstrap's resampling) comes from a stream made from the project seed (R-DET-02).
+choice the test makes comes from a stream made from the project seed (R-DET-02). A promotion set is tested once in its
+life: a second test of the same set is refused unless it is the same run again (R-M0-17).
 
 **R-M0-08** `MVP0` **Step 8, fossil.** On a pass, write `fossils/<name>.toml`: genes, scores, baseline scores, the
-promotion test's result, project seed, season number, season seed, niche, parents, the SHA-256 of the setup file, of
-the baseline file and of each input set (R-DET-01), and the versions of `sporo0` and its libraries. The file is written
-in a fixed key order so the same fossil is the same bytes. The name and the content come only from those values: no
-date, time, host name or path (INV-1). `sporo0` writes the file; a person commits it (R-REL-07).
+promotion test's result and settings, project seed, the season count, the season number and season seed of the
+winner's birth, the niche it was born in, parents, the SHA-256 of the setup file, of the baseline file, of the card
+list and of each input set (R-DET-01), and the versions of `sporo0` and its libraries. The file is written in a fixed
+key order so the same fossil is the same bytes. The name and the content come only from those values: no date, time,
+host name, path or worker count (INV-1). `sporo0` writes the file; a person commits it (R-REL-07).
 
 **R-M0-09** `MVP0` **Step 9, `why` and `diff`.** `sporo0 why` shows which genes changed from the parents and from the
 baseline. `sporo0 diff` shows how win rates and scores changed between two fossils.
+
+**R-M0-13** `MVP0` **Matches run in parallel, and the worker count changes nothing.** `sporo0 run --workers <n>` spreads
+matches over `n` worker processes (default: the machine's core count). A worker gets the tuned card list and a slice
+of pairings, and returns one result for each pairing; it keeps no state from one match to the next (R-M0-10). Results
+are joined in the order of the input file, and wins are counted as whole numbers. Archives, saved scores, the log and
+the fossil are the same bytes for any worker count, and no file records the count (INV-1, D-36).
+
+**R-M0-14** `MVP0` **The card list is vendored with its license.** `sporo0/locm/` holds the LOCM 1.2 card list
+(`cardlist.txt`, 160 cards, unchanged), the MIT license of the copy it came from with its copyright notice, and a
+short source note: the repository and commit it was taken from, and the citation of the LOCM paper. The list comes
+only from an MIT-licensed copy (the authors' `acatai/Strategy-Card-Game-AI-Competition`, or `gym-locm`), never from
+`CodinGame/LegendsOfCodeAndMagic`, which has no license (D-30). The repo's `NOTICE` file names the list and its
+license, and the package ships the three files. `examples/baseline_cards.toml` holds the published cost, attack and
+defense of the 116 creatures, written from the list. This is part of the first slice (`docs/plan/mvp-plan.md` §1).
+
+**R-M0-15** `MVP0` **`sporo0` has its own battle engine, checked against `gym-locm`.** `sim.py` implements the game and
+the two bots itself; `gym-locm` is never imported at run time (D-30). A parity test, for developers only, plays the
+same matches on both: the same decks given in the same draw order (no shuffle), the same bots and the same first
+player must give the same winner, the same number of turns and the same final health of both players. Its match list
+covers each ability, each kind of item and both bots. `gym-locm` is an optional test dependency at a pinned version;
+the test is skipped where it is not installed, and CI runs it in one job on one Python version.
+
+**R-M0-16** `MVP0` **Seeds, streams and the generator** (R-DET-02, D-34). Every key is SHA-256 over a tag (ASCII, ending
+in one zero byte) followed by fixed-width fields. `u32be` and `u64be` are unsigned big-endian integers; a name is one
+length byte followed by its UTF-8 bytes. The project seed is a whole number from 0 to 2^64 - 1.
+
+| Key | Bytes hashed |
+|---|---|
+| season seed | `"sporo0/season/v1\0"`, `u64be(project_seed)`, `u32be(season_no)` |
+| stream key | `"sporo0/stream/v1\0"`, season seed (32 bytes), name(purpose), name(niche), `u32be(child_no)` |
+| match key | `"sporo0/match/v1\0"`, `u64be(match_seed)` |
+| promotion key | `"sporo0/promotion/v1\0"`, `u64be(project_seed)` |
+| genome hash | `"sporo0/genome/v1\0"`, then for each creature in id order: cost, attack, defense, one byte each (348 bytes) |
+
+The purposes are `fresh`, `parents`, `mix` and `mutate`. A stream is made from a key: block `i`, counted from 0, is
+SHA-256 of the key followed by `u64be(i)`, and gives four `u64be` numbers in order. `below(n)` draws a number `x` and
+draws again while `x >= 2^64 - (2^64 mod n)`, then returns `x mod n`. A shuffle is Fisher–Yates from the last place
+down, with `j = below(i + 1)`. The generator gives no floats. Python's `random` and `numpy.random` are never used,
+because they do not promise the same numbers on every version (R-QA-08).
+
+**R-M0-17** `MVP0` **The promotion log, and a "no".** `fossils/promotion_tests.toml` has one row for every promotion
+test, in order: the SHA-256 of the promotion set, the train set, the setup file, the baseline file and the card list,
+the project seed, the season count, the candidate's genome hash, the test's settings, the score at the tested index,
+the score on the whole set, and the verdict. It holds no date, and only totals leave the promotion set (INV-2). Before
+a test, `sporo0 run` reads the log. If the promotion set already has a row, the test runs only when every other field
+of this run matches that row, and it must give the same row again; otherwise the run is refused, naming the set. A new
+attempt needs a newly generated promotion set. On a fail the row is written, no fossil is written, and the command
+says so. After three failed attempts that changed only `seasons` or `population`, the answer is recorded as a decision
+and MVP 0 ends with a "no" (D-35). Tests use small fixture sets and their own log, never the real ones.
 
 ## 4. Acceptance criteria
 
@@ -113,7 +221,7 @@ baseline. `sporo0 diff` shows how win rates and scores changed between two fossi
 | **AC-M0-03** | setup | `examples/cardgame.toml` round-trips into the dataclasses; an unknown table or key, a missing key, a wrong type and a missing baseline are each refused naming the table and key. |
 | **AC-M0-04** | 2 | Regenerating the inputs with the same seed gives byte-identical files. |
 | **AC-M0-05** | 2 | The search's loader refuses `data/promotion/`. |
-| **AC-M0-06** | 3, 4 | The baseline scores exactly 1.0 per `thrive` line against itself (a line whose baseline value is zero as Q-16 settles); saved baseline scores reload equal. |
+| **AC-M0-06** | 3, 4 | The baseline's `n` is exactly 1.0 for every `thrive` line and its score is exactly 0, on a line with a zero baseline value too; a zero baseline value without a `scale` is refused; saved baseline scores reload equal. |
 | **AC-M0-07** | 4 | A candidate failing a `must` line is dropped, not ranked. |
 | **AC-M0-08** | 5 | Two runs with the same seed, in two separate processes with different `PYTHONHASHSEED` values, give identical archives after N seasons. |
 | **AC-M0-09** | 5 | Changing one niche's stream does not change another niche's children. |
@@ -121,9 +229,15 @@ baseline. `sporo0 diff` shows how win rates and scores changed between two fossi
 | **AC-M0-11** | 7 | A known-better candidate passes; the baseline against itself fails; a gain under the minimum fails. |
 | **AC-M0-12** | 8 | A fossil written then read is equal; a fossil replays to the same scores from its genes and the inputs its hashes name; a changed input file is refused; the file holds no date, time, host name or path. |
 | **AC-M0-13** | 9 | `why` and `diff` give the expected output on two fixture fossils. |
-| **AC-M0-14** | exit | A fossil from `sporo0 run` beats the hand-tuned numbers on the promotion set with the paired test, and a second run with the same seed makes the same fossil, byte for byte. |
+| **AC-M0-14** | exit | A fossil from `sporo0 run` beats the published card values on the promotion set with the paired test, and a second run with the same seed makes the same fossil, byte for byte. If the test fails, the exit is the recorded "no" of R-M0-17: the same log row from a second run with the same seed, and no fossil. |
 | **AC-M0-15** | 2 | No deck, pairing or match seed appears in both `data/train/` and `data/promotion/`. |
 | **AC-M0-16** | 5 | A search run completes with `data/promotion/` removed, and gives the same archives as with it present. |
+| **AC-M0-17** | 1, 5 | A run with 1 worker and a run with 4 workers give byte-identical archives, saved scores and fossil (R-M0-13). |
+| **AC-M0-18** | 1 | The parity test of R-M0-15 passes against the pinned `gym-locm` on its stated match list. |
+| **AC-M0-19** | 1 | The vendored card list has 160 cards and its license and source note beside it; `examples/baseline_cards.toml` equals the list's creature values; every baseline value is inside its gene's range (R-M0-14). |
+| **AC-M0-20** | 7 | A candidate as strong as the baseline (the baseline's own numbers played on other match seeds), tested with a minimum gain of 0, passes on at most 18 of 200 input seeds; the test states its seeds and set size (R-QA-04). |
+| **AC-M0-21** | 5 | Fixed test vectors for the season seed, a stream key, the first numbers of a stream, `below` and a shuffle give the same values on Python 3.12 and 3.13 (R-M0-16). |
+| **AC-M0-22** | 7, 8 | A second test of a promotion set by a different run is refused; the same run again gives the same row and adds none; a failed test writes a row and no fossil (R-M0-17). |
 
 ## 5. The MVP 0 form of the general rules
 
@@ -136,12 +250,13 @@ nothing else from those rules (P-2).
 | R-CORE-03, INV-5, senses | No organ feeds the senses. The snapshot holds only the seed, and `plan` is a pure function of its input, its senses and its genes. |
 | R-CORE-06, gates | The gates are the `must` lines and an error raised by `plan`. No sandbox limit, pain test or sleep check exists. |
 | R-SEA-02, start | Derive the season seed. The input set is the train set, fixed for the whole run. No organ state is loaded. |
-| R-SEA-03, birth | Children come from breeding only; whether some come fresh from the seed is part of Q-17. |
-| R-SEA-06, keep | The archive of each niche decides what is kept. All candidates have the same size, so a tie goes to the smaller genome hash. |
-| R-SEA-09, R-SEC-04, promotion test | One process. The wall is the loader (AC-M0-05, AC-M0-16). There is no live fossil and no shadow. |
+| R-SEA-03, birth | Children come from breeding, and two fresh mutated copies of the baseline for each niche each season (R-M0-06). |
+| R-SEA-06, keep | The archive of each niche decides what is kept: one elite for each cell (R-M0-06). All candidates have the same size, so a tie goes to the smaller genome hash. |
+| R-SEA-09, R-SEC-04, promotion test | One process. The wall is the loader (AC-M0-05, AC-M0-16). There is no live fossil and no shadow. One candidate for a run, not one for each niche (R-M0-06). The log of R-M0-17 stands in for the `promotion_tests` table (D-23). |
 | R-DET-01, INV-8, names by hash | Genes, input sets, the setup file and the baseline file are hashed with SHA-256 over their bytes on disk, and the fossil records the hashes (R-M0-08). There is no blob store. |
+| R-DET-02, R-DET-03, streams | The generator is SHA-256 in counter mode, not ChaCha20 (R-M0-16). A pyribs archive lasts the whole run and makes no random choice, so it takes no season seed. |
 | R-DET-09, canonical output | No canonical JSON. Files that are compared are TOML in a fixed key order with one number format (CC-DET-04). |
-| R-ORG-06, mutation | No temperature: the mutation rate is the fixed `mutate_pct`. |
+| R-ORG-06, mutation | No temperature: the mutation rate is the fixed `mutate_pct`, a chance for each gene. |
 | R-ORG-22, fossil | One TOML file holds everything; nothing sits outside it. |
 
 Then MVP 1 starts: the Rust engine with Wasmtime, the sandbox and Level 1 of the language. The MVP 0 TOML setup file

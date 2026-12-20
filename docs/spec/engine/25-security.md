@@ -63,7 +63,8 @@ judge starts its own instance for the promotion set (INV-2).
 The last wall is the owner's yes. Even if every other wall fails, new code reaches the owner's app only after a signed
 approval (INV-4).
 
-## 3. Open
+## 3. Carried risks and defaults
 
-Prompt injection through data can be reduced, not removed (Q-6). Key recovery and who may enroll devices (Q-7). Data
-deletion rules per country (Q-8).
+Prompt injection through data can be reduced, not removed; it is a risk Sporo carries (D-41). A lost owner key is not
+recovered, and only the owner's key enrolls devices (D-42). Every saved real input has an end date and can be deleted
+by its hash; deletion rules per country get a legal check before the first real user (D-43).

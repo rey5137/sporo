@@ -45,20 +45,22 @@ The game rows need `niches` in the engine that serves them; MVP 1 has the archiv
 
 ## 2. Card-game balance (the MVP 0 demo)
 
-A card game has 40 cards, and players say some decks always win. Sporo changes the card numbers until every play style
-can win.
+A card game has 160 cards, and some decks always win. Sporo changes the creatures' numbers until every play style can
+win. MVP 0 uses a real game, Legends of Code and Magic 1.2, and its published card values are the numbers to beat
+(D-30). The file MVP 0 reads is the TOML of `concept/12` §3; this is the same setup in the language to come.
 
 ```
 habitat CardGame
   input decks: list of Deck
-  simulate 10,000 bot matches per season
+  simulate 3,480 bot matches per season
 
 seed Cards
-  gene attack of each card from 1 to 10
-  gene cost of each card from 1 to 8
+  gene cost of each creature from 0 to 12
+  gene attack of each creature from 0 to 12
+  gene defense of each creature from 1 to 12
 
 thrive
-  must keep every cost between 1 and 8
+  must change at most 40 cards
   less distance from a 50% win rate, for every deck
   more decks that people play
   less changes from the current cards   # players hate big changes
@@ -66,7 +68,7 @@ thrive
 breed
   parents top 20% per niche
   mix genes from 2 parents
-  mutate 3% of genes                    # small steps, few surprises
+  mutate 1% of genes                    # small steps, few surprises
 
 niches by play_style                    # fast, slow, combo
 pain "The dragon deck wins too often."

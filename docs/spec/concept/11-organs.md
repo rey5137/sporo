@@ -63,8 +63,10 @@ thrive
   beat baseline or_tools           # must win against an ordinary solver
 ```
 
-**R-ORG-02** `MVP0` A `must` line is a gate (INV-3). `less` and `more` lines are scored, each divided by the baseline's
-value before its weight is applied (`engine/23` R-SEA-06).
+**R-ORG-02** `MVP0` A `must` line is a gate (INV-3): a named check with parameters, never a sentence the engine has to
+guess at (`concept/12` R-LANG-08). `less` and `more` lines are scored, each divided by the baseline's value before its
+weight is applied; a `less` line gains when its number falls and a `more` line when it rises, and a line whose baseline
+value is zero carries a `scale` (`engine/23` R-SEA-06, D-32).
 
 **R-ORG-03** `MVP0` `beat baseline` means two things: scores are normalized by the baseline, and a fossil is proposed
 only if a paired test on the promotion set shows it beats both the live fossil and the baseline (D-5, `engine/23`
