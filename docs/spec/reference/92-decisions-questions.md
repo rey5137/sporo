@@ -294,6 +294,47 @@ order without resetting or aligning the stream, and draws from index zero. The f
 independently of shuffling. Parity bypasses shuffling in both engines. → `mvp0/30` R-M0-03, R-M0-10, R-M0-15, R-M0-16,
 AC-M0-18, AC-M0-21.
 
+**D-49 — MVP 0 input generation and identity.**
+
+1. Train uses seed 1. Promotion starts at 2 and advances by one per fresh attempt (R-M0-17). These unsigned 64-bit
+   generation parameters are independent of the project and season seeds and add no setup keys (R-LANG-04).
+2. Use one R-M0-16 stream per set keyed by SHA-256 of `"sporo0/inputs/v1\0" || name(set) || u64be(set_seed)`.
+   The set is exactly `train` or `promotion`. Start at block zero and retain unused words across all draws,
+   rejections and phases in serial order.
+3. Generate `combo`, `fast`, then `slow`, accepting 10 decks per style for train and 20 for promotion. Assign
+   consecutive integer ids from zero in acceptance order across styles.
+4. Rebuild each pool per attempt from the vendored published list, two adjacent copies per eligible card id in
+   ascending numeric order. Draw with `pool.pop(stream.below(len(pool)))`, keeping the remaining order.
+5. Draw 10 `itemGreen` then 20 creatures from separate pools for combo, 30 creatures for fast and 30 cards from
+   the full pool for slow. Finish the attempt before applying R-M0-03. Count each combo creature copy bearing
+   L, W or D once. A slow card can meet several minima at once.
+6. Store ids sorted numerically with multiplicities. This tuple alone identifies a deck. Reject duplicates within
+   the set and for promotion against train. Any rejection consumes all draws and retries the same slot.
+7. After all N decks, loop in ascending order over i from 0 to N−2, j from i+1 to N−1, then r from 0 to k−1
+   (k = 8 train, 6 promotion). Store `deck_a = i`, `deck_b = j`, `first = r mod 2` (0 means A). Seats take no
+   draws. Draw `match_seed = stream.u64()` until unused in this set and for promotion absent from train.
+   R-M0-16 and D-48 govern shuffling.
+8. Generate offline. Promotion regenerates train in memory for exclusions. Train never consults promotion.
+   Search imports only the train loader and shared pure definitions. Only the promotion test uses the promotion
+   loader. Search and its baseline cache have no dependency on promotion data.
+9. Write `data/<set>/decks.toml` and `data/<set>/pairings.toml`. Both start with `version = 1`, `set = "<set>"`,
+   `set_seed = "<decimal>"` in order. In generation order write `[[decks]]` with `id`, `style`, `cards` or
+   `[[pairings]]` with `deck_a`, `deck_b`, `first`, `match_seed` in that order.
+10. Use UTF-8 without BOM, LF only, one assignment per line with one space each side of `=`, one blank line
+    before each record and none elsewhere, exactly one final LF. Arrays use one line, `, ` separators and no
+    inner padding. Double-quote strings. Both seeds are unsigned decimal strings. Other numbers are decimal
+    integers. Never pad numbers with leading zeros. Allow no comments or extra keys.
+11. For exact deck and pairing file bytes D and P, record lowercase hexadecimal
+    `SHA256(u64be(len(D)) || D || u64be(len(P)) || P)`. Reject noncanonical bytes, inconsistent headers,
+    invalid styles, duplicate decks or seeds and any schedule deviation. Preserve inputs named by every fossil
+    and promotion log row.
+12. Consume decks by numeric id. Match index is zero-based record position and pair index is `match_index // k`.
+    Workers return results in match-index order. Require `habitat.matches_per_season` to equal the train match
+    count on disk. Bootstrap with the separate R-M0-16 promotion key within each style in ascending deck-id order.
+
+→ `mvp0/30` R-M0-03..05, R-M0-07, R-M0-10..13, R-M0-16..17, `engine/24` R-DET-01..03, AC-M0-04, AC-M0-05,
+AC-M0-15, AC-M0-16, AC-M0-17, AC-M0-20, AC-M0-22.
+
 ## 2. Questions and how they were settled
 
 No question is open. A new question gets the next free number.

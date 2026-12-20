@@ -108,7 +108,7 @@ These hold in every MVP. A change that breaks one is a design decision with an R
 
 | ID | Invariant |
 |---|---|
-| **INV-1** | **Determinism is the product.** From the stored files and the decisions log, a season replays to the same winners, and the same project seed and inputs give the same fossil. Every random choice comes from a stream derived from the season seed; nothing that affects a result reads a wall clock, a global generator, a salted hash or an unordered listing (`engine/24`). |
+| **INV-1** | **Determinism is the product.** From the stored files and the decisions log, a season replays to the same winners, and the same project seed and inputs give the same fossil. Every random choice comes from a stream derived from the season seed. The only exceptions are MVP 0 input generation (D-49), shuffles from stored match seeds (R-M0-10) and the project-seeded promotion bootstrap (R-M0-16 promotion key). Nothing that affects a result reads a wall clock, a global generator, a salted hash or an unordered listing (`engine/24`). |
 | **INV-2** | **The train/promotion wall.** The search, breed and every per-season score read only train inputs. Only the judge's promotion test reads the promotion set, and only pass or fail and totals leave it (`engine/23` R-SEA-09, `engine/25` R-SEC-04). |
 | **INV-3** | **Gates first, score second.** A candidate that fails a gate is out. It is never ranked with a low score instead. Only survivors are ranked by the `thrive` lines (`concept/10` R-CORE-06). |
 | **INV-4** | **Only an approved fossil acts.** No candidate reaches real users or the owner's app. A fossil goes live only on the owner's signed yes; shadow runs inside the engine (`engine/25`). |

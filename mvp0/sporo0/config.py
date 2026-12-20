@@ -134,14 +134,20 @@ def _record(cls, value, path):
     return cls(**result)
 
 
+def train_safe_path(path: Path) -> Path:
+    resolved = path.resolve()
+    # INV-2 applies to both the working directory and absolute paths into a data tree.
+    protected = Path("data/promotion").resolve()
+    for parent in (resolved, *resolved.parents):
+        in_tree = tuple(part.casefold() for part in parent.parts[-2:]) == ("data", "promotion")
+        if in_tree or parent == protected or (protected.exists() and parent.exists() and parent.samefile(protected)):
+            raise PermissionError("promotion inputs are reserved for the promotion test")
+    return resolved
+
+
 def _read_toml(path: Path, key: str) -> dict:
     try:
-        resolved = path.resolve()
-        # INV-2 applies to both the working directory and absolute paths into a data tree.
-        if resolved.is_relative_to(Path("data/promotion").resolve()) or any(
-            parent.parts[-2:] == ("data", "promotion") for parent in resolved.parents
-        ):
-            raise PermissionError("promotion inputs are reserved for the promotion test")
+        resolved = train_safe_path(path)
         with resolved.open("rb") as source:
             return tomllib.load(source)
     except (OSError, ValueError, RuntimeError) as error:
@@ -208,4 +214,8 @@ def load_setup(path: Path) -> Setup:
     if not 0 <= setup.run.project_seed < 2**64:
         raise ValueError("run.project_seed outside unsigned 64-bit range")
     load_baseline(Path(setup.thrive.baseline), setup.seed.genes)
+    from .inputs import load_train
+
+    if setup.habitat.matches_per_season != len(load_train(Path("data/train")).pairings):
+        raise ValueError("habitat.matches_per_season differs from train match count")
     return setup

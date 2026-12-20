@@ -85,7 +85,7 @@ set from the published card values, never from a candidate's, so a deck is the s
 |---|---|---|
 | `fast` | only creatures, at least 22 of them with a published cost of 3 or less | max-attack |
 | `slow` | at least 14 cards with a published cost of 5 or more, at least 6 creatures with Guard, at least 4 red or blue items | rule-based |
-| `combo` | exactly 10 green items and 20 creatures, at least 10 of them with Lethal, Ward or Drain | rule-based |
+| `combo` | exactly 10 green items and 20 creatures, at least 10 creature copies with Lethal, Ward or Drain (count each copy once) | rule-based |
 
 The two bots are deterministic ports of the battle agents in `gym-locm` (D-48). Each chooses one action, then
 considers the new state, and passes when out of actions. Neither draws random numbers. Each card copy has a unique
@@ -101,7 +101,9 @@ Equal attacks keep their original order. No set or dictionary order decides an a
   attacker's lane or the opponent. It checks `can_attack` directly, so it skips newly summoned Charge creatures.
 
 **R-M0-04** `MVP0` **Step 2, inputs.** Sets of decks and match pairings are generated from fixed seeds, one seed for
-each set. The train set has 30 decks, 10 for each play style; every pair of decks plays 8 matches, 4 with each deck
+each set. Train uses 1 and promotion starts at 2, increasing by one per fresh attempt (R-M0-17). Each set lives
+in `data/<set>/decks.toml` and `data/<set>/pairings.toml` (D-49).
+The train set has 30 decks, 10 for each play style; every pair of decks plays 8 matches, 4 with each deck
 first: 435 pairs, 3 480 matches, which is `matches_per_season`. The promotion set has 60 decks, 20 for each play style;
 every pair plays 6 matches, 3 with each deck first: 1 770 pairs, 10 620 matches (D-35, D-36). The two sets share no
 deck and no pairing. The search's loader can open only `train`, and no module the search imports reads `promotion`
@@ -223,9 +225,12 @@ length byte followed by its UTF-8 bytes. The project seed is a whole number from
 |---|---|
 | season seed | `"sporo0/season/v1\0"`, `u64be(project_seed)`, `u32be(season_no)` |
 | stream key | `"sporo0/stream/v1\0"`, season seed (32 bytes), name(purpose), name(niche), `u32be(child_no)` |
+| inputs key | `"sporo0/inputs/v1\0"`, name(set), `u64be(set_seed)` |
 | match key | `"sporo0/match/v1\0"`, `u64be(match_seed)` |
 | promotion key | `"sporo0/promotion/v1\0"`, `u64be(project_seed)` |
 | genome hash | `"sporo0/genome/v1\0"`, then for each creature in id order: cost, attack, defense, one byte each (348 bytes) |
+
+D-49 fixes the set names, draw order and canonical input files for the inputs key.
 
 The purposes are `fresh`, `parents`, `mix` and `mutate`. A stream is made from a key: block `i`, counted from 0, is
 SHA-256 of the key followed by `u64be(i)`, and gives four `u64be` numbers in order. `below(n)` draws a number `x` and
