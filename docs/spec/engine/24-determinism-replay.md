@@ -31,6 +31,8 @@ its own SHA-256 counter generator with the same derivation, `docs/code-conventio
 logical, never the order in which jobs finished. Changing one niche's stream never changes another niche's children.
 MVP 0's byte encodings and its generator, SHA-256 in counter mode, are fixed in `mvp0/30` R-M0-16 (D-34). They do not
 bind the engine, which starts fresh with ChaCha20 and its own encodings (D-25).
+The only exceptions to season-derived streams are MVP 0 input generation (D-49), shuffles from stored match seeds
+(R-M0-10) and the project-seeded promotion bootstrap (R-M0-16 promotion key).
 
 **R-DET-03** `MVP0` **No hidden randomness or order.** No global generator, no wall clock, no salted hash (a string
 `hash()` in Python), and no dict, set or directory order feeds a result. Third-party search code (pyribs archives and

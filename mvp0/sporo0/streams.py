@@ -63,3 +63,9 @@ class Stream:
         for i in range(len(values) - 1, 0, -1):
             j = self.below(i + 1)
             values[i], values[j] = values[j], values[i]
+
+
+def inputs_key(name: str, seed: int) -> bytes:
+    if name not in ("train", "promotion") or type(seed) is not int or not 0 <= seed < 2**64:
+        raise ValueError("invalid input set or seed")
+    return sha256(b"sporo0/inputs/v1\0" + _name(name) + seed.to_bytes(8)).digest()
