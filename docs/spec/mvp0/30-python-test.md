@@ -115,11 +115,11 @@ scored once (R-M0-05), an elite's score does not change from season to season, a
 with like (R-M0-07). The season seed feeds the search only, never the simulator.
 
 **R-M0-05** `MVP0` **Steps 3 and 4, baseline and judge.** The baseline (the published creature values) is scored once
-on both sets and the result is saved. The search uses the baseline's train values only; its promotion values are read
-only by the promotion test. The judge checks the `must` lines first; a candidate that fails one is out, never scored
+per set and saved separately (D-50). The search uses only train. Only the promotion test computes or reads the
+promotion baseline. The judge checks the `must` lines before simulation. A candidate that fails one is out, never scored
 low (INV-3). A `must` line is a named check with parameters (`concept/12` R-LANG-08). `cards_changed_at_most` fails a
 candidate when more than `value` cards differ from the baseline in any gene. The baseline must pass every `must` line,
-or the run is refused.
+or the run is refused with the check's name.
 
 The measures, each over the decks of one set (D-31, D-32):
 
@@ -130,10 +130,12 @@ The measures, each over the decks of one set (D-31, D-32):
 - `decks_played`: with `w = max(0, win_rate - 0.40)^2` for each deck, `(sum of w)^2 / (sum of w^2)`.
 
 The score (R-SEA-06, D-32): for each `thrive` line, `n = value / baseline value`; where the baseline's value is zero,
-`n = 1 + value / scale`. The gain is `1 - n` for a `less` line and `n - 1` for a `more` line.
+`n = 1 + value / scale`. Only a zero baseline takes a `scale` (R-LANG-09). Every weight is a positive integer.
+The gain is `1 - n` for a `less` line and `n - 1` for a `more` line.
 `score = sum(weight * gain) / sum(weight)`. The baseline scores 0, and higher is better. All of it is plain Python
-float arithmetic with `+ - * /` only, summed in a fixed order (decks by id, creatures by id, lines in file order); no
-`numpy` sum and no `math` function that may differ between machines (R-QA-08).
+float arithmetic with `+ - * /` only. Sum in a fixed order (decks by id, creatures by id, all `less` lines in file
+order then all `more` lines in file order). Use no `numpy` sum or `math` function that may differ between machines
+(R-QA-08).
 
 **R-M0-06** `MVP0` **Steps 5 and 6, search and fast mode.** Fast mode runs `[run] seasons` seasons back-to-back on the
 train data; `sporo0 run` starts it. Every random choice comes from a stream of R-M0-16 (D-33, D-34).
@@ -141,8 +143,9 @@ train data; `sporo0 run` starts it. Every random choice comes from a stream of R
 - **A candidate** is one full set of creature numbers. It is scored once on every train match. A genome already scored
   in this run is not played again (INV-8).
 - **A niche** is one play style. Its score is the score of R-M0-05 with `distance_from_50pct_win_rate` taken over the
-  decks tagged with that style; the other lines cover the whole train set. The overall score takes the distance over
-  all decks.
+  decks tagged with that style for both candidate and baseline. Count all their matches, including those against other
+  styles (D-50). Refuse a distance line whose baseline is zero in only one of the two scopes, naming the line and style.
+  The other lines cover the whole train set. The overall score takes the distance over all decks.
 - **One pyribs `GridArchive` per niche,** with one measure, the number of cards changed from the baseline (0 to 40),
   in 10 cells: `cell = min(cards_changed // 4, 9)`. A candidate takes a cell if the cell is empty, if its niche score
   is higher, or if the scores are equal and its genome hash is smaller. pyribs only stores: no emitter and no pyribs

@@ -16,6 +16,7 @@ target/
 
 # Run output (fossils/ is tracked; scratch runs are not)
 mvp0/runs/
+mvp0/data/*/baseline/
 
 # IDE
 .idea/
