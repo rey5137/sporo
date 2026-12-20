@@ -384,6 +384,19 @@ proposal.
 → `mvp0/30` R-M0-05, R-M0-06, R-M0-08, R-M0-12, R-M0-13, R-M0-16, AC-M0-08..10, AC-M0-16, AC-M0-17, `engine/24`
 R-DET-02..03.
 
+**D-52 — MVP 0 promotion replay identity.**
+
+A promotion log row includes the search `run_id` in addition to R-M0-17's fields. It binds effective seasons and
+population, input identities and search, simulator and scoring versions. Before promotion simulation, compare the known
+identity, proposal and settings against any existing row for that set. Refuse a mismatch naming the set. An identical
+rerun recomputes the result and requires byte-identical row contents without appending. Preserve rows in attempt order.
+Verify the promotion files against the generator for their declared seed so a header edit cannot grant a fresh attempt.
+Name the set by its D-49 hash even when parsing or train exclusion checks fail. Encode finite floating-point values
+as quoted `float.hex()` strings. A nonfinite whole-set score or any nonfinite draw consumes the attempt with verdict
+`undefined` before sorting. Validate new rows with the same checks used on replay.
+
+→ R-M0-07, R-M0-11, R-M0-13, R-M0-17, AC-M0-22, D-50, D-51.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

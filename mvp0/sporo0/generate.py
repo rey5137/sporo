@@ -47,6 +47,7 @@ def generate(name: str, seed: int) -> Inputs:
 
 
 def regenerate(root: Path) -> None:
+    # TODO(R-M0-17): preserve earlier sets and advance the promotion seed for fresh attempts.
     for name, seed in (("train", 1), ("promotion", 2)):
         directory = root / name
         directory.mkdir(parents=True, exist_ok=True)

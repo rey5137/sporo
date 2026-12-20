@@ -261,10 +261,16 @@ The first-player field assigns seats independently of the shuffle.
 
 **R-M0-17** `MVP0` **The promotion log, and a "no".** `fossils/promotion_tests.toml` has one row for every promotion
 test, in order: the SHA-256 of the promotion set, the train set, the setup file, the baseline file and the card list,
-the project seed, the season count, the candidate's genome hash, the test's settings, the score at the tested index,
-the score on the whole set, and the verdict. It holds no date, and only totals leave the promotion set (INV-2). Before
-a test, `sporo0 run` reads the log. If the promotion set already has a row, the test runs only when every other field
-of this run matches that row, and it must give the same row again; otherwise the run is refused, naming the set. A new
+the search `run_id` (D-52), the project seed, the season count, the candidate's genome hash, the test's settings,
+the score at the tested index, the score on the whole set (each deck once), and the verdict. Floats are quoted
+`float.hex()` strings. A zero denominator on either side stops the test immediately, without another draw. Check the
+whole-set score and every draw score for finiteness before sorting. A zero denominator or any nonfinite score gives
+the verdict `undefined`. Record each unavailable or nonfinite score as `"undefined"`. The failure consumes the set.
+The log holds no date, and only totals leave the promotion set (INV-2). Before a test, `sporo0 run` regenerates the
+promotion set in memory from its declared seed and refuses a byte mismatch. Every set validation error, including a
+parse or train exclusion error, names the SHA-256 of the two files as read (D-49). If the promotion set already has a
+log row, the run must match every known field before testing and reproduce the same row on replay. A mismatch at
+either step causes `sporo0 run` to refuse the attempt and name the set. A new
 attempt needs a newly generated promotion set. On a fail the row is written, no fossil is written, and the command
 says so. After three failed attempts that changed only `seasons` or `population`, the answer is recorded as a decision
 and MVP 0 ends with a "no" (D-35). Tests use small fixture sets and their own log, never the real ones.
@@ -292,7 +298,7 @@ and MVP 0 ends with a "no" (D-35). Tests use small fixture sets and their own lo
 | **AC-M0-17** | 1, 5 | A run with 1 worker and a run with 4 workers give byte-identical archives, saved scores and fossil (R-M0-13). |
 | **AC-M0-18** | 1 | The Linux Python 3.12 job runs and passes R-M0-15 against `gym-locm==2.0.0b1`. Every listed match agrees on winner, turns and both final healths. The test proves each ability and item colour takes effect and includes a simultaneous lethal win for the second player. |
 | **AC-M0-19** | 1 | The vendored card list has 160 cards and its license and source note beside it; `examples/baseline_cards.toml` equals the list's creature values; every baseline value is inside its gene's range (R-M0-14). |
-| **AC-M0-20** | 7 | A candidate as strong as the baseline (the baseline's own numbers played on other match seeds), tested with a minimum gain of 0, passes on at most 18 of 200 input seeds; the test states its seeds and set size (R-QA-04). |
+| **AC-M0-20** | 7 | A candidate as strong as the baseline (the baseline's own numbers played on other match seeds), tested with a minimum gain of 0, passes on at most 18 of 200 input seeds. Use precomputed integer records for project seed 42 and input seeds 2–201, 18 decks (6 per style), every pair twice with reversed seats (306 matches per side). Report the count, seeds and set size and check fixture replay (R-QA-04). |
 | **AC-M0-21** | 1, 5 | Fixed vectors for the season seed, a stream key, the first numbers of a stream, `below` and a shuffle agree on Python 3.12 and 3.13 (R-M0-16). With match seed 42 and both decks in id order 1 through 30, the first six draws are `19, 9, 24, 16, 25, 14` for A and `21, 10, 9, 30, 18, 24` for B, whichever plays first. |
 | **AC-M0-22** | 7, 8 | A second test of a promotion set by a different run is refused; the same run again gives the same row and adds none; a failed test writes a row and no fossil (R-M0-17). |
 

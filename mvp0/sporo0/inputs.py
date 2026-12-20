@@ -57,7 +57,12 @@ class Inputs:
 
     @property
     def set_hash(self) -> str:
-        return sha256(b"".join(len(b).to_bytes(8) + b for b in self.encode())).hexdigest()
+        return hash_inputs(self.encode())
+
+
+def hash_inputs(raw: tuple[bytes, bytes]) -> str:
+    """D-49 set identity, also available before parsing for R-M0-17 refusals."""
+    return sha256(b"".join(len(b).to_bytes(8) + b for b in raw)).hexdigest()
 
 
 def _seed(value: str) -> int:

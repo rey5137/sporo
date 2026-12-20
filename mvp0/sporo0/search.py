@@ -12,8 +12,8 @@ from tempfile import TemporaryDirectory
 import tomli_w
 from ribs.archives import GridArchive
 
-from .config import Gene, Setup, Values, check_counts, load_setup_snapshot, train_safe_path
-from .inputs import STYLES
+from .config import Gene, Setup, Thrive, Values, check_counts, load_setup_snapshot, train_safe_path
+from .inputs import STYLES, Inputs
 from .judge import Baseline, Genes, Result, Score, cache_identity, train_baseline
 from .streams import Stream, genome_hash, season_seed, stream_key
 
@@ -262,6 +262,8 @@ class SearchResult:
     baseline: Evaluation
     elites: tuple[Elite, ...]
     proposal: Elite
+    thrive: Thrive
+    train: Inputs
 
 
 def run_search(
@@ -293,7 +295,7 @@ def run_search(
         population=setup.thrive.population,
     )
     original, elites = _seasons(setup, baseline, workers)
-    return SearchResult(identity, original, elites, _proposal(elites))
+    return SearchResult(identity, original, elites, _proposal(elites), setup.thrive, baseline.inputs)
 
 
 def _scores(score: Score) -> dict:
