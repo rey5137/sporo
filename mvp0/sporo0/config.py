@@ -188,11 +188,15 @@ def _check_genes(genes: tuple[Gene, ...]) -> None:
 
 
 def _check_measures(thrive: Thrive) -> None:
+    if not thrive.less and not thrive.more:
+        raise ValueError("thrive needs at least one less or more line")
     for direction, lines in (("less", thrive.less), ("more", thrive.more)):
         for index, line in enumerate(lines):
             location = f"thrive.{direction}[{index}]"
             if line.measure not in _MEASURES:
                 raise ValueError(f"{location}.measure unknown measure {line.measure}")
+            if line.weight <= 0:
+                raise ValueError(f"{location}.weight must be positive")
             # Only the distance measure needs match results to tell whether its baseline is zero.
             if line.measure == "changes_from_current_cards" and line.scale is None:
                 raise ValueError(f"{location}.scale required for {line.measure}")

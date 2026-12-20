@@ -335,6 +335,28 @@ AC-M0-18, AC-M0-21.
 → `mvp0/30` R-M0-03..05, R-M0-07, R-M0-10..13, R-M0-16..17, `engine/24` R-DET-01..03, AC-M0-04, AC-M0-05,
 AC-M0-15, AC-M0-16, AC-M0-17, AC-M0-20, AC-M0-22.
 
+**D-50 — MVP 0 baseline identity, storage and scoring order.**
+
+1. Score the baseline once per input set, card list, baseline genes and simulator and scoring versions. Use separate
+   untracked caches at `mvp0/data/<set>/baseline/<key>.toml`. Train uses the train path guard. Only the promotion
+   test loads the promotion set or touches its cache (INV-2).
+2. The key is lowercase hexadecimal SHA-256 of the ordered TOML identity fields: format version, simulator version,
+   scoring version, set name, `Inputs.set_hash`, SHA-256 of the published card records and the genome hash. Save
+   the identities, integer wins and matches in ascending deck id order, the three whole-set measures and, for
+   train only, distances in `combo`, `fast`, `slow` order. Use UTF-8, LF, fixed field order, one final LF and quoted
+   `float.hex()` for floats. Check the payload checksum, identity, schedule and measures on reload. Refuse an invalid
+   cache. Recompute normalized lines and scores from the current setup.
+3. Check gates before play, counting a creature once however many genes changed (INV-3). Use each pairing's stored
+   first seat and seed. Credit the winning deck id and retain zero-win decks. A style uses its decks' whole-schedule
+   records and its own baseline distance. If only one of the style and whole-set baseline distances is zero, refuse
+   the distance line and name the style. Require `scale` exactly on lines with a zero baseline.
+4. Require nonempty domains, positive matches per deck and positive integer line weights. Accumulate floats from
+   `0.0` in id order, then score `less` lines before `more`, each in file order. For `decks_played`, take
+   `x = max(0.0, wins / matches - 0.40)`, `w = x * x`, accumulate `w` and `w * w` and return
+   `(sum_w * sum_w) / sum_w2`. Refuse zero total pick weight.
+
+→ `mvp0/30` R-M0-05, R-M0-06, R-M0-10, AC-M0-06, AC-M0-07.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.
