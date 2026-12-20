@@ -1,4 +1,4 @@
-"""Named gates, deck records, normalized scores and train baselines (INV-3, R-M0-05, R-M0-10, D-50)."""
+"""Named gates, deck records, normalized scores and promotion statistics (INV-3, R-M0-05, R-M0-07, R-M0-10, D-50)."""
 
 import tomllib
 from collections import Counter
@@ -13,7 +13,16 @@ from . import sim
 from .body import plan
 from .config import Setup, Thrive, Values, load_baseline, train_safe_path
 from .inputs import STYLES, Inputs, load_train
-from .streams import genome_hash
+from .streams import Stream, genome_hash, promotion_key
+
+RESAMPLES = 10_000
+TEST_INDEX = 500
+MIN_GAIN = 0.05
+
+
+class UndefinedScore(ValueError):
+    """R-M0-17: a draw with a missing denominator consumes the attempt."""
+
 
 type Genes = tuple[Values, ...]
 
@@ -96,7 +105,7 @@ def decks_played(records: tuple[Record, ...]) -> float:
         sum_w += w
         sum_w2 += w * w
     if sum_w == 0.0:
-        raise ValueError("decks_played needs positive total pick weight")
+        raise UndefinedScore("decks_played needs positive total pick weight")
     return (sum_w * sum_w) / sum_w2
 
 
@@ -143,7 +152,7 @@ def score(thrive: Thrive, result: Result, baseline: Result, style: str | None = 
                     value = dict(result.distances)[style]
                     base = dict(baseline.distances)[style]
                 if base == 0 and line.scale is None:
-                    raise ValueError(f"{location} requires scale for zero baseline")
+                    raise UndefinedScore(f"{location} requires scale for zero baseline")
                 if base != 0 and line.scale is not None:
                     raise ValueError(f"{location} forbids scale for nonzero baseline")
             n = value / base if base else 1.0 + value / line.scale
@@ -154,6 +163,53 @@ def score(thrive: Thrive, result: Result, baseline: Result, style: str | None = 
     if weight <= 0.0:
         raise ValueError("thrive requires positive total weight")
     return Score(tuple(normalized), total / weight)
+
+
+@dataclass(frozen=True)
+class PromotionResult:
+    verdict: str
+    lower: float | None
+    whole: float | None
+
+
+def _verdict(scores: list[float], whole: float, minimum: float) -> PromotionResult:
+    # A NaN can leave even finite values out of order after sorting.
+    limit = float("inf")
+    if not all(-limit < value < limit for value in scores):
+        return PromotionResult("undefined", None, whole)
+    scores.sort()
+    lower = scores[TEST_INDEX]
+    return PromotionResult("pass" if lower > minimum else "fail", lower, whole)
+
+
+def bootstrap(
+    inputs: Inputs, thrive: Thrive, baseline: Result, candidate: Result, project_seed: int, *, minimum: float = MIN_GAIN
+) -> PromotionResult:
+    """R-M0-07. Keep the two records together through selection, including duplicate draws."""
+    original = {r.id: r for r in baseline.records}
+    proposed = {r.id: r for r in candidate.records}
+    decks = sorted(inputs.decks, key=lambda d: d.id)
+    groups = []
+    for style in STYLES:
+        pairs = [(original[d.id], proposed[d.id]) for d in decks if d.style == style]
+        groups.append(pairs)
+    stream = Stream(promotion_key(project_seed))
+    changes = candidate.measures.changes_from_current_cards
+    scores = []
+    whole = None
+    try:
+        whole = score(thrive, candidate, baseline).value
+        if not -float("inf") < whole < float("inf"):
+            return PromotionResult("undefined", None, None)
+        for _ in range(RESAMPLES):
+            draw = [group[stream.below(len(group))] for group in groups for _ in group]
+            before, after = zip(*draw, strict=True)
+            drawn_baseline = _aggregate(inputs, before, 0)
+            drawn_candidate = _aggregate(inputs, after, changes)
+            scores.append(score(thrive, drawn_candidate, drawn_baseline).value)
+    except UndefinedScore:
+        return PromotionResult("undefined", None, whole)
+    return _verdict(scores, whole, minimum)
 
 
 @dataclass(frozen=True)

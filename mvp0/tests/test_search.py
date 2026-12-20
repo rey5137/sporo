@@ -282,20 +282,31 @@ def runs(tmp_path_factory):
         (directory / "examples").mkdir()
         for file in ("cardgame.toml", "baseline_cards.toml"):
             copyfile(root / "examples" / file, directory / "examples" / file)
-        for dataset in ("train", "promotion"):
-            if name == "D" and dataset == "promotion":
-                continue
-            target = directory / "data" / dataset
-            target.mkdir(parents=True)
+        target = directory / "data/train"
+        target.mkdir(parents=True)
+        for file in ("decks.toml", "pairings.toml"):
+            copyfile(root / "data/train" / file, target / file)
+        if name != "D":
+            # A search must ignore even unreadable promotion inputs (INV-2).
+            unused = directory / "data/promotion"
+            unused.mkdir()
             for file in ("decks.toml", "pairings.toml"):
-                copyfile(root / "data" / dataset / file, target / file)
+                (unused / file).write_bytes(b"invalid")
 
-        args = ["run", "--workers", str(workers), "--seasons", "2", "--population", "3"]
+        setup = "examples/cardgame.toml"
         if name == "B":
-            (directory / "examples/cardgame.toml").rename(directory / "custom.toml")
-            args.extend(["--setup", "custom.toml"])
+            setup = "custom.toml"
+            (directory / "examples/cardgame.toml").rename(directory / setup)
+        script = """
+from pathlib import Path
+import sys
+from sporo0.search import run_search, save_archive
+result = run_search(Path(sys.argv[1]), int(sys.argv[2]), 2, 3)
+print(result.proposal.evaluation.digest.hex())
+print(save_archive(result))
+"""
         process = subprocess.run(
-            [sys.executable, "-c", "from sporo0.cli import main; raise SystemExit(main())", *args],
+            [sys.executable, "-c", script, setup, str(workers)],
             cwd=directory,
             env={"PYTHONHASHSEED": seed, "PYTHONPATH": str(root)},
             check=True,
@@ -524,11 +535,11 @@ def cold_run(tmp_path, monkeypatch):
 
 
 def test_ac_m0_17_simulation_workers(cold_run):
-    """AC-M0-17: a cold baseline and every distinct candidate receive the CLI worker count."""
+    """AC-M0-17: a cold baseline and every distinct candidate receive the search worker count."""
     archives = []
     for workers in (1, 4):
         calls = cold_run(str(workers))
-        assert cli.main(["run", "--workers", str(workers), "--seasons", "1", "--population", "3"]) == 0
+        search.save_archive(search.run_search(Path("examples/cardgame.toml"), workers, 1, 3))
         assert calls == [(True, workers)] + [(False, workers)] * 6
         (archive,) = Path("runs").glob("*/archive.toml")
         archives.append(archive.read_bytes())
