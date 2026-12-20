@@ -176,8 +176,9 @@ class Baseline:
         return score(self.thrive, result, self.result, style)
 
 
-def baseline_genes(setup: Setup) -> Genes:
-    genes = load_baseline(Path(setup.thrive.baseline), setup.seed.genes)
+def baseline_genes(setup: Setup, genes: Genes | None = None) -> Genes:
+    if genes is None:
+        genes = load_baseline(Path(setup.thrive.baseline), setup.seed.genes)
     failed = _failed_gate(setup.thrive, genes, genes)
     if failed:
         raise ValueError(f"baseline failed must check {failed}")
@@ -273,9 +274,9 @@ def save_baseline(path: Path, identity: dict, result: Result) -> None:
         target.replace(_train_cache_path(path) if train else path)
 
 
-def train_baseline(setup: Setup, workers: int | None = None) -> Baseline:
+def train_baseline(setup: Setup, workers: int | None = None, *, genes: Genes | None = None) -> Baseline:
     directory = Path("data/train")
-    genes = baseline_genes(setup)
+    genes = baseline_genes(setup, genes)
     inputs = load_train(directory)
     identity = cache_identity(inputs, genes)
     path = directory / "baseline" / cache_name(identity)

@@ -6,6 +6,7 @@ R-LANG-03..05, R-LANG-08..09 and the setup side of INV-2 (`docs/spec/concept/12-
 
 import tomllib
 from dataclasses import MISSING, dataclass, fields
+from hashlib import sha256
 from pathlib import Path
 from typing import get_args, get_origin
 
@@ -101,6 +102,14 @@ class Values:
     defense: int
 
 
+@dataclass(frozen=True)
+class SetupSnapshot:
+    setup: Setup
+    baseline: tuple[Values, ...]
+    setup_hash: str
+    baseline_hash: str
+
+
 def _record(cls, value, path):
     if not isinstance(value, dict):
         raise ValueError(f"{path} expected a table")
@@ -145,18 +154,21 @@ def train_safe_path(path: Path) -> Path:
     return resolved
 
 
-def _read_toml(path: Path, key: str) -> dict:
+def _read_toml(path: Path, key: str) -> tuple[dict, str]:
     try:
-        resolved = train_safe_path(path)
-        with resolved.open("rb") as source:
-            return tomllib.load(source)
+        raw = train_safe_path(path).read_bytes()
+        return tomllib.loads(raw.decode("utf-8")), sha256(raw).hexdigest()
     except (OSError, ValueError, RuntimeError) as error:
         raise ValueError(f"{key} cannot read {path}: {error}") from error
 
 
 def load_baseline(path: Path, genes: tuple[Gene, ...]) -> tuple[Values, ...]:
     """Read the 116 triples in published creature id order (R-LANG-05)."""
-    data = _read_toml(path, "thrive.baseline")
+    data, _ = _read_toml(path, "thrive.baseline")
+    return _parse_baseline(data, genes)
+
+
+def _parse_baseline(data: dict, genes: tuple[Gene, ...]) -> tuple[Values, ...]:
     ids = [str(c.id) for c in load_cards() if c.kind == "creature"]
     creatures = data.get("creatures")
     if set(data) != {"creatures"} or not isinstance(creatures, dict) or set(creatures) != set(ids):
@@ -183,8 +195,8 @@ def _check_genes(genes: tuple[Gene, ...]) -> None:
         for key, value in (("min", gene.min), ("max", gene.max)):
             if not low <= value <= high:
                 raise ValueError(f"{location}.{key} outside {gene.name} range {low}..{high}")
-        if gene.min > gene.max:
-            raise ValueError(f"{location}.min exceeds max")
+        if gene.min >= gene.max:
+            raise ValueError(f"{location}.min must be less than max for mutation")
 
 
 def _check_measures(thrive: Thrive) -> None:
@@ -207,19 +219,52 @@ def _check_measures(thrive: Thrive) -> None:
                     raise ValueError(f"{location}.scale forbidden for {line.measure}")
 
 
+def check_counts(seasons: int, population: int) -> None:
+    """The largest zero-based season or child number must fit u32be (R-M0-16)."""
+    if not 3 <= population <= 2**32:
+        raise ValueError("thrive.population outside 3..4294967296")
+    if not 1 <= seasons <= 2**32:
+        raise ValueError("run.seasons outside 1..4294967296")
+
+
+def _check_search(setup: Setup) -> None:
+    check_counts(setup.run.seasons, setup.thrive.population)
+    if not 1 <= setup.breed.parents_top_pct <= 100:
+        raise ValueError("breed.parents_top_pct outside 1..100")
+    if not 0 <= setup.breed.mutate_pct <= 100:
+        raise ValueError("breed.mutate_pct outside 0..100")
+    if setup.breed.mix_from_parents != 2:
+        raise ValueError("breed.mix_from_parents expected 2")
+    if setup.niches.by != "play_style":
+        raise ValueError("niches.by expected play_style")
+    if setup.run.mode != "fast":
+        raise ValueError("run.mode expected fast")
+    # Every survivor must fit the 0..40 archive measure (R-M0-06).
+    if not any(rule.value <= 40 for rule in setup.thrive.must):
+        raise ValueError("thrive.must needs cards_changed_at_most with value at most 40")
+
+
 def load_setup(path: Path) -> Setup:
     """Read the setup and check its baseline relative to the MVP 0 working directory."""
-    setup = _record(Setup, _read_toml(Path(path), "setup"), "setup")
+    return load_setup_snapshot(path).setup
+
+
+def load_setup_snapshot(path: Path) -> SetupSnapshot:
+    """Bind the setup and baseline to the exact bytes used for the run identity."""
+    data, setup_hash = _read_toml(Path(path), "setup")
+    setup = _record(Setup, data, "setup")
     _check_genes(setup.seed.genes)
     _check_measures(setup.thrive)
     for rule in setup.thrive.must:
         if rule.check != "cards_changed_at_most":
             raise ValueError(f"thrive.must.check unknown check {rule.check}")
+    _check_search(setup)
     if not 0 <= setup.run.project_seed < 2**64:
         raise ValueError("run.project_seed outside unsigned 64-bit range")
-    load_baseline(Path(setup.thrive.baseline), setup.seed.genes)
+    data, baseline_hash = _read_toml(Path(setup.thrive.baseline), "thrive.baseline")
+    baseline = _parse_baseline(data, setup.seed.genes)
     from .inputs import load_train
 
     if setup.habitat.matches_per_season != len(load_train(Path("data/train")).pairings):
         raise ValueError("habitat.matches_per_season differs from train match count")
-    return setup
+    return SetupSnapshot(setup, baseline, setup_hash, baseline_hash)

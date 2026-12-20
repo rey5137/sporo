@@ -357,6 +357,33 @@ AC-M0-15, AC-M0-16, AC-M0-17, AC-M0-20, AC-M0-22.
 
 → `mvp0/30` R-M0-05, R-M0-06, R-M0-10, AC-M0-06, AC-M0-07.
 
+**D-51 — MVP 0 search draw order, archive updates and winning ancestry.**
+
+A season freezes every niche's eligible parents before birth. Niches follow the input styles in name order, then
+children in ascending number. Each purpose uses one continuous stream per season, niche and child. The baseline consumes
+no draws. Mutated baseline copies use `fresh` for their entire mutation. Bred children use `parents`, `mix` and `mutate`
+separately.
+
+For `k` eligible parents, one parent supplies both places when `k = 1`, without a draw. Otherwise draw `a = below(k)`.
+When `k = 2`, take `b = 1 - a`. For larger pools draw `b = below(k - 1)` and increment it when `b >= a`. In creature id
+order, `below(2)` selects parent zero or one for the whole triple. For mutation, visit cost, attack and defense in
+creature id order. Each successful `below(100) < mutate_pct` immediately consumes `below(2)`, zero for down and one for
+up. Reflect an outward step without a draw. With no change, draw `below(348)` and then the direction. A gene range must
+permit a step.
+
+A rejected birth consumes its slot. One run shares train results by genome hash across every niche and season. Each
+birth is offered only to its own niche. Count changed creatures for the archive and gate, and absolute gene differences
+for the score. Resolve cell winners before refilling the same pyribs archive in cell order. Its unused generator
+receives the season-zero seed at construction and supplies no search draws.
+
+An identical incumbent keeps its birth record. Repeated winning genes retain the earliest birth by season, niche order
+and child number. A baseline has no parents, a fresh mutation names the baseline, and a bred child names both parents in
+draw order. The canonical search archive records the retained genes, scores and births and identifies the one final
+proposal.
+
+→ `mvp0/30` R-M0-05, R-M0-06, R-M0-08, R-M0-12, R-M0-13, R-M0-16, AC-M0-08..10, AC-M0-16, AC-M0-17, `engine/24`
+R-DET-02..03.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

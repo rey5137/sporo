@@ -59,6 +59,11 @@ planned. `pyribs` and `numpy` are pinned to exact versions, because a fossil mus
 **R-M0-02** `MVP0` **Setup file.** `config.py` reads the setup file it is given (`examples/cardgame.toml`) into frozen
 dataclasses. It accepts only the tables and keys of `concept/12` §3. An unknown table or key, a missing key or a value
 of the wrong type is refused with an error naming the table and the key (R-LANG-04).
+Search needs `thrive.population` in 3..2^32 and `run.seasons` in 1..2^32, including command-line overrides.
+Both upper bounds are inclusive because the numbers encoded as `u32be` start at zero (R-M0-16).
+Require `run.mode = "fast"` and `niches.by = "play_style"`. In `breed`, require `parents_top_pct` in 1..100,
+`mutate_pct` in 0..100 and `mix_from_parents = 2`. Each gene needs at least two values. At least one
+`cards_changed_at_most` gate must limit survivors to at most 40 changed creatures (R-M0-06, D-51).
 
 **R-M0-03** `MVP0` **Step 1, simulator.** The game is the battle phase of Legends of Code and Magic (LOCM) 1.2
 (D-30, D-48). There is no draft phase. `body.plan(input, senses)` runs once per candidate. It takes the card list
@@ -138,10 +143,13 @@ order then all `more` lines in file order). Use no `numpy` sum or `math` functio
 (R-QA-08).
 
 **R-M0-06** `MVP0` **Steps 5 and 6, search and fast mode.** Fast mode runs `[run] seasons` seasons back-to-back on the
-train data; `sporo0 run` starts it. Every random choice comes from a stream of R-M0-16 (D-33, D-34).
+train data; `sporo0 run` starts it. D-51 fixes draw order on the streams of R-M0-16 (D-33, D-34).
 
-- **A candidate** is one full set of creature numbers. It is scored once on every train match. A genome already scored
-  in this run is not played again (INV-8).
+- **A candidate** is one full set of creature numbers. Evaluate each distinct genome that passes the gates exactly
+  once over every match in the train schedule. Use those same match results for the overall score and all niche
+  scores (D-33). One memo by genome hash starts with the baseline and keeps train results, scores and rejections
+  across all niches and seasons (INV-8). Keep ancestry separately. A failed gate consumes the slot without play,
+  score, retry or archive offer.
 - **A niche** is one play style. Its score is the score of R-M0-05 with `distance_from_50pct_win_rate` taken over the
   decks tagged with that style for both candidate and baseline. Count all their matches, including those against other
   styles (D-50). Refuse a distance line whose baseline is zero in only one of the two scopes, naming the line and style.
@@ -149,19 +157,24 @@ train data; `sporo0 run` starts it. Every random choice comes from a stream of R
 - **One pyribs `GridArchive` per niche,** with one measure, the number of cards changed from the baseline (0 to 40),
   in 10 cells: `cell = min(cards_changed // 4, 9)`. A candidate takes a cell if the cell is empty, if its niche score
   is higher, or if the scores are equal and its genome hash is smaller. pyribs only stores: no emitter and no pyribs
-  sampling is used. A child is offered only to the archive of its own niche.
-- **`population`** is the number of children for each niche in each season (20).
-- **Season 0:** child 0 of each niche is the baseline; children 1 to 19 are mutated copies of the baseline.
-- **Later seasons:** children 0 to 17 are bred; children 18 and 19 are fresh mutated copies of the baseline (R-SEA-03).
+  sampling is used. A child is offered only to the archive of its own niche. Count each changed creature once.
+  Resolve winners before clearing and refilling in cell order. Identical genes keep the incumbent or earliest birth.
+- **`population`** is the number of children for each niche in each season (20 by default). Freeze every niche's
+  parents before birth. Visit combo, fast, slow in order, children numbered from zero within each niche.
+- **Season 0:** child 0 is the baseline with no parents or draws. All others are fresh mutations of the baseline.
+- **Later seasons:** breed all but the last two children. Those two are fresh (R-SEA-03). Fresh children name the
+  baseline as parent and use only the `fresh` stream. Bred children use `parents`, `mix` and `mutate` separately.
 - **Parents:** the niche's elites at the start of the season, ordered by niche score from the highest, then by genome
   hash from the smallest. The first `ceil(parents_top_pct% of the elites)`, and at least 2, may be parents. Two
   different parents are drawn evenly from them; if the archive holds one elite, it is both.
-- **Mixing:** for each creature in id order, one draw picks the parent that gives all three of its genes.
+  Record both in draw order. D-51 specifies the draws for each pool size.
+- **Mixing:** for each creature in id order, `below(2)` picks parent zero or one for the triple, even for equal genes.
 - **Mutation:** for each gene (creatures in id order; cost, attack, defense), a change happens with a chance of
-  `mutate_pct` in 100. A change is one step up or down, picked by one more draw; a step that would leave the gene's
-  range goes the other way. If no gene changed, one gene is picked evenly and changed.
+  `mutate_pct` in 100. Each successful `below(100)` draw immediately consumes `below(2)`, zero for down and one for up.
+  Reflect an outward step without a redraw. If unchanged, draw `below(348)` and then the direction.
 - **The proposal:** after the last season, the elite with the highest overall score over all three archives, ties to
-  the smaller genome hash, is the run's one candidate for the promotion test.
+  the smaller genome hash, is the run's one candidate for the promotion test. For identical retained genomes use the
+  earliest birth by season, niche order and child number, keeping its original season seed (D-51).
 
 **R-M0-07** `MVP0` **Step 7, promotion test.** The test is a paired bootstrap over promotion decks (D-35, R-SEA-09).
 The baseline and the run's one candidate (R-M0-06) play every promotion match, so each deck has two win rates. Then,
@@ -294,11 +307,11 @@ nothing else from those rules (P-2).
 | R-CORE-03, INV-5, senses | No organ feeds the senses. The snapshot holds only the seed, and `plan` is a pure function of its input, its senses and its genes. |
 | R-CORE-06, gates | The gates are the `must` lines and an error raised by `plan`. No sandbox limit, pain test or sleep check exists. |
 | R-SEA-02, start | Derive the season seed. The input set is the train set, fixed for the whole run. No organ state is loaded. |
-| R-SEA-03, birth | Children come from breeding, and two fresh mutated copies of the baseline for each niche each season (R-M0-06). |
+| R-SEA-03, birth | Season zero starts each niche with the baseline and fills its remaining slots with fresh mutations. Each later season breeds all but the last two children per niche, which are fresh mutations of the baseline (R-M0-06). |
 | R-SEA-06, keep | The archive of each niche decides what is kept: one elite for each cell (R-M0-06). All candidates have the same size, so a tie goes to the smaller genome hash. |
 | R-SEA-09, R-SEC-04, promotion test | One process. The wall is the loader (AC-M0-05, AC-M0-16). There is no live fossil and no shadow. One candidate for a run, not one for each niche (R-M0-06). The log of R-M0-17 stands in for the `promotion_tests` table (D-23). |
 | R-DET-01, INV-8, names by hash | Genes, input sets, the setup file and the baseline file are hashed with SHA-256 over their bytes on disk, and the fossil records the hashes (R-M0-08). There is no blob store. |
-| R-DET-02, R-DET-03, streams | The generator is SHA-256 in counter mode, not ChaCha20 (R-M0-16). A pyribs archive lasts the whole run and makes no random choice, so it takes no season seed. |
+| R-DET-02, R-DET-03, streams | Use SHA-256 in counter mode (R-M0-16). Each pyribs archive lasts the whole run, takes `seed=int.from_bytes(season_seed(project_seed, 0), "big")` at construction and is never sampled (D-51). |
 | R-DET-09, canonical output | No canonical JSON. Files that are compared are TOML in a fixed key order with one number format (CC-DET-04). |
 | R-ORG-06, mutation | No temperature: the mutation rate is the fixed `mutate_pct`, a chance for each gene. |
 | R-ORG-22, fossil | One TOML file holds everything; nothing sits outside it. |

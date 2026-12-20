@@ -1,14 +1,33 @@
-"""The `sporo0` command: `inputs` (D-49), `run`, `why` and `diff` (R-M0-06, R-M0-09)."""
+"""The `sporo0` command: `inputs` (D-49) and `run` (R-M0-06, R-M0-13)."""
 
-import sys
+import argparse
 from pathlib import Path
 
 
 def main(argv: list[str] | None = None) -> int:
-    if (sys.argv[1:] if argv is None else argv) == ["inputs"]:
+    parser = argparse.ArgumentParser(prog="sporo0")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("inputs", help="regenerate the fixed input sets")
+    run = commands.add_parser("run", help="search the train set in fast mode")
+    run.add_argument("--setup", type=Path, default=Path("examples/cardgame.toml"))
+    run.add_argument("--workers", type=int)
+    run.add_argument("--seasons", type=int)
+    run.add_argument("--population", type=int)
+    args = parser.parse_args(argv)
+    if args.command == "inputs":
         from .generate import regenerate
 
         regenerate(Path("data"))
         return 0
-    print("sporo0: not implemented yet (MVP 0)", file=sys.stderr)
-    return 2
+
+    from .search import run_search, save_archive
+
+    try:
+        result = run_search(args.setup, args.workers, args.seasons, args.population)
+        path = save_archive(result)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    winner = result.proposal.evaluation
+    print(f"Proposal {winner.digest.hex()}  train score {winner.overall.value.hex()}")
+    print(path)
+    return 0
