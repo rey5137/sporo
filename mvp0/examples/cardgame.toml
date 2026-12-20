@@ -1,0 +1,37 @@
+[habitat]
+name = "CardGame"
+input = "decks"
+simulate = "bot_matches"
+matches_per_season = 10000
+
+[seed]
+name = "Cards"
+genes = [
+  { name = "attack", each = "card", min = 1, max = 10 },
+  { name = "cost",   each = "card", min = 1, max = 8 },
+]
+
+[thrive]
+must = ["every cost between 1 and 8"]
+less = [
+  { measure = "distance_from_50pct_win_rate", weight = 10 },
+  { measure = "changes_from_current_cards",  weight = 1 },
+]
+more = [{ measure = "decks_played", weight = 2 }]
+population = 20
+baseline = "examples/baseline_cards.toml"
+
+[breed]
+parents_top_pct = 20
+mutate_pct = 3
+mix_from_parents = 2
+
+[niches]
+by = "play_style"          # fast, slow, combo
+
+[run]
+project_seed = 42
+mode = "fast"              # fast = seasons back-to-back on saved data
+
+[fossil]
+every = "patch"

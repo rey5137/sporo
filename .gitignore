@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Rust (from MVP 1)
+target/
+
+# Run output (fossils/ is tracked; scratch runs are not)
+mvp0/runs/
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+
+# uv (CI installs from pyproject.toml with pip; no lock file yet)
+uv.lock

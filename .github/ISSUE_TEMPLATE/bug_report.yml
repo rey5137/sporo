@@ -1,0 +1,29 @@
+name: Bug report
+description: A wrong result, a run that is not reproducible, or an error
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: The setup file, the project seed and the command, trimmed to the smallest case that fails.
+      render: toml
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Sporo version or commit
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS and Python (or Rust) version
