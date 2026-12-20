@@ -1,7 +1,7 @@
 # RFC NNNN — Title
 
 - **Status:** draft | accepted | rejected | withdrawn
-- **Affects:** the rules, setup-file keys or interfaces this changes or adds
+- **Affects:** the spec ids (`INV-*`, `R-*`, `D-*`), setup-file keys or interfaces this changes or adds
 - **Discussion:** link
 
 ## Summary

@@ -1,4 +1,4 @@
-"""The `sporo0` command: `run`, `why` and `diff` (MVP 0 steps 6 and 9)."""
+"""The `sporo0` command: `run`, `why` and `diff` (R-M0-06, R-M0-09)."""
 
 import sys
 

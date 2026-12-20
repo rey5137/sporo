@@ -1,0 +1,139 @@
+# 12 — Setup Language
+
+**Covers:** the setup file's five parts, how to pick organs, the TOML form used in MVP 0 and MVP 1, how setup files are
+checked, and what is still open about the grammar.
+**Read when:** reading or changing the setup file's shape, or a key the TOML reader accepts.
+**Owns:** `R-LANG-*`.
+
+---
+
+The **setup file** is what the owner writes. A **body template** (`engine/20` §2) is the program skeleton for one kind
+of problem, which the genes steer. The two are easy to mix up.
+
+## 1. The five parts
+
+Every setup file has the same five parts, whatever the problem. The organs in the middle are optional.
+
+```
+habitat <Name>                      # 1. the world
+  input <name>: <type>
+  output <name>: <type>
+  limit <time, memory or money>
+  simulate <the owner's simulator and how much to run>
+  keep saved inputs <n> seasons
+
+seed <Name>                         # 2. the DNA
+  gene <name> from [<choices>]
+  grow <part> -> [<smaller parts>]
+
+thrive                              # 3. what is better
+  must <hard rule>
+  less <measure> weight <n>         # or: more <measure>
+  population <n>
+  budget <cpu time> per night
+  beat baseline <the ordinary way>
+
+breed                               #    how winners make children
+  parents top <n>% per niche
+  mix genes from 2 parents
+  mutate <n>% of genes, more when hot
+
+# 4. optional organs, only if the problem needs them:
+#    niches, temperature, energy, metabolism,
+#    trail, field, herd, immune, pain, sleep
+
+fossil <Name> every <time>          # 5. the trusted winner
+  shadow <n> days, go live on owner yes
+```
+
+**R-LANG-01** `MVP0` Every setup file names a baseline (P-3). A setup file without one is refused.
+
+**R-LANG-02** `MVP1` A setup file is checked against its body template's manifest (gene names, kinds, ranges, helper
+slots) and against the learner level (`concept/14`). An organ before its level is refused with a short error.
+
+## 2. Picking organs
+
+A game-balance setup file needs `breed` and `niches`, and later `pain`; the first two questions cover it. The organs
+from `field` down are Later (`concept/11` §1).
+
+One question per organ:
+
+- **Good programs should share their best parts?** Keep `breed`. Most problems need it, and the template has it.
+- **Many different good answers needed?** Add `niches`.
+- **Things placed in space (a screen, a map)?** Add `field`.
+- **Paths used again and again?** Add `trail`.
+- **Many copies on many machines?** Add `herd`.
+- **Strange or dangerous input?** Add `immune`.
+- **People who can say "this is wrong"?** Add `pain`.
+- **Code that grows old and unused?** Add `metabolism` and `sleep`.
+
+## 3. The TOML form (MVP 0 and MVP 1)
+
+Until the language exists, the setup file is TOML with the same keys, so the later move is simple (P-5, D-14). The
+MVP 0 file:
+
+```toml
+[habitat]
+name = "CardGame"
+input = "decks"
+simulate = "bot_matches"
+matches_per_season = 10000
+
+[seed]
+name = "Cards"
+genes = [
+  { name = "attack", each = "card", min = 1, max = 10 },
+  { name = "cost",   each = "card", min = 1, max = 8 },
+]
+
+[thrive]
+must = ["every cost between 1 and 8"]
+less = [
+  { measure = "distance_from_50pct_win_rate", weight = 10 },
+  { measure = "changes_from_current_cards",  weight = 1 },
+]
+more = [{ measure = "decks_played", weight = 2 }]
+population = 20
+baseline = "examples/baseline_cards.toml"
+
+[breed]
+parents_top_pct = 20
+mutate_pct = 3
+mix_from_parents = 2
+
+[niches]
+by = "play_style"          # fast, slow, combo
+
+[run]
+project_seed = 42
+mode = "fast"              # fast = seasons back-to-back on saved data
+
+[fossil]
+every = "patch"
+```
+
+**R-LANG-03** `MVP0` Tables map one to one onto the parts of §1: `[habitat]`, `[seed]`, `[thrive]`, `[breed]`, one
+table per optional organ, `[fossil]`, plus `[run]` for the project seed and the mode.
+
+**R-LANG-04** `MVP0` The reader accepts only the tables and keys the current MVP uses. An unknown table or key is an
+error, never ignored (P-2); so is a missing key or a value of the wrong type. In MVP 0 the accepted set is exactly the
+file above, and the error names the table and the key: the standard TOML reader gives no line numbers
+(`docs/code-conventions.md` CC-PY-03). From MVP 1 the error names the line.
+
+**R-LANG-05** `MVP0` A gene is `{ name, each, min, max }`: an integer per `each` item (a card), bounds inclusive.
+Choice genes (`{ name, from = [...] }`), lists and grow rules come with the parameter road in MVP 1.
+
+## 4. Errors
+
+**R-LANG-06** `MVP1` Every error has a stable code shown with `sporo explain <code>`. In learner mode the message is
+what went wrong, which line, and one fixed example, in 12 words or fewer (`concept/14` R-LRN-05).
+
+**R-LANG-07** `MVP1` **One plan.** Every form of the setup file (TOML, then the language) compiles to the same checked
+plan, written as canonical bytes and named by its hash (`engine/21` plans). The engine reads only the plan, never the
+setup text. The same meaning gives the same plan hash whichever form it was written in, so moving a file from TOML to
+the language changes no stored result (P-5).
+
+## 5. Open
+
+The full grammar of the language is not written yet (Q-4). It is designed after the engine works, from the TOML keys
+people actually use.

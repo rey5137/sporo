@@ -1,0 +1,66 @@
+# 21 — Data and Storage
+
+**Covers:** the metadata database's tables, the blob store, how keys are made, cleanup, and end dates.
+**Read when:** adding a table or column, changing a key, or touching cleanup.
+**Owns:** `R-STO-*`. From MVP 1; MVP 0 keeps TOML files in git (`mvp0/30`).
+
+---
+
+## 1. Two stores
+
+The **metadata database** holds small facts (SQLite at first, Postgres later). The **blob store** holds big things,
+each a file named by the SHA-256 of its bytes (a local folder at first, S3-compatible storage later).
+
+| Table | One row is | Main fields |
+|---|---|---|
+| plans | one compiled setup file | plan_hash, body_plan_hash, score_plan_hash, sporo_version |
+| genomes | one set of genes | genome_hash, body_plan_hash, genes (canonical JSON) |
+| builds | one compile | build_key, toolchain_id, body_hash, status, log_hash |
+| candidates | one program in a season (family tree only) | cand_id, genome_hash, body_hash, season, niche, parent_ids |
+| runs | one body on one input | run_key, output_hash, fuel, result kind |
+| results | one simulator result for one run on one case (D-21) | result_key, run_key, case hash, simulator id, simulator settings hash, result_hash |
+| scores | one body scored on one input set | run set hash, judge_version, score_plan_hash, gate results, score vector |
+| elites | one place in a niche's best list | niche, season, rank, cand_id |
+| seasons | one test round, as a state machine | season_no, seed, state, plan_hash, inputset_hash, senses_hash, organ_state_hash |
+| decisions | one choice that is not pure | season, kind (AI ok, refused, failed, late; infra retry), subject, result |
+| jobs | one unit of work | job_key, kind, state, attempt, lease_until, result_hash |
+| promotion_tests | one promotion test run (D-23) | candidate, promotion set hash, test settings hash, verdict |
+| ai_calls | one AI request | prompt_hash, sample_no, model, params, response_hash, tokens, cost |
+| budget | money and CPU spent | scope (night, month), limit, used |
+| inputs | one saved input | input_hash, from (real or simulator), day, niche, split (train or promotion), expires_at |
+| calls | one live call in the app | input_hash, senses_hash, fossil_id, output_hash, expires_at |
+| pains | one complaint test | pain_id, author, text, input_hash, check, status, expires_at |
+| fossils | one frozen winner | fossil_id, cand_id, bundle_hash, engine_signature, state |
+| deployments | one signed approval | env, fossil_id, seq, not_after, owner_signature |
+| devices | one enrolled device (for `herd`) | device_key, person, enrolled_by, revoked_at |
+| events | one line of the audit log | time, actor, kind, payload_hash |
+
+## 2. Rules
+
+**R-STO-01** `MVP1` **Rows are never edited,** except status fields. A new fact is a new row. From scaling stage 3 only
+the scheduler holds write access, so a broken worker cannot change rows (`engine/26`).
+
+**R-STO-02** `MVP1` **Keys are hashes of exactly what decides the result.** `run_key` = hash(body_hash, input_hash,
+senses_hash, sandbox settings hash, runtime version). A score is keyed by its runs plus the judge version and the score
+plan. So an elite that lives on into the next season is not run again, and changing a `thrive` weight re-scores without
+re-running.
+
+**R-STO-03** `MVP1` **Blob first, row second.** A blob is written before the row that points to it.
+
+**R-STO-04** `MVP1` **Cleanup is mark and sweep.** Start from the roots (live and proposed fossils, confirmed pains,
+current elites, pinned seasons), keep everything they reach, and delete the rest only after a grace period of some
+hours.
+
+**R-STO-05** `MVP1` **Data has an end date.** Inputs, calls and pains carry `expires_at`; replay works until that date.
+A fossil's saved calls are kept at least as long as the fossil is live.
+
+**R-STO-06** `MVP1` Every input row records its split, train or promotion, when it is saved; the split never changes
+(INV-2).
+
+**R-STO-07** `MVP1` **Simulator results have their own key.** `result_key` = hash(run output hash, case hash, simulator
+id, simulator settings hash). A score is keyed by its results, so a changed simulator re-scores without re-running a
+body and can never change a score silently (D-21).
+
+**R-STO-08** `MVP1` **Every promotion test is counted.** A `promotion_tests` row records each test run against a
+promotion set: candidate, set hash, test settings and verdict. Promotion outputs live in a vault area of the blob store
+that only the judge process can open (D-23, R-SEC-04).
