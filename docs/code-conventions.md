@@ -1,6 +1,7 @@
 # Code conventions
 
-These apply to all code in the repo. MVP 0 is Python; the Rust rules are added with MVP 1.
+These apply to all code in the repo. MVP 0 is Python; the Rust rules are added with MVP 1. The spec's rules
+(`docs/spec/`) say what to build; these say how to write it.
 
 ## Python (MVP 0)
 
@@ -10,27 +11,31 @@ These apply to all code in the repo. MVP 0 is Python; the Rust rules are added w
 - **CC-PY-04** Plain dataclasses (`frozen=True` where the value is a record: genes, scores, fossils). No class where a
   function will do.
 
-## Determinism
+## Determinism (INV-1, `docs/spec/engine/24-determinism-replay.md`)
 
 - **CC-DET-01** Never use the global `random` module, `numpy.random` without a seed, `time`, `uuid4` or `hash()` of a
-  `str` in anything that affects a result. Every generator is built from a seed passed in by the caller.
+  `str` in anything that affects a result. Every generator is built from a seed passed in by the caller (R-DET-03).
 - **CC-DET-02** Seeds are derived, never invented: `season_seed = hash(project_seed, season_no)`, and a stream per
-  (season seed, niche, child number). Derive with SHA-256 over a fixed byte encoding.
+  (season seed, purpose, niche, child number). Derive with SHA-256 over a fixed byte encoding (R-DET-02).
 - **CC-DET-03** Iterate in a defined order: sort dict keys and file names before using them to make a choice.
+- **CC-DET-04** Write files that are compared or committed (fossils, inputs, saved scores) in a fixed key order, so the
+  same value is the same bytes.
 
-## Data
+## Data (INV-2)
 
 - **CC-DATA-01** The search reads only `data/train/`. Only the promotion test reads `data/promotion/`; a test guards
-  this.
+  this (AC-M0-05).
 - **CC-DATA-02** Fossils are TOML files under `mvp0/fossils/`, one per fossil, committed to git. Scratch runs go to
   `mvp0/runs/` (ignored).
 
-## Tests
+## Tests (`docs/spec/delivery/60-testing.md`)
 
 - **CC-TEST-01** Tests run offline with fixed seeds. A test of a search result also checks that a second run with the
-  same seed gives the same result.
-- **CC-TEST-02** Name a test after the step and behaviour it covers (`test_sim_same_seed_same_win_rates`).
+  same seed gives the same result (R-QA-02).
+- **CC-TEST-02** Name a test after the step and behaviour it covers (`test_sim_same_seed_same_win_rates`) and name the
+  `AC-*` it realises in its docstring (R-QA-03).
 
 ## Comments
 
-- **CC-DOC-01** A module docstring says what the module owns. Comments explain *why*, at the line they guard, once.
+- **CC-DOC-01** A module docstring says what the module owns and cites the spec ids it implements. Comments explain
+  *why*, at the line they guard, once. Cite ids (`R-M0-06`, `INV-2`) rather than restating the spec.

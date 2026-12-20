@@ -1,7 +1,12 @@
 # sporo0 — MVP 0
 
-A small Python test that answers one question before the Rust engine is built: can the search beat a human on a real
-problem? The problem is card-game balance; the baseline is hand-tuned card numbers. The steps are in
+A game designer tunes card numbers by hand: change a card, run seeded bot matches, read the win rates, repeat. This
+small Python test asks one question before the Rust engine is built: can a search do that job better than the hand-tuned
+numbers, and prove it on decks it never saw?
+
+The card game here is small and built in. You cannot plug in your own game yet; that comes with MVP 1. `sporo0/sim.py`
+holds the simulator: one match from one seed, the same result every time. The spec is
+[`docs/spec/mvp0/30-python-test.md`](../docs/spec/mvp0/30-python-test.md) and the slices are in
 [`docs/plan/mvp-plan.md`](../docs/plan/mvp-plan.md).
 
 | Path | Holds |

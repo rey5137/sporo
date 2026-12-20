@@ -3,21 +3,41 @@
 [![CI](https://github.com/rey5137/sporo/actions/workflows/ci.yml/badge.svg)](https://github.com/rey5137/sporo/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-A framework where programs live. You do not write the program: you write the world it must live in, and the engine
-grows, tests and keeps the best programs, season after season.
+Sporo balances the numbers in your game. It is for game designers who can code: card games, roguelike deckbuilders,
+auto-battlers, game economies.
 
-You write three things in a short setup file:
+Balancing by hand is slow. You change a card, run a batch of seeded bot matches, read the table and change it again.
+One play style gets fixed and another breaks. Sporo runs that loop for you and checks the result.
 
-- **Seed:** a small list of genes. The program grows from it.
-- **Habitat:** the input data, the limits (time, memory, money) and the food (real use).
-- **Pressure:** what is good, what is bad, and your complaints.
+You bring a headless simulator of your game: it plays one match from a seed and returns the result. Then you write a
+short setup file with three things:
 
-The engine grows many candidates, runs them on saved inputs, keeps the best of each niche, and freezes a winner as a
-**fossil**: a frozen copy that runs the same way every time. Only a fossil the owner approved ever works with real
-users. See [the overview](docs/overview.md).
+- **Seed:** the numbers Sporo may change (the genes) and their ranges.
+- **Habitat:** your simulator, your decks and your current numbers, which are the baseline to beat.
+- **Pressure:** what is good (`thrive`): hard rules that must hold, and targets such as "every deck near a 50% win
+  rate".
 
-> **Status: MVP 0, not started.** `mvp0/` holds a Python test of the search on one problem, card-game balance, before
-> any of the Rust engine exists. Nothing here is usable yet.
+Sporo then:
+
+- searches the numbers, season after season, with no hand tuning;
+- keeps a best answer for every play style (a **niche**), not one winner for all;
+- throws out any candidate that breaks a hard rule before it scores the rest;
+- tests the winner against your current numbers on decks the search never saw;
+- freezes the winner as a **fossil**: a small file that gives the same result, byte for byte, on every replay;
+- tells you which numbers changed and where they came from (`why`, `diff`).
+
+Nothing ships on its own. A fossil goes live only when you say yes.
+
+The cost is the simulator: Sporo ships no game, so you write yours, with its bots. The
+[habitat contract](docs/spec/concept/10-core-model.md) says what it must do.
+
+Later versions aim at other users too: people who evolve code with an AI and want exact replay and a held-out test,
+engineers tuning server settings who want a safe road to production, and teachers. The order is in
+[the spec](docs/spec/SPEC.md).
+
+> **Status: MVP 0, not started.** `mvp0/` holds a Python test of the search on one problem, card-game balance, with a
+> small built-in game, before any of the Rust engine exists. Nothing here is usable yet, and you cannot plug in your own
+> game until MVP 1.
 
 ## MVP 0 example
 
@@ -54,6 +74,12 @@ uv run pytest
 ```
 
 From MVP 1 the engine is Rust (with Wasmtime); MVP 0 stays as the reference test.
+
+## Documentation
+
+- [Spec](docs/spec/SPEC.md): what Sporo is and does, rule by rule, with a routing table.
+- [MVP plan](docs/plan/mvp-plan.md): how the current MVP splits into slices.
+- [Code conventions](docs/code-conventions.md).
 
 ## Contributing
 
