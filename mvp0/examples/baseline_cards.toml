@@ -1,2 +1,579 @@
-# The hand-tuned card numbers the search must beat (MVP 0 step 3).
-# Placeholder: the card list is written with the simulator (step 1).
+[creatures.1]
+cost = 1
+attack = 2
+defense = 1
+
+[creatures.2]
+cost = 1
+attack = 1
+defense = 2
+
+[creatures.3]
+cost = 1
+attack = 2
+defense = 2
+
+[creatures.4]
+cost = 2
+attack = 1
+defense = 5
+
+[creatures.5]
+cost = 2
+attack = 4
+defense = 1
+
+[creatures.6]
+cost = 2
+attack = 3
+defense = 2
+
+[creatures.7]
+cost = 2
+attack = 2
+defense = 2
+
+[creatures.8]
+cost = 2
+attack = 2
+defense = 3
+
+[creatures.9]
+cost = 3
+attack = 3
+defense = 4
+
+[creatures.10]
+cost = 3
+attack = 3
+defense = 1
+
+[creatures.11]
+cost = 3
+attack = 5
+defense = 2
+
+[creatures.12]
+cost = 3
+attack = 2
+defense = 5
+
+[creatures.13]
+cost = 4
+attack = 5
+defense = 3
+
+[creatures.14]
+cost = 4
+attack = 9
+defense = 1
+
+[creatures.15]
+cost = 4
+attack = 4
+defense = 5
+
+[creatures.16]
+cost = 4
+attack = 6
+defense = 2
+
+[creatures.17]
+cost = 4
+attack = 4
+defense = 5
+
+[creatures.18]
+cost = 4
+attack = 7
+defense = 4
+
+[creatures.19]
+cost = 5
+attack = 5
+defense = 6
+
+[creatures.20]
+cost = 5
+attack = 8
+defense = 2
+
+[creatures.21]
+cost = 5
+attack = 6
+defense = 5
+
+[creatures.22]
+cost = 6
+attack = 7
+defense = 5
+
+[creatures.23]
+cost = 7
+attack = 8
+defense = 8
+
+[creatures.24]
+cost = 1
+attack = 1
+defense = 1
+
+[creatures.25]
+cost = 2
+attack = 3
+defense = 1
+
+[creatures.26]
+cost = 2
+attack = 3
+defense = 2
+
+[creatures.27]
+cost = 2
+attack = 2
+defense = 2
+
+[creatures.28]
+cost = 2
+attack = 1
+defense = 2
+
+[creatures.29]
+cost = 2
+attack = 2
+defense = 1
+
+[creatures.30]
+cost = 3
+attack = 4
+defense = 2
+
+[creatures.31]
+cost = 3
+attack = 3
+defense = 1
+
+[creatures.32]
+cost = 3
+attack = 3
+defense = 2
+
+[creatures.33]
+cost = 4
+attack = 4
+defense = 3
+
+[creatures.34]
+cost = 5
+attack = 3
+defense = 5
+
+[creatures.35]
+cost = 6
+attack = 5
+defense = 2
+
+[creatures.36]
+cost = 6
+attack = 4
+defense = 4
+
+[creatures.37]
+cost = 6
+attack = 5
+defense = 7
+
+[creatures.38]
+cost = 1
+attack = 1
+defense = 3
+
+[creatures.39]
+cost = 1
+attack = 2
+defense = 1
+
+[creatures.40]
+cost = 3
+attack = 2
+defense = 3
+
+[creatures.41]
+cost = 3
+attack = 2
+defense = 2
+
+[creatures.42]
+cost = 4
+attack = 4
+defense = 2
+
+[creatures.43]
+cost = 6
+attack = 5
+defense = 5
+
+[creatures.44]
+cost = 6
+attack = 3
+defense = 7
+
+[creatures.45]
+cost = 6
+attack = 6
+defense = 5
+
+[creatures.46]
+cost = 9
+attack = 7
+defense = 7
+
+[creatures.47]
+cost = 2
+attack = 1
+defense = 5
+
+[creatures.48]
+cost = 1
+attack = 1
+defense = 1
+
+[creatures.49]
+cost = 2
+attack = 1
+defense = 2
+
+[creatures.50]
+cost = 3
+attack = 3
+defense = 2
+
+[creatures.51]
+cost = 4
+attack = 3
+defense = 5
+
+[creatures.52]
+cost = 4
+attack = 2
+defense = 4
+
+[creatures.53]
+cost = 4
+attack = 1
+defense = 1
+
+[creatures.54]
+cost = 3
+attack = 2
+defense = 2
+
+[creatures.55]
+cost = 2
+attack = 0
+defense = 5
+
+[creatures.56]
+cost = 4
+attack = 2
+defense = 7
+
+[creatures.57]
+cost = 4
+attack = 1
+defense = 8
+
+[creatures.58]
+cost = 6
+attack = 5
+defense = 6
+
+[creatures.59]
+cost = 7
+attack = 7
+defense = 7
+
+[creatures.60]
+cost = 7
+attack = 4
+defense = 8
+
+[creatures.61]
+cost = 9
+attack = 10
+defense = 10
+
+[creatures.62]
+cost = 12
+attack = 12
+defense = 12
+
+[creatures.63]
+cost = 2
+attack = 0
+defense = 4
+
+[creatures.64]
+cost = 2
+attack = 1
+defense = 1
+
+[creatures.65]
+cost = 2
+attack = 2
+defense = 2
+
+[creatures.66]
+cost = 5
+attack = 5
+defense = 1
+
+[creatures.67]
+cost = 6
+attack = 5
+defense = 5
+
+[creatures.68]
+cost = 6
+attack = 7
+defense = 5
+
+[creatures.69]
+cost = 3
+attack = 4
+defense = 4
+
+[creatures.70]
+cost = 4
+attack = 6
+defense = 3
+
+[creatures.71]
+cost = 4
+attack = 3
+defense = 2
+
+[creatures.72]
+cost = 4
+attack = 5
+defense = 3
+
+[creatures.73]
+cost = 4
+attack = 4
+defense = 4
+
+[creatures.74]
+cost = 5
+attack = 5
+defense = 4
+
+[creatures.75]
+cost = 5
+attack = 6
+defense = 5
+
+[creatures.76]
+cost = 6
+attack = 5
+defense = 5
+
+[creatures.77]
+cost = 7
+attack = 7
+defense = 7
+
+[creatures.78]
+cost = 8
+attack = 5
+defense = 5
+
+[creatures.79]
+cost = 8
+attack = 8
+defense = 8
+
+[creatures.80]
+cost = 8
+attack = 8
+defense = 8
+
+[creatures.81]
+cost = 9
+attack = 6
+defense = 6
+
+[creatures.82]
+cost = 7
+attack = 5
+defense = 5
+
+[creatures.83]
+cost = 0
+attack = 1
+defense = 1
+
+[creatures.84]
+cost = 2
+attack = 1
+defense = 1
+
+[creatures.85]
+cost = 3
+attack = 2
+defense = 3
+
+[creatures.86]
+cost = 3
+attack = 1
+defense = 5
+
+[creatures.87]
+cost = 4
+attack = 2
+defense = 5
+
+[creatures.88]
+cost = 5
+attack = 4
+defense = 4
+
+[creatures.89]
+cost = 5
+attack = 4
+defense = 1
+
+[creatures.90]
+cost = 8
+attack = 5
+defense = 5
+
+[creatures.91]
+cost = 0
+attack = 1
+defense = 2
+
+[creatures.92]
+cost = 1
+attack = 0
+defense = 1
+
+[creatures.93]
+cost = 1
+attack = 2
+defense = 1
+
+[creatures.94]
+cost = 2
+attack = 1
+defense = 4
+
+[creatures.95]
+cost = 2
+attack = 2
+defense = 3
+
+[creatures.96]
+cost = 2
+attack = 3
+defense = 2
+
+[creatures.97]
+cost = 3
+attack = 3
+defense = 3
+
+[creatures.98]
+cost = 3
+attack = 2
+defense = 4
+
+[creatures.99]
+cost = 3
+attack = 2
+defense = 5
+
+[creatures.100]
+cost = 3
+attack = 1
+defense = 6
+
+[creatures.101]
+cost = 4
+attack = 3
+defense = 4
+
+[creatures.102]
+cost = 4
+attack = 3
+defense = 3
+
+[creatures.103]
+cost = 4
+attack = 3
+defense = 6
+
+[creatures.104]
+cost = 4
+attack = 4
+defense = 4
+
+[creatures.105]
+cost = 5
+attack = 4
+defense = 6
+
+[creatures.106]
+cost = 5
+attack = 5
+defense = 5
+
+[creatures.107]
+cost = 5
+attack = 3
+defense = 3
+
+[creatures.108]
+cost = 5
+attack = 2
+defense = 6
+
+[creatures.109]
+cost = 5
+attack = 5
+defense = 6
+
+[creatures.110]
+cost = 5
+attack = 0
+defense = 9
+
+[creatures.111]
+cost = 6
+attack = 6
+defense = 6
+
+[creatures.112]
+cost = 6
+attack = 4
+defense = 7
+
+[creatures.113]
+cost = 6
+attack = 2
+defense = 4
+
+[creatures.114]
+cost = 7
+attack = 7
+defense = 7
+
+[creatures.115]
+cost = 8
+attack = 5
+defense = 5
+
+[creatures.116]
+cost = 12
+attack = 8
+defense = 8

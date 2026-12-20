@@ -11,7 +11,7 @@ changes point back to it.
 ## 1. Decisions
 
 D-1 to D-15 settle where the first idea and the reviewed design disagreed; the design wins. D-30 to D-36 settle the
-questions that blocked MVP 0; D-37 to D-47 settle the rest.
+questions that blocked MVP 0. D-37 to D-47 settle the rest. D-48 fixes the MVP 0 battle rules and draw order.
 
 **D-1 — The body is a typed WIT interface, not `plan(input, senses) -> output` over bytes.**
 Bytes plus JSON let every candidate parse its own input and write its own output, so `1` and `1.0` compared unequal
@@ -166,8 +166,9 @@ baseline. Nobody in this project tunes them. What follows from it:
   global `random` in some bots, reseeds without a seed when a state is cloned, ships a wheel without the card list, and
   takes fixed decks only through private attributes. A parity test against `gym-locm`, for developers only, checks the
   engine. → R-M0-15.
-- **Bots:** deterministic ports of `gym-locm`'s rule-based and max-attack battle agents. No random bot and no search
-  bot. There is no draft phase: a deck is a fixed list of 30 card ids.
+- **Bots:** deterministic ports of `gym-locm`'s rule-based and max-attack battle agents. Both keep the reference
+  agent's order for equal choices (D-48). Neither uses randomness or search. There is no draft phase. A deck is a
+  fixed list of 30 card ids.
 - **Play styles**, set by a deck's cards (by published values, never a candidate's) and the bot that plays it: `fast`
   (cheap creatures, the max-attack bot), `slow` (costly cards, Guard creatures and red or blue items, the rule-based
   bot) and `combo` (green items on creatures with Lethal, Ward or Drain, the rule-based bot). → R-M0-03.
@@ -283,6 +284,15 @@ A small search may never beat OR-Tools on routing (P-7). Nothing is built for it
 **D-47 — The name is checked before the first release (Q-14).**
 The check covers web domains, the package registries (crates.io, PyPI, npm), the GitHub name and a trademark search by
 a lawyer. The crate and PyPI names are reserved early. → `reference/91`.
+
+**D-48 — MVP 0 battle reference and draw order.**
+MVP 0 follows LOCM 1.2, using `gym-locm==2.0.0b1` as its executable battle reference. Simultaneous lethal damage
+awards the second player the win. Turns count one-based battle rounds. The two battle bots preserve the reference
+agents' ordered choices, including stable attack ties, hand order and left-to-right lane order. Neither bot draws
+random numbers. A match makes one stream from its match key, shuffles copies of deck A then deck B in stored pairing
+order without resetting or aligning the stream, and draws from index zero. The first-player field assigns seats
+independently of shuffling. Parity bypasses shuffling in both engines. → `mvp0/30` R-M0-03, R-M0-10, R-M0-15, R-M0-16,
+AC-M0-18, AC-M0-21.
 
 ## 2. Questions and how they were settled
 

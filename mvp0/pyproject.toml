@@ -15,6 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+parity = ["gym-locm==2.0.0b1"]
 dev = [
   "pytest>=8",
   "ruff>=0.6",
@@ -35,3 +36,6 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.setuptools.package-data]
+"sporo0.locm" = ["cardlist.txt", "LICENSE", "SOURCE.md"]
