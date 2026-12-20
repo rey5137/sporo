@@ -60,14 +60,23 @@ planned. `pyribs` and `numpy` are pinned to exact versions, because a fossil mus
 dataclasses. It accepts only the tables and keys of `concept/12` §3. An unknown table or key, a missing key or a value
 of the wrong type is refused with an error naming the table and the key (R-LANG-04).
 
-**R-M0-03** `MVP0` **Step 1, simulator.** The game is the battle phase of Legends of Code and Magic (LOCM) 1.2, as its
-published rules state (D-30): 30 health, a 30-card deck, 4 cards in hand for the first player and 5 for the second,
-mana that grows by one a turn up to 12, at most 6 creatures on a board and 8 cards in hand, the six abilities
-(Breakthrough, Charge, Drain, Guard, Lethal, Ward), green, red and blue items, and runes. There is no draft phase. One
-match takes the tuned card list, two decks, which deck plays first and a match seed, and returns the winner and the
-number of turns. The match seed only shuffles the two decks; a bot makes no random choice. `body.plan(input, senses)`
-runs once for a candidate: its input is the card list, and its output is the card list with the genes applied (the
-cost, attack and defense of each creature; items are unchanged).
+**R-M0-03** `MVP0` **Step 1, simulator.** The game is the battle phase of Legends of Code and Magic (LOCM) 1.2
+(D-30, D-48). There is no draft phase. `body.plan(input, senses)` runs once per candidate. It takes the card list
+and returns it with all 348 genes applied (cost, attack and defense of the 116 creatures). Items are unchanged.
+`play_match(cards, deck_a, deck_b, first, match_seed)` takes that tuned list, two decks, which deck plays first
+and a match seed. It returns `(winner, turns)`. The seed only shuffles the decks (R-M0-16).
+
+| Battle | Rule |
+|---|---|
+| Start | Each player starts with 30 health and 30 cards. Deal 4 to the first player and 5 to the second before ordinary draws. Their first actions start with hands of 5 and 6 respectively. |
+| Mana | Base mana grows by one per turn from 1 to 12. The second player gets 1 extra each turn (up to 13 total) until ending a turn with no mana left. |
+| Board | Each player has two lanes of three creatures each. Attacks stay in one lane. An opposing Guard in that lane must be attacked before other targets there or the opponent. |
+| Abilities | Charge allows an immediate attack. Ward absorbs positive damage once. Lethal requires positive damage. Breakthrough deals excess attack damage to the opponent. Drain heals the attacking player for damage dealt, including overkill. |
+| Items | Green targets a friendly creature, red an enemy creature, blue an enemy creature or the opponent. Items reach either lane. Apply printed health changes and extra draws independently. |
+| Runes | Crossing 25, 20, 15, 10 or 5 health on the way down grants one extra draw next turn per rune broken. Healing never restores a rune. |
+| Draws | Draw one card plus any extra draws at the start of a turn. Each unavailable draw drops health to the next remaining rune and breaks it, or to zero if none remain. Check for an empty deck first. Otherwise a full hand of eight wastes the draw without taking a card. |
+| Rounds | `turns` starts at 1 and increases after the second player passes. From round 51 on, treat the active player's deck as empty before drawing. |
+| Simultaneous lethal damage | If both players die together, the second player wins, as in `gym-locm` (D-48). |
 
 A deck is a list of 30 card ids, at most two of one card, tagged with a play style, which is the niche. The style is
 set from the published card values, never from a candidate's, so a deck is the same deck for every candidate:
@@ -78,8 +87,18 @@ set from the published card values, never from a candidate's, so a deck is the s
 | `slow` | at least 14 cards with a published cost of 5 or more, at least 6 creatures with Guard, at least 4 red or blue items | rule-based |
 | `combo` | exactly 10 green items and 20 creatures, at least 10 of them with Lethal, Ward or Drain | rule-based |
 
-The two bots are deterministic ports of `gym-locm`'s max-attack and rule-based battle agents. Where a bot finds two
-equal choices, it takes the one with the lower card id, then the lower place in hand or on the board.
+The two bots are deterministic ports of the battle agents in `gym-locm` (D-48). Each chooses one action, then
+considers the new state, and passes when out of actions. Neither draws random numbers. Each card copy has a unique
+instance id. Both bots keep hand order, scan the left lane before the right and keep summon order within a lane.
+Equal attacks keep their original order. No set or dictionary order decides an action.
+
+- **Max-attack** takes the highest-attack eligible attacker in the first lane with one. It attacks the first
+  opposing Guard there, or the opponent if there is none. If it cannot attack, it summons the highest-attack
+  affordable creature into the first lane with room. It ignores items.
+- **Rule-based** takes the first affordable play it can make in hand order. It summons only into lane `turn % 2`
+  (right on odd rounds), plays green on the first friendly creature, red on the first enemy creature and blue on
+  the opponent. If it cannot play a card, it attacks in board order, targeting the first opposing Guard in the
+  attacker's lane or the opponent. It checks `can_attack` directly, so it skips newly summoned Charge creatures.
 
 **R-M0-04** `MVP0` **Step 2, inputs.** Sets of decks and match pairings are generated from fixed seeds, one seed for
 each set. The train set has 30 decks, 10 for each play style; every pair of decks plays 8 matches, 4 with each deck
@@ -88,10 +107,10 @@ every pair plays 6 matches, 3 with each deck first: 1 770 pairs, 10 620 matches 
 deck and no pairing. The search's loader can open only `train`, and no module the search imports reads `promotion`
 (INV-2).
 
-**R-M0-10** `MVP0` **One seed per match.** Each pairing in an input file carries its own match seed, and a match's
-random choices come only from that seed. So every candidate and the baseline play the same matches: the baseline can be
-scored once (R-M0-05), an elite's score does not change from season to season, and the paired test compares like with
-like (R-M0-07). The season seed feeds the search only, never the simulator.
+**R-M0-10** `MVP0` **One seed per match.** The baseline and every candidate use the same match seed and seats saved
+with each pairing in the input file. Only the deck shuffles use that seed (D-48, R-M0-16). The baseline can be
+scored once (R-M0-05), an elite's score does not change from season to season, and the paired test compares like
+with like (R-M0-07). The season seed feeds the search only, never the simulator.
 
 **R-M0-05** `MVP0` **Steps 3 and 4, baseline and judge.** The baseline (the published creature values) is scored once
 on both sets and the result is saved. The search uses the baseline's train values only; its promotion values are read
@@ -178,11 +197,23 @@ license, and the package ships the three files. `examples/baseline_cards.toml` h
 defense of the 116 creatures, written from the list. This is part of the first slice (`docs/plan/mvp-plan.md` §1).
 
 **R-M0-15** `MVP0` **`sporo0` has its own battle engine, checked against `gym-locm`.** `sim.py` implements the game and
-the two bots itself; `gym-locm` is never imported at run time (D-30). A parity test, for developers only, plays the
-same matches on both: the same decks given in the same draw order (no shuffle), the same bots and the same first
-player must give the same winner, the same number of turns and the same final health of both players. Its match list
-covers each ability, each kind of item and both bots. `gym-locm` is an optional test dependency at a pinned version;
-the test is skipped where it is not installed, and CI runs it in one job on one Python version.
+the two bots itself (D-30). Only `tests/test_parity.py` imports `gym-locm==2.0.0b1`, an optional test dependency
+in the `parity` extra. The Linux Python 3.12 parity job installs that extra and fails if a dependency is missing
+or parity is skipped. Elsewhere the test may skip if the extra is absent.
+
+The test plays a stated list of matches with the same draw order, bots and first player in both engines (D-48).
+An internal entry point in `sim.py` plays without shuffling and returns the winner, turns and both final healths.
+The public match result stays as in R-M0-03. The test adapts the reference engine as follows.
+
+1. Make reference cards from the vendored list (the wheel omits it). Suppress `DraftPhase.prepare` while constructing
+   `State(seed=0, version="1.2")`.
+2. Give `players[0]` the deck that plays first and `players[1]` the other, both in forward draw order.
+3. Set `state.phase = Phase.BATTLE` and `state._phase = state.battle_phase`. Give the battle phase a generator
+   whose `shuffle` does nothing. Call its `prepare()` once. It reverses the decks and assigns instance ids.
+4. Run the reference agents on that engine without cloning. Run the independent ports on `sporo0`. Map both
+   results back to deck identities and compare the winner, round count and each deck's final health.
+5. Check that each ability and each item colour actually takes effect. Exercise both bots, opening draws, bonus
+   mana, empty decks, equal attacks and simultaneous lethal damage.
 
 **R-M0-16** `MVP0` **Seeds, streams and the generator** (R-DET-02, D-34). Every key is SHA-256 over a tag (ASCII, ending
 in one zero byte) followed by fixed-width fields. `u32be` and `u64be` are unsigned big-endian integers; a name is one
@@ -202,6 +233,11 @@ draws again while `x >= 2^64 - (2^64 mod n)`, then returns `x mod n`. A shuffle 
 down, with `j = below(i + 1)`. The generator gives no floats. Python's `random` and `numpy.random` are never used,
 because they do not promise the same numbers on every version (R-QA-08).
 
+A match copies its decks and uses one stream from the match key to shuffle A then B in stored pairing order
+(D-48). For each deck swap positions `i` and `below(i + 1)` for `i` from 29 down to 1. Never call `below(1)`.
+Continue with the next number for B, keeping any unused numbers in the current block. Draw from index zero first.
+The first-player field assigns seats independently of the shuffle.
+
 **R-M0-17** `MVP0` **The promotion log, and a "no".** `fossils/promotion_tests.toml` has one row for every promotion
 test, in order: the SHA-256 of the promotion set, the train set, the setup file, the baseline file and the card list,
 the project seed, the season count, the candidate's genome hash, the test's settings, the score at the tested index,
@@ -217,7 +253,7 @@ and MVP 0 ends with a "no" (D-35). Tests use small fixture sets and their own lo
 | ID | Step | Criterion |
 |---|---|---|
 | **AC-M0-01** | 1 | The same seed gives the same win rates twice; different seeds give different win rates. |
-| **AC-M0-02** | 1 | A deliberately strong card raises the win rate of the decks that hold it by more than a threshold the test states with its seed and match count (R-QA-04). |
+| **AC-M0-02** | 1 | A deliberately strengthened card raises the win rate of decks holding it above baseline by more than a stated threshold. Pair matches by seed and seat. State the seed, match count and why chance alone is unlikely to clear the threshold (R-QA-04). |
 | **AC-M0-03** | setup | `examples/cardgame.toml` round-trips into the dataclasses; an unknown table or key, a missing key, a wrong type and a missing baseline are each refused naming the table and key. |
 | **AC-M0-04** | 2 | Regenerating the inputs with the same seed gives byte-identical files. |
 | **AC-M0-05** | 2 | The search's loader refuses `data/promotion/`. |
@@ -233,10 +269,10 @@ and MVP 0 ends with a "no" (D-35). Tests use small fixture sets and their own lo
 | **AC-M0-15** | 2 | No deck, pairing or match seed appears in both `data/train/` and `data/promotion/`. |
 | **AC-M0-16** | 5 | A search run completes with `data/promotion/` removed, and gives the same archives as with it present. |
 | **AC-M0-17** | 1, 5 | A run with 1 worker and a run with 4 workers give byte-identical archives, saved scores and fossil (R-M0-13). |
-| **AC-M0-18** | 1 | The parity test of R-M0-15 passes against the pinned `gym-locm` on its stated match list. |
+| **AC-M0-18** | 1 | The Linux Python 3.12 job runs and passes R-M0-15 against `gym-locm==2.0.0b1`. Every listed match agrees on winner, turns and both final healths. The test proves each ability and item colour takes effect and includes a simultaneous lethal win for the second player. |
 | **AC-M0-19** | 1 | The vendored card list has 160 cards and its license and source note beside it; `examples/baseline_cards.toml` equals the list's creature values; every baseline value is inside its gene's range (R-M0-14). |
 | **AC-M0-20** | 7 | A candidate as strong as the baseline (the baseline's own numbers played on other match seeds), tested with a minimum gain of 0, passes on at most 18 of 200 input seeds; the test states its seeds and set size (R-QA-04). |
-| **AC-M0-21** | 5 | Fixed test vectors for the season seed, a stream key, the first numbers of a stream, `below` and a shuffle give the same values on Python 3.12 and 3.13 (R-M0-16). |
+| **AC-M0-21** | 1, 5 | Fixed vectors for the season seed, a stream key, the first numbers of a stream, `below` and a shuffle agree on Python 3.12 and 3.13 (R-M0-16). With match seed 42 and both decks in id order 1 through 30, the first six draws are `19, 9, 24, 16, 25, 14` for A and `21, 10, 9, 30, 18, 24` for B, whichever plays first. |
 | **AC-M0-22** | 7, 8 | A second test of a promotion set by a different run is refused; the same run again gives the same row and adds none; a failed test writes a row and no fossil (R-M0-17). |
 
 ## 5. The MVP 0 form of the general rules
