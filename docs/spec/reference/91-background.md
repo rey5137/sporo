@@ -34,10 +34,10 @@ MVP 0. Specification gaming, the main risk of any evolved program, is described 
 
 ## 2. The name
 
-Sporo comes from "spore": a tiny seed that spreads and grows into new life. The earlier working name, Biota, was
-dropped because a Biota language already exists and the name is taken on npm and PyPI. Sporo was free on npm, PyPI and
-crates.io when checked; web domains and a legal trademark check are still open (Q-14). The name works for both halves:
-"the Sporo engine" and "a Sporo file".
+Sporo comes from "spore": a tiny seed that spreads and grows into new life. The earlier working name, Biota, was dropped
+because a Biota language already exists and the name is taken on npm and PyPI. Sporo was free on npm, PyPI and crates.io
+when checked; web domains and a legal trademark check are done before the first release (D-47). The name works for both
+halves: "the Sporo engine" and "a Sporo file".
 
 ## 3. Sources
 

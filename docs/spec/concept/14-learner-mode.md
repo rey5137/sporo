@@ -31,4 +31,4 @@ parser accepts both. Keywords may be shown translated.
 
 A first lesson: "Find the shortest path to 5 houses." Population 10, and the learner watches 3 rounds, one at a time.
 
-Open: whether the nature word or the plain word comes first (Q-11).
+Learner mode shows the plain word first; the reference docs show the nature word first (D-45).

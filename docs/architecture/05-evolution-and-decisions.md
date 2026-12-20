@@ -119,31 +119,32 @@ them, so the owner still runs one command. Builds on D-2, D-8.
 streams and its own encodings (D-25).
 *Consequences.* MVP 0 carries no engine weight. Its lessons arrive as decisions (D-n) and vectors.
 
-### 12.2 Open questions and the seam that absorbs each
+### 12.2 The questions and the seam that absorbs each
 
-This design settles none of them. The table shows that each option fits without a structural change.
+This design settles none of them; `reference/92` does (D-30 to D-47). The table shows that each answer fits without a
+structural change.
 
 | Question | Still open | Absorbed by | What changes when it is settled |
 |---|---|---|---|
-| Q-1 the card game, `plan`'s input and output, the baseline | yes | S-3: the simulator is behind one call; the body's types come from the habitat | MVP 0's `sim.py`, `body.py` and data. Nothing in the engine |
-| Q-2 `decks_played` | yes | S-3 `MeasureSet`, S-9 | one measure, or one line less in the example file |
-| Q-10 the promotion test | yes | S-9 `PairedTest`, the promotion policy, the ledger (§5.3) | values in the score plan; one test variant |
-| Q-15 what a niche holds | yes | S-9 `NicheScheme` (input selector + descriptor) and `Archive` | which scheme the `[niches]` table compiles to; the proposal rule |
-| Q-16 the scoring formula | yes | S-9 `ScoreFormula`, versioned by `judge_version`; `Gate` for `must` | one formula version; whether a `must` is a named check or an expression |
-| Q-17 the search's details and encodings | yes | `breed`'s parameters; `derive` and `hash_tuple` behind one module with a version (§7.1) | parameter meanings; derivation version 1 |
+| Q-1 the card game, `plan`'s input and output, the baseline | settled, D-30 | S-3: the simulator is behind one call; the body's types come from the habitat | MVP 0's `sim.py`, `body.py` and data. Nothing in the engine |
+| Q-2 `decks_played` | settled, D-31 | S-3 `MeasureSet`, S-9 | one measure, or one line less in the example file |
+| Q-10 the promotion test | settled, D-35 | S-9 `PairedTest`, the promotion policy, the ledger (§5.3) | values in the score plan; one test variant |
+| Q-15 what a niche holds | settled, D-33 | S-9 `NicheScheme` (input selector + descriptor) and `Archive` | which scheme the `[niches]` table compiles to; the proposal rule |
+| Q-16 the scoring formula | settled, D-32 | S-9 `ScoreFormula`, versioned by `judge_version`; `Gate` for `must` | one formula version; whether a `must` is a named check or an expression |
+| Q-17 the search's details and encodings | settled, D-34 | `breed`'s parameters; `derive` and `hash_tuple` behind one module with a version (§7.1) | parameter meanings; derivation version 1 |
 | Q-18 where the simulator runs, its languages, the call | no: D-17, D-29 | S-3: `ProcessSimulator` in MVP 1; `WasmSimulator` later | settled |
 | Q-19 the second habitat | settled, D-18 | S-3 | a second simulator and setup file; FF-12 proves no engine change |
 | Q-20 `niches` in MVP 1 | settled, D-19 | S-9 `Archive` in MVP 1; the `niches` `RuntimeHook` later | — |
-| Q-3 math of `grow`, `field`, `trail` | yes | S-2 (grow rules in the manifest), S-1 | organ and template internals |
-| Q-4 the grammar | yes | S-7 | a second front-end |
-| Q-5 how small a template can be | yes (smaller for audience 1 by D-17) | S-2, `sporo-body-sdk` | the kit |
-| Q-6 prompt injection | yes | S-6 prompt building; B3 and B5 | prompt layout |
-| Q-7 key recovery, enrolment | yes | §9.4; the devices table | CLI flows |
-| Q-8 deletion rules | yes | S-4 end dates and the sweep | policy values |
-| Q-9 reproducible Python builds | yes | S-2: replay uses stored components | only the audit job |
-| Q-11 nature or plain word first | yes | S-7 | front-end display |
-| Q-12 real sizes | yes | S-5, §10.2 | defaults |
-| Q-13, Q-14 | yes | not architectural | — |
+| Q-3 math of `grow`, `field`, `trail` | settled, D-37 | S-2 (grow rules in the manifest), S-1 | organ and template internals |
+| Q-4 the grammar | settled, D-38 | S-7 | a second front-end |
+| Q-5 how small a template can be | settled, D-39, D-17 | S-2, `sporo-body-sdk` | the kit |
+| Q-6 prompt injection | settled, D-41 | S-6 prompt building; B3 and B5 | prompt layout |
+| Q-7 key recovery, enrolment | settled, D-42 | §9.4; the devices table | CLI flows |
+| Q-8 deletion rules | settled, D-43 | S-4 end dates and the sweep | policy values |
+| Q-9 reproducible Python builds | settled, D-44 | S-2: replay uses stored components | only the audit job |
+| Q-11 nature or plain word first | settled, D-45 | S-7 | front-end display |
+| Q-12 real sizes | settled, D-40 | S-5, §10.2 | defaults |
+| Q-13, Q-14 | settled, D-46, D-47 | not architectural | — |
 
 ### 12.3 New questions, proposed
 

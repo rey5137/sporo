@@ -26,10 +26,11 @@ canonical bytes and named by its SHA-256 (INV-8). In MVP 0 that means genes, inp
 encoding.
 
 **R-DET-02** `MVP0` **One seed, many streams.** `season_seed = hash(project_seed, season_no)`. Each random choice gets
-its own stream, made from hash(season seed, purpose, niche, child number) and fed to a ChaCha20 generator (MVP 0 may
-use a seeded generator of the language with the same derivation, `docs/code-conventions.md` CC-DET-02). The index is
+its own stream, made from hash(season seed, purpose, niche, child number) and fed to a ChaCha20 generator (MVP 0 uses
+its own SHA-256 counter generator with the same derivation, `docs/code-conventions.md` CC-DET-02). The index is
 logical, never the order in which jobs finished. Changing one niche's stream never changes another niche's children.
-The byte encoding of the hash inputs and the MVP 0 generator are not fixed yet (Q-17).
+MVP 0's byte encodings and its generator, SHA-256 in counter mode, are fixed in `mvp0/30` R-M0-16 (D-34). They do not
+bind the engine, which starts fresh with ChaCha20 and its own encodings (D-25).
 
 **R-DET-03** `MVP0` **No hidden randomness or order.** No global generator, no wall clock, no salted hash (a string
 `hash()` in Python), and no dict, set or directory order feeds a result. Third-party search code (pyribs archives and

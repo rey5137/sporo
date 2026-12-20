@@ -30,7 +30,8 @@ and the decisions log, without rebuilding (`engine/24` R-DET-12).
 ## 2. CI gates
 
 **R-QA-07** `MVP0` Every pull request and every push to `main` runs, for `mvp0/` on Python 3.12 and 3.13: `ruff check`,
-`ruff format --check` and `pytest`. A change merges only with CI green.
+`ruff format --check` and `pytest`. One extra job, on one Python version, installs the pinned `gym-locm` and
+runs the parity test of R-M0-15. A change merges only with CI green.
 
 **R-QA-08** `MVP0` The same seed must give the same result on every CI runner: a test that passes on one Python version
 or operating system and fails on another is a determinism bug, never a flaky test.

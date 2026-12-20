@@ -182,7 +182,7 @@ Not in any MVP: live self-change. Every live change waits for the owner's yes.
 | App API | the runtime, falling back to the previous fossil, then the baseline | D-10, `engine/22` |
 | Herd votes | one vote per person, only from enrolled devices | D-11, `concept/11` |
 | Pains | the owner sees a pain's effect first; quotas and end dates | D-12, `concept/11` |
-| First demo | card-game balance against hand-tuned numbers; routing is a stretch test | D-13, `delivery/62` |
+| First demo | card-game balance against designer-tuned numbers; routing is a stretch test | D-13, `delivery/62` |
 | First build | MVP 0 in Python with TOML, then the Rust engine, then the language | D-14, `delivery/62` |
 | Organ hooks | seven plug points | D-15, `engine/20` |
 | First user | game designers who can code; other audiences in the order of §0 | D-16, P-8 |
@@ -191,6 +191,13 @@ Not in any MVP: live self-change. Every live change waits for the owner's yes.
 | Niches in MVP 1 | the niche archive is built in MVP 1; the runtime hook waits for the runtime | D-19, D-27, `concept/11` |
 | Binding checks | the habitat determinism check (R-CORE-16) and the audience order (R-RDM-05) are rules, not guidance | D-20 |
 | The simulator | the owner's own process in any language, one protocol over stdin/stdout, checked every season | D-29, `concept/10` R-CORE-18..21 |
+| MVP 0 game | Legends of Code and Magic 1.2 with its own small battle engine; the baseline is the published card values; genes are the cost, attack and defense of the 116 creatures | D-30, `mvp0/30` |
+| MVP 0 measures and score | `decks_played` is an effective number of decks; the score is a weighted mean of gains over the baseline; a zero baseline needs a `scale`; a `must` is a named check | D-31, D-32, `engine/23` |
+| MVP 0 niches | a play style's own archive and objective over whole card sets; one fossil proposed for a run | D-33, `mvp0/30` |
+| MVP 0 search and seeds | fixed operators, SHA-256 seed encodings and an own counter generator; `[run] seasons` | D-34, `mvp0/30` R-M0-16 |
+| Promotion test | a paired bootstrap of the whole score over promotion decks, 95% confidence, minimum gain 0.05; one test for each promotion set; a "no" is recorded | D-35, `engine/23` |
+| MVP 0 run size | matches in parallel workers with byte-identical results; one to two hours on 8 cores | D-36, `mvp0/30` R-M0-13 |
+| Later questions | `grow` math, the grammar, template size, real sizes, prompt injection, key recovery, deletion, Python builds, learner words, routing and the name each have a recorded default | D-37..D-47, `reference/92` |
 | Engine | Rust with Wasmtime; SHA-256, ChaCha20, minisign, SQLite then Postgres | `engine/20` §5 |
 | License | Apache-2.0 | `delivery/61` |
 

@@ -143,7 +143,7 @@ promotion set must never appear in any train-side row, blob, log or prompt (FF-6
 
 | Key | Held by | Used for | If lost or stolen |
 |---|---|---|---|
-| Owner's signing key | the owner's device | approvals (R-IFC-08) | the offline recovery key signs a key change; details are Q-7 |
+| Owner's signing key | the owner's device | approvals (R-IFC-08) | the offline recovery key signs a key change; details are D-42 |
 | Recovery key | offline | replacing the owner's key | — |
 | Engine signing key | the signer process | the fossil's engine signature | a new key; old fossils stay verifiable by the old public key |
 | Owner's public key | built into the runtime | verifying approvals | — |
@@ -219,7 +219,7 @@ that ran it; a season is pinned to one machine type; other types are used only a
 
 ### 10.2 Sizing
 
-The rough estimate of `engine/26` §3 is a hypothesis until measured (Q-12). The architecture's part is to make the
+The rough estimate of `engine/26` §3 is a hypothesis until measured (D-40). The architecture's part is to make the
 measurement cheap: each job records fuel, wall time, the stage it stopped at and the cache hits, as events (§10.3).
 The first numbers to measure in MVP 1: sandbox start cost with copy-on-write setup off, cost per case of a real
 simulator under each adapter of §6.3, and the share of runs answered from the cache.

@@ -103,7 +103,7 @@ Design points:
      run candidate, live fossil and baseline on every promotion input
        (own sandbox instances; own simulator instances; outputs stay in the vault)
      pair the results input by input                   -- same inputs, same input seeds (R-CORE-15)
-     paired test per the score plan's promotion policy -- sign test or bootstrap (6.9, Q-10)
+     paired test per the score plan's promotion policy -- a paired bootstrap in MVP 0 (6.9, D-35)
      append one row to the promotion ledger            -- which set, which candidate, which run
  J --verdict{vs_live: pass|fail, vs_baseline: pass|fail, totals per thrive line}--> S
 
@@ -119,8 +119,8 @@ Design points:
   baseline's train values (R-M0-05).
 - **The simulator is started fresh by the judge.** A simulator keeps no state between calls (R-CORE-16), but the wall
   does not rely on that: the judge never shares a simulator instance with the search.
-- **The ledger makes repeated attempts visible.** Every use of a promotion set is counted, so whichever way Q-10's
-  "repeated runs" point is settled, the data it needs exists.
+- **The ledger makes repeated attempts visible.** Every use of a promotion set is counted, so a rule on repeated
+  runs, such as D-35's one test for each set, has the count it needs.
 - **In MVP 1 this is one process.** The wall is then `PromotionCap` plus a test that the search finishes with the
   vault removed (FF-5), the same shape as AC-M0-05 and AC-M0-16. The request and verdict types are already the
   process protocol, so MVP 2 moves the runner without changing either side.
@@ -258,8 +258,9 @@ Properties the module guarantees, each with a test (§13):
 - **A closed list of purposes.** A purpose is an enum value in the core. A new organ adds a value; it cannot reuse
   one.
 - **One versioned encoding.** `derive` and `stream` call `hash_tuple` (§3.3). The byte layout and the generator are
-  what Q-17 leaves open for MVP 0. The engine records a `derivation` version on the season row and in the fossil's
-  pins, so the layout can be fixed once, and changed later without breaking old replays.
+  fixed for MVP 0 by D-34 (`mvp0/30` R-M0-16) and free for the engine (D-25). The engine records a `derivation` version
+  on the season row and in the fossil's pins, so the layout can be fixed once, and changed later without breaking old
+  replays.
 - **Streams are values.** A `Stream` is passed down by the caller. An organ's `vary` receives one; it cannot make
   one (L-2).
 

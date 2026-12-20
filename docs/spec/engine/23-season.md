@@ -34,7 +34,10 @@ MVP 2.)
 
 **R-SEA-06** `MVP0` **Score and keep.** Gates first (INV-3). The judge turns the survivors' outputs into the `thrive`
 numbers; each line is divided by the baseline's value before its weight is applied, so minutes and orders add up
-fairly. Each niche keeps its top K. Ties go to the smaller candidate, then to the smaller hash.
+fairly. With `n = value / baseline value`, a `less` line gains `1 - n` and a `more` line gains `n - 1`, and the score
+is `sum(weight * gain) / sum(weight)`: the baseline scores 0 and higher is better. A line whose baseline value is zero
+carries a `scale`, and `n = 1 + value / scale` (D-32, `concept/12` R-LANG-09). Each niche keeps its top K. Ties go to
+the smaller candidate, then to the smaller hash.
 
 **R-SEA-07** `MVP1` **Organs look back.** `trail`, `temperature`, `metabolism` and `energy` compute their new state from
 the results and save it (`engine/20` R-ARC-06). The new state is used next season only.
@@ -45,11 +48,12 @@ child (D-6, R-ORG-17).
 
 **R-SEA-09** `MVP0` **Fossil proposal (on its schedule): the promotion test.** The judge runs the niche's best on the
 promotion set with its private runner. It compares the candidate input by input with the live fossil and with the
-baseline, using a paired test (a sign test or a bootstrap) with a set confidence and a minimum gain. If both pass, the
-candidate becomes a proposed fossil (D-4, D-5). Only one proposal per niche may be in shadow at a time. In MVP 0 there
-is no live fossil, so the comparison is with the baseline only, and the test runs once, after the last season
-(`mvp0/30` R-M0-11). The test's choice, confidence, minimum gain and set
-size are decisions (Q-10).
+baseline, using a paired bootstrap of the whole score over the paired units, with a set confidence and a minimum
+gain (D-35). If both pass, the candidate becomes a proposed fossil (D-4, D-5). Only one proposal per niche may be in
+shadow at a time. Every test of a promotion set is counted (`engine/21` R-STO-08). In MVP 0 there is no live fossil, so
+the comparison is with the baseline only; the test runs once, after the last season, on one candidate for the run, and
+a promotion set is tested once (`mvp0/30` R-M0-07, R-M0-11, R-M0-17). MVP 0's numbers are 95% confidence, one-sided,
+10 000 resamples, a minimum gain of 0.05 and 60 promotion decks.
 
 ## 3. Two speeds
 

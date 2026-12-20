@@ -71,8 +71,9 @@ rule gets a stable id from the hash of its gene path, so ids survive mutation; h
 trace drives `sporo why` and `metabolism`, so a candidate must not be able to fake it.
 
 The honest cost: for each new kind of problem someone writes the template once. Sporo ships example templates, but
-cannot skip this step, so "you do not write the program" is true only after a template exists (Q-5). For the first
-audience the aim is that number tuning needs no template of their own, only a simulator (D-17, D-29, `concept/10` §6).
+cannot skip this step, so "you do not write the program" is true only after a template exists. The aim is a manifest and
+under 50 lines of code (D-39). For the first audience the aim is that number tuning needs no template of their own, only
+a simulator (D-17, D-29, `concept/10` §6).
 
 ## 3. Plug points
 

@@ -46,21 +46,24 @@ engineers tuning server settings who want a safe road to production, and teacher
 name = "CardGame"
 input = "decks"
 simulate = "bot_matches"
-matches_per_season = 10000
+matches_per_season = 3480
 
 [seed]
 name = "Cards"
 genes = [
-  { name = "attack", each = "card", min = 1, max = 10 },
-  { name = "cost",   each = "card", min = 1, max = 8 },
+  { name = "cost",    each = "creature", min = 0, max = 12 },
+  { name = "attack",  each = "creature", min = 0, max = 12 },
+  { name = "defense", each = "creature", min = 1, max = 12 },
 ]
 
 [thrive]
-must = ["every cost between 1 and 8"]
+must = [{ check = "cards_changed_at_most", value = 40 }]
 less = [{ measure = "distance_from_50pct_win_rate", weight = 10 }]
 ```
 
-The full file is [`mvp0/examples/cardgame.toml`](mvp0/examples/cardgame.toml).
+The game is Legends of Code and Magic 1.2, and the numbers to beat are its published card values. The full file is
+[`mvp0/examples/cardgame.toml`](mvp0/examples/cardgame.toml); it is brought in line with the spec
+([`concept/12` §3](docs/spec/concept/12-setup-language.md)) in the first slice.
 
 ## Building
 
