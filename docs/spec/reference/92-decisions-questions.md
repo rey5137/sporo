@@ -337,7 +337,7 @@ AC-M0-15, AC-M0-16, AC-M0-17, AC-M0-20, AC-M0-22.
 
 ## 2. Questions and how they were settled
 
-No question is open. A new question gets the next free number.
+Q-21 is open. A new question gets the next free number.
 
 | ID | Question | Settled by |
 |---|---|---|
@@ -361,6 +361,7 @@ No question is open. A new question gets the next free number.
 | **Q-18** | Where the simulator runs, in which languages, and whether a template is needed for number tuning. | D-17 (the number-tuning template) and D-29 (the owner's process, any language, one protocol) |
 | **Q-19** | MVP 1's second test habitat. | D-18 (a game economy) |
 | **Q-20** | Whether `niches` is in MVP 1. | D-19 (the archive in MVP 1) |
+| **Q-21** | Whether `sporo0 run` writes a static HTML report before the dashboard (`delivery/62` Later). | open |
 
 ### 2.1 Options weighed for the MVP 0 blockers (kept for the reasoning)
 
@@ -431,6 +432,11 @@ what "replay" can promise for an owner's habitat (P-4). Settled by D-29.
 
 **Q-20, `niches` in MVP 1.** Recommended: the niche archive (the policy plug point, R-ORG-11) is in MVP 1, and only
 the runtime hook that sends live calls to a niche's fossil (R-ORG-12) stays in MVP 3. Settled by D-19.
+
+**Q-21, a run report before the dashboard.** Proposed: `sporo0 run` writes one static HTML file at the end of a
+run, with no server: each niche's archive as a heatmap, the best score per season against the baseline, and win rates
+per play style, all from train data only (INV-2). It would be a small slice after MVP0.7. Against: it is work outside
+the MVP 0 exit, and the web dashboard (`delivery/62` Later) may replace it.
 
 ## 3. What the design reviews found
 
