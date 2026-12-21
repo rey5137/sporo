@@ -508,6 +508,7 @@ Use D-62 framing for these version 1 tuples, in the field order shown.
 | `sporo/season/v1` | project seed (`u64`), season number (`u32`) |
 | `sporo/stream/v1` | season seed (hash), purpose (name), niche (name), child number (`u32`) |
 | `sporo/precheck/v1` | project seed (`u64`) |
+| `sporo/case-rng/v1` | case seed (`u64`) |
 | `sporo/bootstrap/v1` | project seed (`u64`), promotion set (hash), test settings (hash) |
 
 Sort genes by UTF-8 name bytes and reject duplicate names. The payload holds the two's-complement bits of an `i64`
@@ -572,6 +573,14 @@ with the hashes of every frozen input. No economy run starts unless `HEAD` holds
 changed frozen input needs a new freeze commit and spends the old promotion set (D-60).
 
 → R-M1-06, D-18, AC-M1-38.
+
+**D-69 — Case RNG key.** Approved 2026-12-21.
+
+The SDK's `Rng(seed)` and Rust's `case_rng_key(seed)` derive the same 32-byte key with the D-62 hash tuple
+`sporo/case-rng/v1` over a single field, the case seed (`u64`). Both use D-63 from that key onward, including
+raw ChaCha20 with a zero nonce and counter starting at zero, little-endian `u32` words, `below` and shuffle.
+
+→ R-DET-02, R-CORE-15, AC-M1-02, RFC 0002 §9.
 
 ## 2. Questions and how they were settled
 

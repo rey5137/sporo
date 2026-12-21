@@ -1,0 +1,329 @@
+use crate::{Error, Result, canonical};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sporo_core::hash::{
+    Field::{Hash, Name},
+    MeasureId, ResultKey, SettingsHash, Sha256, SimId, hash_tuple,
+};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ids {
+    pub sim: SimId,
+    pub measures: MeasureId,
+    pub settings: SettingsHash,
+}
+impl Ids {
+    pub fn result_key(&self, output: Sha256, case: Sha256) -> ResultKey {
+        ResultKey(
+            hash_tuple(
+                "sporo/result/v1",
+                &[
+                    Hash(output),
+                    Hash(case),
+                    Hash(self.sim.0),
+                    Hash(self.settings.0),
+                ],
+            )
+            .unwrap(),
+        )
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Hello {
+    pub protocol: u32,
+    pub language: String,
+    pub language_version: String,
+    pub sdk: String,
+    pub sdk_version: String,
+    pub platform: String,
+    pub measures: Vec<String>,
+    pub checks: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Timeouts {
+    pub start_ms: u64,
+    pub case_ms: u64,
+    pub call_ms: u64,
+}
+
+pub struct Habitat {
+    pub(crate) manifest: Value,
+    pub(crate) argv: Vec<String>,
+    pub(crate) timeouts: Timeouts,
+    simulator: Sha256,
+    judging: Sha256,
+    declarations: Sha256,
+}
+
+fn digest(value: &Value) -> Result<Sha256> {
+    Ok(Sha256::digest(&canonical(value)?))
+}
+
+/// INV-2. Check the supplied location before following a link out of the vault.
+pub fn is_promotion(root: &Path, file: &Path) -> std::io::Result<bool> {
+    let promotion = std::path::absolute(root)?.join("data/promotion");
+    let file = std::path::absolute(file)?;
+    let mut original = PathBuf::new();
+    for part in file.components() {
+        if part == std::path::Component::ParentDir {
+            original.pop();
+        } else {
+            original.push(part);
+        }
+    }
+    if original.starts_with(&promotion) {
+        return Ok(true);
+    }
+    match promotion.canonicalize() {
+        Ok(dir) => {
+            if let Some(parent) = file.parent()
+                && parent.canonicalize()?.starts_with(&dir)
+            {
+                return Ok(true);
+            }
+            Ok(file.canonicalize()?.starts_with(dir))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn files(dir: &Path, list: &Value) -> Result<Sha256> {
+    let mut hashes = BTreeMap::new();
+    for path in serde_json::from_value::<Vec<String>>(list.clone())
+        .map_err(|e| Error::Setup(e.to_string()))?
+    {
+        let file = dir.join(&path);
+        if let Some(root) = dir.parent()
+            && is_promotion(root, &file).map_err(|e| Error::Setup(format!("{path}: {e}")))?
+        {
+            return Err(Error::Setup(format!("promotion file refused: {path}")));
+        }
+        if !file.is_file() || hashes.contains_key(&path) {
+            return Err(Error::Setup(format!("missing or duplicate file {path}")));
+        }
+        let bytes = fs::read(file).map_err(|e| Error::Setup(format!("{path}: {e}")))?;
+        hashes.insert(path, Sha256::digest(&bytes).to_string());
+    }
+    digest(&json!(hashes))
+}
+
+fn program(dir: &Path, name: &str) -> Result<PathBuf> {
+    let path = if name.contains('/') {
+        dir.join(name)
+    } else {
+        let path = std::env::var_os("PATH").ok_or_else(|| Error::Setup("missing PATH".into()))?;
+        std::env::split_paths(&path)
+            .map(|p| p.join(name))
+            .find(|p| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    p.metadata()
+                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                }
+                #[cfg(not(unix))]
+                p.is_file()
+            })
+            .ok_or_else(|| Error::Setup(format!("cannot find {name}")))?
+    };
+    // Preserve interpreter symlinks (virtual environments).
+    std::path::absolute(path).map_err(|e| Error::Setup(e.to_string()))
+}
+
+impl Habitat {
+    /// Pass Manifest::data() and the containing directory (D-65).
+    pub fn read(dir: &Path, m: &Value) -> Result<Self> {
+        if m["format"] != 1 || m["protocol"] != 1 {
+            return Err(Error::Setup(format!(
+                "simulator manifest format {}, protocol {} (expected 1)",
+                m["format"], m["protocol"]
+            )));
+        }
+        let simulator = files(dir, &m["simulator"]["files"])?;
+        let judging = files(dir, &m["judging"]["files"])?;
+        let dir = dir
+            .canonicalize()
+            .map_err(|e| Error::Setup(e.to_string()))?;
+        let declarations = digest(&json!({
+            "units": m["units"],
+            "measures": m["measures"],
+            "checks": m.get("checks").cloned().unwrap_or(json!([])),
+        }))?;
+        let mut argv: Vec<String> = serde_json::from_value(m["command"].clone())
+            .map_err(|e| Error::Setup(e.to_string()))?;
+        for arg in &mut argv {
+            *arg = arg.replace("{dir}", &dir.to_string_lossy());
+        }
+        let exe = argv
+            .first_mut()
+            .ok_or_else(|| Error::Setup("empty command".into()))?;
+        *exe = program(&dir, exe)?.to_string_lossy().into_owned();
+        let timeouts = serde_json::from_value(m["timeouts"].clone())
+            .map_err(|e| Error::Setup(e.to_string()))?;
+        Ok(Self {
+            manifest: m.clone(),
+            argv,
+            timeouts,
+            simulator,
+            judging,
+            declarations,
+        })
+    }
+
+    pub(crate) fn ids(&self, h: &Hello) -> Result<Ids> {
+        let m = &self.manifest;
+        let settings = SettingsHash(digest(&json!({
+            "command": m["command"],
+            "language": h.language,
+            "language_version": h.language_version,
+            "sdk": h.sdk,
+            "sdk_version": h.sdk_version,
+            "protocol": h.protocol,
+        }))?);
+        let sim = SimId(
+            hash_tuple(
+                "sporo/simid/v1",
+                &[
+                    Name(m["name"].as_str().unwrap()),
+                    Name(m["version"].as_str().unwrap()),
+                    Hash(self.simulator),
+                    Hash(settings.0),
+                ],
+            )
+            .map_err(|e| Error::Setup(format!("{e:?}")))?,
+        );
+        let measures = MeasureId(
+            hash_tuple(
+                "sporo/measureid/v1",
+                &[
+                    Hash(self.judging),
+                    Hash(self.declarations),
+                    Hash(settings.0),
+                ],
+            )
+            .unwrap(),
+        );
+        Ok(Ids {
+            sim,
+            measures,
+            settings,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Dir(PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fixture() -> (Dir, Value, Value) {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "identity-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("sim"), b"play").unwrap();
+        fs::write(path.join("judge"), b"judge").unwrap();
+        let m = json!({"format":1,"name":"game","version":"1","protocol":1,"command":["./sim","{dir}/sim"],
+            "simulator":{"files":["sim"]},"judging":{"files":["judge"]},"units":{"tags":{}},
+            "measures":[],"checks":[],"timeouts":{"start_ms":1,"call_ms":2,"case_ms":3}});
+        let h = json!({"protocol":1,"language":"python","language_version":"cpython-3.12.8","sdk":"sporo-sim",
+            "sdk_version":"0.1.0","platform":"linux","checks":[],"measures":[]});
+        (Dir(path), m, h)
+    }
+    fn ids(dir: &Dir, m: &Value, h: &Value) -> Ids {
+        let habitat = Habitat::read(&dir.0, m).unwrap();
+        habitat
+            .ids(&serde_json::from_value(h.clone()).unwrap())
+            .unwrap()
+    }
+    fn result(ids: Ids) -> ResultKey {
+        ids.result_key(Sha256::digest(b"output"), Sha256::digest(b"case"))
+    }
+    fn assert_changes(old: Ids, new: Ids, sim: bool, measure: bool, settings: bool) {
+        assert_eq!(old.sim != new.sim, sim);
+        assert_eq!(old.measures != new.measures, measure);
+        assert_eq!(old.settings != new.settings, settings);
+        assert_eq!(result(old) != result(new), sim || settings);
+    }
+
+    /// AC-M1-05, D-66. Check each contribution independently.
+    #[test]
+    fn identity_inputs_and_result_key() {
+        let (dir, m, h) = fixture();
+        let old = ids(&dir, &m, &h);
+        let (other, _, _) = fixture();
+        assert_eq!(old, ids(&other, &m, &h));
+        for key in [
+            "language",
+            "language_version",
+            "sdk",
+            "sdk_version",
+            "protocol",
+            "platform",
+        ] {
+            let mut peer = h.clone();
+            peer[key] = if key == "protocol" {
+                json!(2)
+            } else {
+                json!("other")
+            };
+            let changes = key != "platform";
+            assert_changes(old, ids(&dir, &m, &peer), changes, changes, changes);
+        }
+        for key in [
+            "version", "name", "command", "units", "measures", "checks", "timeouts",
+        ] {
+            let mut manifest = m.clone();
+            manifest[key] = match key {
+                "command" => json!(["./sim", "extra"]),
+                "units" => json!({"tags":{"style":["fast"]}}),
+                "measures" => json!([{"name":"wins","kind":"records","scope":"all"}]),
+                "checks" => json!([{"name":"valid","params":{}}]),
+                "timeouts" => json!({"start_ms":11,"call_ms":12,"case_ms":13}),
+                _ => json!("new"),
+            };
+            assert_changes(
+                old,
+                ids(&dir, &manifest, &h),
+                matches!(key, "name" | "version" | "command"),
+                matches!(key, "units" | "measures" | "checks" | "command"),
+                key == "command",
+            );
+        }
+        for (file, sim) in [("sim", true), ("judge", false)] {
+            let path = dir.0.join(file);
+            let bytes = fs::read(&path).unwrap();
+            fs::write(&path, b"changed").unwrap();
+            assert_changes(old, ids(&dir, &m, &h), sim, !sim, false);
+            fs::write(path, bytes).unwrap();
+        }
+        let hash = Sha256::digest(b"different");
+        assert_ne!(result(old), old.result_key(hash, Sha256::digest(b"case")));
+        assert_ne!(result(old), old.result_key(Sha256::digest(b"output"), hash));
+        assert_ne!(
+            result(old),
+            result(Ids {
+                settings: SettingsHash(hash),
+                ..old
+            })
+        );
+    }
+}

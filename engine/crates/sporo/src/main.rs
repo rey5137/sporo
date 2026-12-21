@@ -1,3 +1,4 @@
+mod habitat;
 use sporo_plan::{Error, HELP, manifest, project, setup};
 use std::{env, fs, path::Path, process::ExitCode};
 fn read(p: &Path) -> Result<Vec<u8>, String> {
@@ -18,12 +19,21 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         println!("{help}");
         return Ok(());
     }
-    let [cmd, action, file] = args else {
+    let [cmd, action, file, rest @ ..] = args else {
         return Err(usage());
     };
-    if cmd != "plan" || !matches!(action.to_str(), Some("check" | "show")) {
+    let cases = if cmd == "habitat" && action == "check" {
+        match rest {
+            [] => return Err(format!("sporo:1: SP0049 {}", HELP[48].1)),
+            [flag, path] if flag == "--cases" => Some(Path::new(path)),
+            _ => return Err(usage()),
+        }
+    } else if cmd == "plan" && matches!(action.to_str(), Some("check" | "show")) && rest.is_empty()
+    {
+        None
+    } else {
         return Err(usage());
-    }
+    };
     let file = file
         .to_str()
         .ok_or("sporo:1: SP0006 setup path must be UTF-8")?;
@@ -43,9 +53,19 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         .join("habitats")
         .join(format!("{}.sim.toml", input.simulator()));
     let m = manifest(&read(&sim)?, input.simulator()).map_err(|e| diagnostic(&sim, e))?;
+    let baseline_path = root.join(input.baseline());
+    if cases.is_some()
+        && sporo_habitat::is_promotion(root, &baseline_path).map_err(|e| format!("SP0004 {e}"))?
+    {
+        return Err("SP0050 promotion baseline refused".into());
+    }
+    let baseline = read(&baseline_path)?;
     let plan = input
-        .compile(&m, &read(&root.join(input.baseline()))?)
+        .compile(&m, &baseline)
         .map_err(|e| diagnostic(path, e))?;
+    if let Some(cases) = cases {
+        return habitat::check(root, cases, &m, &baseline, plan.bytes());
+    }
     if action == "show" {
         println!("{}", String::from_utf8_lossy(plan.bytes()))
     }

@@ -4,7 +4,9 @@ use serde_json::{Value, json};
 use sporo_core::decimal::Seed;
 use sporo_core::genome::{GeneValue, Genome};
 use sporo_core::hash::{InputSetHash, SettingsHash, Sha256, TupleError};
-use sporo_core::streams::{Purpose, Stream, bootstrap_key, precheck_key, season_seed, stream_key};
+use sporo_core::streams::{
+    Purpose, Stream, bootstrap_key, case_rng_key, precheck_key, season_seed, stream_key,
+};
 use std::collections::BTreeMap;
 
 fn vectors(expected: &Value) -> Value {
@@ -42,7 +44,23 @@ fn vectors(expected: &Value) -> Value {
     let mut shuffled: Vec<_> = (0..20).collect();
     start().shuffle(&mut shuffled);
 
+    let case_rng = [0, 1 << 53, (1 << 53) + 1, u64::MAX].map(|seed| {
+        let key = case_rng_key(seed);
+        let mut stream = Stream::new(key);
+        let words: [u32; 4] = std::array::from_fn(|_| stream.word());
+        let mut items: Vec<_> = (0..8).collect();
+        Stream::new(key).shuffle(&mut items);
+        json!({
+            "seed": Seed(seed),
+            "key": key.0.to_string(),
+            "words": words,
+            "below": Stream::new(key).below((1 << 31) + 1),
+            "shuffle": items,
+        })
+    });
+
     json!({
+        "case_rng": case_rng,
         "project_seed": project,
         "season_no": season_no,
         "season_seed": season.0.to_string(),

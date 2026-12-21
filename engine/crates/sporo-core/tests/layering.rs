@@ -119,6 +119,22 @@ fn core_has_only_pure_external_dependencies() {
     let mut metadata: Value = serde_json::from_slice(&result.stdout).unwrap();
     check_dependencies(&metadata).unwrap();
     check_plan(&metadata).unwrap();
+    let habitat = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "sporo-habitat")
+        .unwrap();
+    let allowed = |name: &str| {
+        matches!(
+            name,
+            "sporo-core" | "sporo-sandbox" | "serde" | "serde_json"
+        )
+    };
+    for dep in habitat["dependencies"].as_array().unwrap() {
+        assert!(allowed(dep["name"].as_str().unwrap()), "L-4: {dep}");
+    }
+    assert!(!allowed("sporo-engine") && !allowed("sporo-plan"));
     let plan = metadata["packages"]
         .as_array_mut()
         .unwrap()

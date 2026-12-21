@@ -275,6 +275,8 @@ fn cli_and_explain() {
         assert!(String::from_utf8_lossy(&out.stderr).contains(":1: SP0006 "));
         codes.insert("SP0006");
     }
+    // Habitat diagnostics are exercised in tests/habitat.rs.
+    codes.extend(["SP0049", "SP0050", "SP0051", "SP0052", "SP0053"]);
     assert_eq!(codes.into_iter().collect::<Vec<_>>(), HELP.map(|x| x.0));
     for (code, help) in HELP {
         assert_eq!(

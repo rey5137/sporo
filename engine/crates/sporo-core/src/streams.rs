@@ -56,6 +56,12 @@ pub fn precheck_key(project_seed: u64) -> StreamKey {
     StreamKey(hash_tuple("sporo/precheck/v1", &fields).expect("fixed precheck schema"))
 }
 
+/// D-69. The SDK's Rng(seed) starts from this key.
+pub fn case_rng_key(seed: u64) -> StreamKey {
+    let fields = [Field::U64(seed)];
+    StreamKey(hash_tuple("sporo/case-rng/v1", &fields).expect("fixed case RNG schema"))
+}
+
 pub fn bootstrap_key(
     project_seed: u64,
     promotion_set: InputSetHash,

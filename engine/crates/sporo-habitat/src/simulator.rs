@@ -1,0 +1,390 @@
+//! D-61 retries re-establish the handshake, tuned value and current record table.
+use crate::{Error, Habitat, Ids, Result, canonical, identity::Hello, process::Process};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sporo_core::{decimal::Seed, hash::Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unit {
+    pub id: String,
+    pub tags: BTreeMap<String, String>,
+}
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Case {
+    pub case: String,
+    pub seed: Seed,
+    pub input: Value,
+    pub units: Vec<Unit>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Table {
+    rows: Vec<Value>,
+    hash: String,
+}
+impl Table {
+    pub fn rows(&self) -> &[Value] {
+        &self.rows
+    }
+    fn load(&self) -> Value {
+        json!({"op":"table","rows":self.rows,"table":self.hash})
+    }
+}
+
+enum Retry {
+    Same,
+    Isolate,
+    Timeout,
+}
+
+pub struct ProcessSimulator<'a> {
+    habitat: &'a Habitat,
+    process: Option<Process>,
+    ids: Option<Ids>,
+    load: Value,
+    table: Option<Table>,
+    case: String,
+}
+
+fn bad(s: impl ToString) -> Error {
+    Error::InfraError(s.to_string())
+}
+fn ack(v: Value) -> Result<()> {
+    if v != json!({}) {
+        return Err(bad("expected empty acknowledgement"));
+    }
+    Ok(())
+}
+fn values(mut v: Value, key: &str, n: usize) -> Result<Vec<Value>> {
+    match v.get_mut(key).map(Value::take) {
+        Some(Value::Array(rows)) if rows.len() == n => Ok(rows),
+        _ => Err(bad(format!("expected {n} {key}"))),
+    }
+}
+fn number(v: &Value) -> Result<f64> {
+    match v.as_str() {
+        Some("nan") => Ok(f64::NAN),
+        Some("inf") => Ok(f64::INFINITY),
+        Some("-inf") => Ok(f64::NEG_INFINITY),
+        _ => v.as_f64().ok_or_else(|| bad("expected measure number")),
+    }
+}
+
+impl Habitat {
+    pub fn validate(&self, cases: &[Case]) -> Result<()> {
+        if cases.is_empty() {
+            return Err(Error::Case("empty sample".into()));
+        }
+        let tags = self.manifest["units"]["tags"].as_object().unwrap();
+        let mut units = BTreeMap::new();
+        for c in cases {
+            if c.case.len() != 64
+                || !c.case.bytes().all(|b| matches!(b, b'0'..=b'9'|b'a'..=b'f'))
+                || c.units.is_empty()
+            {
+                return Err(Error::Case(format!(
+                    "{} invalid case hash or missing units",
+                    c.case
+                )));
+            }
+            for unit in &c.units {
+                if unit.id.is_empty()
+                    || unit.tags.len() != tags.len()
+                    || unit.tags.iter().any(|(k, v)| {
+                        tags.get(k)
+                            .and_then(Value::as_array)
+                            .is_none_or(|vs| !vs.iter().any(|x| x == v))
+                    })
+                    || units
+                        .insert(&unit.id, &unit.tags)
+                        .is_some_and(|old| old != &unit.tags)
+                {
+                    return Err(Error::Case(format!(
+                        "{} invalid tags for {}",
+                        c.case, unit.id
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+    fn handshake(&self, p: &mut Process) -> Result<Ids> {
+        let hello = p.call(json!({"op":"hello","protocol":[1]}), self.timeouts.start_ms)?;
+        if !hello.is_object() {
+            return Err(bad("expected handshake object"));
+        }
+        let h: Hello = serde_json::from_value(hello).map_err(bad)?;
+        if [
+            &h.language,
+            &h.language_version,
+            &h.sdk,
+            &h.sdk_version,
+            &h.platform,
+        ]
+        .iter()
+        .any(|s| s.is_empty())
+        {
+            return Err(bad("empty handshake field"));
+        }
+        if h.protocol != 1 {
+            return Err(Error::Setup(format!("protocol 1, peer {}", h.protocol)));
+        }
+        for (key, names) in [("measures", &h.measures), ("checks", &h.checks)] {
+            let expected: BTreeSet<_> = self.manifest[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|d| d["name"].as_str().unwrap())
+                .collect();
+            if names.len() != expected.len()
+                || names.iter().map(String::as_str).collect::<BTreeSet<_>>() != expected
+            {
+                return Err(Error::Setup(format!(
+                    "registered {key} differ from manifest"
+                )));
+            }
+        }
+        eprintln!("simulator {} on {}", self.argv[0], h.platform);
+        self.ids(&h)
+    }
+}
+
+impl<'a> ProcessSimulator<'a> {
+    pub fn start(habitat: &'a Habitat, tuned: &Value, case: &str) -> Result<Self> {
+        let hash = Sha256::digest(&canonical(tuned)?).to_string();
+        let mut sim = Self {
+            habitat,
+            process: None,
+            ids: None,
+            table: None,
+            case: case.into(),
+            load: json!({"op":"load","tuned":tuned,"tuned_hash":hash}),
+        };
+        sim.retry(4, |_| Ok(()))?;
+        Ok(sim)
+    }
+    pub fn identity(&self) -> Ids {
+        self.ids.unwrap()
+    }
+    fn connect(&mut self) -> Result<()> {
+        self.process = Some(Process::spawn(self.habitat)?);
+        let p = self.process.as_mut().unwrap();
+        let ids = self.habitat.handshake(p)?;
+        if self.ids.is_some_and(|old| old != ids) {
+            return Err(Error::Setup("identity changed on restart".into()));
+        }
+        self.ids = Some(ids);
+        let ms = self.habitat.timeouts.call_ms;
+        ack(p.call(self.load.clone(), ms)?)?;
+        if let Some(table) = &self.table {
+            ack(p.call(table.load(), ms)?)?;
+        }
+        Ok(())
+    }
+    /// Close stdin and validate stdout through EOF before accepting the run.
+    pub fn finish(mut self) -> Result<()> {
+        self.close()
+    }
+    fn close(&mut self) -> Result<()> {
+        if let Some(mut process) = self.process.take() {
+            process.finish().map_err(|e| match e {
+                Error::InfraError(reason) => bad(format!("{} {reason}", self.case)),
+                other => other,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn attempt<T>(
+        &mut self,
+        action: impl FnOnce(&mut Process) -> Result<T>,
+    ) -> std::result::Result<T, (Error, Retry)> {
+        let ready = if self.process.is_none() {
+            self.connect()
+        } else {
+            Ok(())
+        };
+        match ready.and_then(|_| action(self.process.as_mut().unwrap())) {
+            Err(Error::InfraError(s)) => {
+                let Some(mut p) = self.process.take() else {
+                    return Err((bad(format!("{} {s}", self.case)), Retry::Same));
+                };
+                let stderr = p.abort();
+                let case = p.peer_case.as_ref().unwrap_or(&self.case);
+                let retry = if p.batch_timeout {
+                    Retry::Timeout
+                } else if p.peer_case.is_none() {
+                    Retry::Isolate
+                } else {
+                    Retry::Same
+                };
+                Err((bad(format!("{case} {s} {stderr}")), retry))
+            }
+            Err(Error::Setup(s)) => Err((
+                Error::Setup(format!(
+                    "{} {} {s}",
+                    self.habitat.manifest["name"], self.case
+                )),
+                Retry::Same,
+            )),
+            Err(e) => Err((e, Retry::Same)),
+            Ok(value) => Ok(value),
+        }
+    }
+    fn retry<T>(
+        &mut self,
+        attempts: u32,
+        mut action: impl FnMut(&mut Process) -> Result<T>,
+    ) -> Result<T> {
+        for attempt in 1..=attempts {
+            match self.attempt(&mut action) {
+                Err((Error::InfraError(_), _)) if attempt < attempts => continue,
+                other => return other.map_err(|(e, _)| e),
+            }
+        }
+        unreachable!()
+    }
+    fn batch(&mut self, cases: &[Case], remaining: &mut u32) -> Result<Vec<Value>> {
+        let rows: Vec<_> = cases
+            .iter()
+            .map(|c| json!({"case":c.case,"input":c.input,"seed":c.seed}))
+            .collect();
+        let msg = json!({"op":"simulate","cases":rows,"tuned_hash":self.load["tuned_hash"]});
+        let ms = self
+            .habitat
+            .timeouts
+            .case_ms
+            .saturating_mul(cases.len() as u64);
+        loop {
+            self.case.clone_from(&cases[0].case);
+            match self.attempt(|p| values(p.call(msg.clone(), ms)?, "results", cases.len())) {
+                Err((err @ Error::InfraError(_), retry)) if *remaining > 0 => {
+                    *remaining -= 1;
+                    if cases.len() == 1 || matches!(retry, Retry::Same) {
+                        continue;
+                    }
+                    // D-61: the split and any subsequent restart share the original budget.
+                    let mut results = Vec::new();
+                    for case in cases {
+                        results.extend(self.batch(std::slice::from_ref(case), remaining)?);
+                    }
+                    if matches!(retry, Retry::Timeout) {
+                        return Ok(results);
+                    }
+                    // Successful singles must not hide a malformed batch-only reply.
+                    if *remaining == 0 {
+                        return Err(err);
+                    }
+                    *remaining -= 1;
+                    self.close()?;
+                }
+                other => return other.map_err(|(e, _)| e),
+            }
+        }
+    }
+    pub fn simulate(&mut self, cases: &[Case]) -> Result<Vec<Value>> {
+        self.habitat.validate(cases)?;
+        self.batch(cases, &mut 3)
+    }
+
+    pub fn summarize(&mut self, cases: &[Case], results: &[Value]) -> Result<Table> {
+        self.habitat.validate(cases)?;
+        self.case = cases[0].case.clone();
+        if results.len() != cases.len() {
+            return Err(Error::Case(format!("{} result count", self.case)));
+        }
+        let units: BTreeMap<_, _> = cases
+            .iter()
+            .flat_map(|c| &c.units)
+            .map(|u| (u.id.as_str(), &u.tags))
+            .collect();
+        let rows: Vec<_> = cases
+            .iter()
+            .zip(results)
+            .map(|(c, r)| json!({"case":c.case,"input":c.input,"result":r,"units":c.units}))
+            .collect();
+        let ms = self.habitat.timeouts.call_ms;
+        self.retry(4, |p| {
+            let records = values(
+                p.call(json!({"op":"summarize","cases":rows}), ms)?,
+                "records",
+                units.len(),
+            )?;
+            let mut sorted = BTreeMap::new();
+            for r in records {
+                let id = r["unit"].as_str().ok_or_else(|| bad("missing unit"))?;
+                let tags = units
+                    .get(id)
+                    .ok_or_else(|| bad(format!("unknown unit {id}")))?;
+                if r.get("record").is_none()
+                    || sorted
+                        .insert(
+                            id.to_owned(),
+                            json!({"unit":id,"tags":tags,"record":r["record"]}),
+                        )
+                        .is_some()
+                {
+                    return Err(bad(format!("invalid record {id}")));
+                }
+            }
+            let rows: Vec<_> = sorted.into_values().collect();
+            let hash = Sha256::digest(&canonical(&json!(rows))?).to_string();
+            Ok(Table { rows, hash })
+        })
+    }
+    pub fn table(&mut self, table: Table) -> Result<()> {
+        if self.table.is_some() {
+            self.forget()?;
+        }
+        let ms = self.habitat.timeouts.call_ms;
+        self.retry(4, |p| ack(p.call(table.load(), ms)?))?;
+        self.table = Some(table);
+        Ok(())
+    }
+    pub fn forget(&mut self) -> Result<()> {
+        if let Some(table) = &self.table {
+            let msg = json!({"op":"forget","table":table.hash});
+            let ms = self.habitat.timeouts.call_ms;
+            self.retry(4, |p| ack(p.call(msg.clone(), ms)?))?;
+            self.table = None;
+        }
+        Ok(())
+    }
+    pub fn measure(&mut self, name: &str, selections: &[Vec<usize>]) -> Result<Vec<f64>> {
+        let table = self.table.as_ref().ok_or_else(|| bad("missing table"))?;
+        if selections.is_empty() || selections.iter().flatten().any(|&i| i >= table.rows.len()) {
+            return Err(bad("invalid selection"));
+        }
+        let msg = json!({"op":"measure","measure":name,"selections":selections,"table":table.hash});
+        let ms = self
+            .habitat
+            .timeouts
+            .call_ms
+            .saturating_mul(selections.len() as u64);
+        self.retry(4, |p| {
+            values(p.call(msg.clone(), ms)?, "values", selections.len())?
+                .iter()
+                .map(number)
+                .collect()
+        })
+    }
+    pub fn measure_output(&mut self, name: &str, baseline: &Value) -> Result<f64> {
+        let msg = json!({"op":"measure_output","measure":name,"tuned":self.load["tuned"],"baseline":baseline});
+        let ms = self.habitat.timeouts.call_ms;
+        self.retry(4, |p| number(&p.call(msg.clone(), ms)?["value"]))
+    }
+    pub fn check(&mut self, name: &str, params: &Value, baseline: &Value) -> Result<Value> {
+        let msg = json!({"op":"check","check":name,"params":params,"tuned":self.load["tuned"],"baseline":baseline});
+        let ms = self.habitat.timeouts.call_ms;
+        self.retry(4, |p| {
+            let v = p.call(msg.clone(), ms)?;
+            if !v["pass"].is_boolean() || v.get("reason").is_some_and(|s| !s.is_string()) {
+                return Err(bad("invalid check reply"));
+            }
+            Ok(v)
+        })
+    }
+}

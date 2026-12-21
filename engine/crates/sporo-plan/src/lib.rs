@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 48] = [
+pub const HELP: [(&str, &str); 53] = [
     ("SP0001", "Use valid TOML syntax."),
     ("SP0002", "Remove the unknown key or correct its spelling."),
     ("SP0003", "Use format = 1 in sporo-project.toml."),
@@ -96,6 +96,26 @@ pub const HELP: [(&str, &str); 48] = [
     (
         "SP0048",
         "Remove the NUL character from the command argument.",
+    ),
+    (
+        "SP0049",
+        "Pass --cases FILE.jsonl. The train store is not available yet.",
+    ),
+    (
+        "SP0050",
+        "Supply train cases with string seeds, declared units and tags.",
+    ),
+    (
+        "SP0051",
+        "Check the simulator files, command, versions and registered names.",
+    ),
+    (
+        "SP0052",
+        "Check the simulator protocol reply, stderr and deadlines.",
+    ),
+    (
+        "SP0053",
+        "Remove state and use only the supplied case seed.",
     ),
 ];
 #[derive(Debug)]
@@ -363,6 +383,11 @@ pub struct Manifest {
     raw: Vec<u8>,
 }
 impl Manifest {
+    /// Validated format-1 declarations for the habitat adapter.
+    pub fn data(&self) -> &Value {
+        &self.data
+    }
+
     pub fn bytes(&self) -> &[u8] {
         &self.raw
     }

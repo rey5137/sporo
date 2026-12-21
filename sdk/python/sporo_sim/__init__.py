@@ -1,4 +1,8 @@
-"""Canonical simulator output and decimal protocol strings (R-IFC-02, R-M1-01)."""
+"""Canonical simulator output and decimal protocol strings (R-IFC-02, R-M1-01).
+
+Import sporo_sim before loading owner code. Source tracking starts at import
+and cannot reliably detect files executed before the SDK was imported.
+"""
 
 import json
 import math
@@ -81,3 +85,22 @@ def _write(value: object) -> str:
 def canonical_json(value: object) -> bytes:
     """Encode a JSON value as RFC 8785 UTF-8 bytes."""
     return _write(value).encode("utf-8")
+
+
+from .protocol import check, measure, measure_output, run, simulate, summarize  # noqa: E402
+from .rng import Rng  # noqa: E402
+
+__all__ = [
+    "Rng",
+    "canonical_json",
+    "check",
+    "decode_big_uint",
+    "decode_seed",
+    "encode_big_uint",
+    "encode_seed",
+    "measure",
+    "measure_output",
+    "run",
+    "simulate",
+    "summarize",
+]

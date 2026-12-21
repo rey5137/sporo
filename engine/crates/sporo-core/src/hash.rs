@@ -49,6 +49,8 @@ identities!(
     SensesHash,
     SettingsHash,
     RunKey,
+    SimId,
+    MeasureId,
     ResultKey,
     ScoreKey,
     StateHash,

@@ -1,0 +1,654 @@
+//! AC-M1-04..06, AC-M1-31, AC-M1-36. Real pipes and a fresh project for each CLI run.
+use serde_json::json;
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+fn fixture_python() -> &'static str {
+    static PYTHON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PYTHON.get_or_init(|| {
+        let pinned = std::env::var("SPORO_TEST_PYTHON").ok();
+        let candidates = match pinned.as_deref() {
+            Some(path) => vec![path],
+            None => vec!["python3.12", "python3.13", "python3"],
+        };
+        for exe in candidates {
+            if let Ok(out) = Command::new(exe)
+                .args(["-I", "-c", "import sys; assert sys.version_info[:2] in ((3,12),(3,13)); print(sys.executable)"])
+                .output()
+                && out.status.success()
+            {
+                return String::from_utf8(out.stdout).unwrap().trim().to_owned();
+            }
+        }
+        panic!("Set SPORO_TEST_PYTHON to a Python 3.12 or 3.13 executable")
+    })
+}
+
+struct Project(PathBuf);
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+impl Project {
+    fn new(mode: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "habitat-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        let dir = root.join("habitats");
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(root.join("examples")).unwrap();
+        fs::write(root.join("sporo-project.toml"), "format=1").unwrap();
+        fs::write(
+            root.join("setup.toml"),
+            include_str!("../../../../examples/cardgame.toml"),
+        )
+        .unwrap();
+        fs::write(
+            root.join("examples/baseline_cards.toml"),
+            "[creatures.1]\ncost=2",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("owner.py"),
+            include_str!("../../sporo-habitat/tests/fixtures/owner.py"),
+        )
+        .unwrap();
+        fs::write(dir.join("hidden.py"), "VALUE=2").unwrap();
+        // Pin the executable before the child loses its environment. -I ignores user site.
+        let python = fixture_python();
+        let sdk = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../sdk/python")
+            .canonicalize()
+            .unwrap();
+        let original = include_str!("../../../../habitats/bot_matches.sim.toml");
+        let text = format!(
+            "{}command = {}\n[simulator]\nfiles = [\"owner.py\"]\n[judging]\nfiles = [\"owner.py\"]\n[units]{}",
+            original.split_once("command =").unwrap().0,
+            json!([python, "-I", "-B", "{dir}/owner.py", mode, sdk]),
+            original
+                .split_once("[units]")
+                .unwrap()
+                .1
+                .replace("start_ms = 30000", "start_ms = 3000")
+        );
+        let text = match mode {
+            "hang" | "transient" | "mixed" | "wrapper" | "detached" => {
+                text.replace("case_ms = 10000", "case_ms = 1500")
+            }
+            _ => text,
+        };
+        fs::write(dir.join("bot_matches.sim.toml"), text).unwrap();
+        let mut cases = String::new();
+        for i in 1..=2 {
+            let row = json!({
+                "case":format!("{i:064x}"), "input":{"player":i},
+                "seed":(9007199254740991_u64+i).to_string(),
+                "units":[{"id":format!("unit-{i}"),"tags":{"play_style":"fast"}}],"split":"train"});
+            cases.push_str(&format!("{row}\n"));
+        }
+        fs::write(root.join("cases.jsonl"), cases).unwrap();
+        Self(root)
+    }
+    fn run(&self, success: bool) -> String {
+        self.run_cases("cases.jsonl", success)
+    }
+    fn run_cases(&self, cases: &str, success: bool) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_sporo"))
+            .current_dir(&self.0)
+            .args(["habitat", "check", "setup.toml", "--cases", cases])
+            .env("SPORO_PARENT_ONLY", "private")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.success(), success, "{stderr}");
+        if success {
+            String::from_utf8(out.stdout).unwrap()
+        } else {
+            stderr
+        }
+    }
+    fn starts(&self) -> usize {
+        let paths = fs::read_to_string(self.0.join("habitats/starts")).unwrap();
+        let unique: std::collections::BTreeSet<_> = paths.lines().collect();
+        assert_eq!(paths.lines().count(), unique.len());
+        assert!(unique.iter().all(|p| !std::path::Path::new(p).exists()));
+        unique.len()
+    }
+}
+
+#[test]
+fn good_habitat_twice() {
+    for mode in ["good", "nonfinite"] {
+        let p = Project::new(mode);
+        let out = p.run(true);
+        assert!(out.contains("habitat ok"));
+        assert_eq!(out, p.run(true));
+        assert_eq!(p.starts(), 8);
+    }
+}
+
+#[test]
+fn fresh_processes_catch_state_and_changed_measures() {
+    for (mode, reason) in [
+        ("clock", "simulation"),
+        ("global", "simulation"),
+        ("cache", "simulation"),
+        ("measure", "measures"),
+        ("chunk", "measure distance_from_50pct_win_rate chunk"),
+        ("check", "checks"),
+    ] {
+        let p = Project::new(mode);
+        let err = p.run(false);
+        assert!(
+            err.contains(&format!("SP0053 {:064x} {reason} differs", 2)),
+            "{mode}: {err}"
+        );
+        let expected = match mode {
+            "chunk" => 1,
+            "global" | "cache" => 4,
+            _ => 2,
+        };
+        assert_eq!(p.starts(), expected, "{mode}");
+    }
+}
+
+#[test]
+fn reversed_batch_has_a_fresh_cache() {
+    let p = Project::new("insertion");
+    let err = p.run(false);
+    assert!(
+        err.contains(&format!("SP0053 {:064x} simulation differs", 2)),
+        "{err}"
+    );
+    assert_eq!(p.starts(), 4);
+}
+
+#[test]
+fn chunk_cache_cannot_mask_position_dependent_measures() {
+    let err = Project::new("chunk-cache").run(false);
+    assert!(
+        err.contains(&format!(
+            "SP0053 {:064x} measure distance_from_50pct_win_rate chunk differs",
+            2
+        )),
+        "{err}"
+    );
+}
+
+fn infra(mode: &str, case: usize, reason: &str) {
+    let p = Project::new(mode);
+    let err = p.run(false);
+    assert!(
+        err.contains(&format!("SP0052 InfraError {case:064x} {reason}")),
+        "{mode}: {err}"
+    );
+    assert_eq!(p.starts(), 4, "{mode}");
+}
+
+#[test]
+fn bad_protocol_names_case_and_stops() {
+    for (mode, reason) in [
+        (
+            "json",
+            "invalid JSON: InvalidInput(\"EOF while parsing an object",
+        ),
+        (
+            "stdout",
+            "invalid JSON: InvalidInput(\"expected value at line 1 column 1\"",
+        ),
+        ("seq", "invalid envelope, expected seq 2"),
+        ("crash", "EOF"),
+        ("unsafe", "unsafe integer"),
+        (
+            "nan",
+            "invalid JSON: InvalidInput(\"expected value at line 1 column 31",
+        ),
+        ("count", "expected 1 results"),
+        ("records", "expected 2 records"),
+        ("error", "\"owner_exception\" timeout or EOF"),
+        ("duplicate", "invalid record unit-1"),
+        ("exception", "\"owner_exception\" ValueError: owner fault"),
+    ] {
+        infra(mode, 2, reason);
+    }
+    for (mode, reason) in [
+        ("version", "protocol 1, peer 9"),
+        ("names", "registered checks differ from manifest"),
+    ] {
+        let p = Project::new(mode);
+        let err = p.run(false);
+        assert!(
+            err.contains(&format!("SP0051 \"bot_matches\" {:064x} {reason}", 2)),
+            "{mode}: {err}"
+        );
+        assert_eq!(p.starts(), 1);
+    }
+}
+
+#[test]
+fn malformed_handshake_is_infra() {
+    infra("empty-hello", 2, "missing field `protocol`");
+    infra("array-hello", 2, "expected handshake object");
+}
+
+#[test]
+fn array_payload_is_infra() {
+    infra("array", 2, "expected 1 results");
+}
+
+#[test]
+fn unlisted_before_registration() {
+    infra("early", 2, "\"owner_exception\" unlisted source");
+}
+
+#[test]
+fn unlisted_during_callback() {
+    infra("unlisted", 2, "\"owner_exception\" unlisted source");
+}
+
+#[test]
+fn explicit_case_is_preserved() {
+    infra("second-error", 1, "\"owner_exception\" explicit case");
+}
+
+#[test]
+fn invalid_peer_case_does_not_suppress_isolation() {
+    for mode in ["empty-case", "foreign-case"] {
+        infra(mode, 1, "invalid error case");
+    }
+}
+
+#[test]
+fn crash_is_isolated_to_second_case() {
+    infra("second-crash", 1, "EOF");
+}
+
+#[test]
+fn shutdown_rejects_late_stdout() {
+    let p = Project::new("late");
+    let err = p.run(false);
+    assert!(
+        err.contains(&format!("SP0052 InfraError {:064x} stray stdout", 2)),
+        "{err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn timeout_kills_wrapper_descendants() {
+    let p = Project::new("wrapper");
+    let err = p.run(false);
+    assert!(
+        err.contains(&format!(
+            "SP0052 InfraError {:064x} \"simulate\" timeout",
+            2
+        )),
+        "{err}"
+    );
+    assert_eq!(p.starts(), 4);
+    assert!(!p.0.join("habitats/leaked").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn timeout_does_not_wait_for_detached_pipe_holders() {
+    let p = Project::new("detached");
+    let err = p.run(false);
+    assert!(
+        err.contains(&format!(
+            "SP0052 InfraError {:064x} \"simulate\" timeout",
+            2
+        )),
+        "{err}"
+    );
+    assert_eq!(p.starts(), 4);
+    let dir = p.0.join("habitats");
+    let done = || {
+        fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "done"))
+            .count()
+    };
+    for _ in 0..200 {
+        if done() == 4 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(done(), 4);
+    assert!(
+        !dir.join("blocked").exists(),
+        "cleanup waited for detached EOF"
+    );
+}
+
+#[test]
+fn nonfinite_toml_baseline_refused_before_launch() {
+    for value in ["nan", "inf", "-inf"] {
+        let p = Project::new("good");
+        fs::write(
+            p.0.join("examples/baseline_cards.toml"),
+            format!("[creatures.1]\ncost=[{{price={value}}}]"),
+        )
+        .unwrap();
+        let err = p.run(false);
+        assert!(err.contains("SP0050 non-finite baseline"), "{err}");
+        assert!(!p.0.join("habitats/starts").exists());
+    }
+}
+
+#[test]
+fn timeout_splits_and_retries_at_most_three_times() {
+    let p = Project::new("hang");
+    let err = p.run(false);
+    assert!(
+        err.contains(&format!(
+            "SP0052 InfraError {:064x} \"simulate\" timeout",
+            2
+        )),
+        "{err}"
+    );
+    assert_eq!(p.starts(), 4);
+    let p = Project::new("transient");
+    let out = p.run(true);
+    assert_eq!(p.starts(), 5);
+    assert_eq!(out, p.run(true));
+    assert_eq!(p.starts(), 9);
+}
+
+#[test]
+fn isolated_cases_share_the_retry_budget() {
+    infra("mixed", 1, "\"simulate\" timeout");
+}
+
+#[test]
+fn promotion_bad_tags_missing_files_and_versions_are_refused_before_launch() {
+    let first = format!("{:064x}", 1);
+    for (path, from, to, diagnostic) in [
+        (
+            "cases.jsonl",
+            "train",
+            "promotion",
+            format!("SP0050 {first} refused split \"promotion\""),
+        ),
+        (
+            "cases.jsonl",
+            "fast",
+            "wrong",
+            format!("SP0050 {first} invalid tags for unit-1"),
+        ),
+        (
+            "cases.jsonl",
+            "play_style",
+            "bogus",
+            format!("SP0050 {first} invalid tags for unit-1"),
+        ),
+        (
+            "habitats/bot_matches.sim.toml",
+            "owner.py",
+            "missing.py",
+            format!("SP0051 missing or duplicate file missing.py case {first}"),
+        ),
+        (
+            "habitats/bot_matches.sim.toml",
+            "format = 1",
+            "format = 8",
+            "SP0010 format unsupported simulator manifest format 8".into(),
+        ),
+        (
+            "habitats/bot_matches.sim.toml",
+            "protocol = 1",
+            "protocol = 8",
+            "SP0009 protocol unsupported simulator protocol 8".into(),
+        ),
+    ] {
+        let p = Project::new("good");
+        let file = p.0.join(path);
+        fs::write(&file, fs::read_to_string(&file).unwrap().replace(from, to)).unwrap();
+        let err = p.run(false);
+        assert!(err.contains(&diagnostic), "{to} {err}");
+        assert!(!p.0.join("habitats/starts").exists());
+    }
+}
+
+#[test]
+fn cases_required_and_codes_explained() {
+    let cli = env!("CARGO_BIN_EXE_sporo");
+    let out = Command::new(cli)
+        .args(["habitat", "check", "setup.toml"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("SP0049 Pass --cases FILE.jsonl. The train store is not available yet.")
+    );
+    for (code, help) in &sporo_plan::HELP[48..] {
+        let out = Command::new(cli).args(["explain", code]).output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), *help);
+    }
+}
+
+/// AC-M1-32. Replay the shared MVP1.1 corpus through actual Rust/Python pipes.
+#[test]
+fn python_round_trip_shared_vectors() {
+    use serde_json::Value;
+    use sporo_habitat::{Case, Habitat, ProcessSimulator, decode};
+    let p = Project::new("echo");
+    let dir = p.0.join("habitats");
+    let bytes = fs::read(dir.join("bot_matches.sim.toml")).unwrap();
+    let m = sporo_plan::manifest(&bytes, "bot_matches").unwrap();
+    assert_eq!(m.bytes(), bytes);
+    let h = Habitat::read(&dir, m.data()).unwrap();
+    let v: Value = serde_json::from_str(include_str!(
+        "../../sporo-core/tests/vectors/cross_lang.json"
+    ))
+    .unwrap();
+    let mut inputs = Vec::new();
+    for pair in v["floats"].as_array().unwrap() {
+        let text = pair[0].as_str().unwrap();
+        if text.parse::<u64>().is_ok_and(|n| n >= 1 << 53) {
+            continue;
+        }
+        let number = decode(text.as_bytes()).unwrap();
+        assert_eq!(
+            format!("{:016x}", number.as_f64().unwrap().to_bits()),
+            pair[1]
+        );
+        inputs.push(number);
+    }
+    let cases:Vec<Case>=v["seeds"].as_array().unwrap().iter().enumerate().map(|(i,seed)|serde_json::from_value(
+        json!({"case":format!("{i:064x}"),"seed":seed,"input":{"integers":v["integers"],"floats":inputs},
+            "units":[{"id":"a","tags":{"play_style":"fast"}}]})).unwrap()).collect();
+    let run = || {
+        let mut process = ProcessSimulator::start(&h, &json!({}), &cases[0].case).unwrap();
+        let results = process.simulate(&cases).unwrap();
+        for (case, value) in cases.iter().zip(&results) {
+            assert_eq!(value["seed"], case.seed.0.to_string());
+            assert_eq!(value["data"]["integers"], v["integers"]);
+            let floats = value["data"]["floats"].as_array().unwrap();
+            assert_eq!(floats.len(), inputs.len());
+            for (a, b) in inputs.iter().zip(floats) {
+                assert_eq!(a.as_f64().unwrap().to_bits(), b.as_f64().unwrap().to_bits());
+            }
+        }
+        process.finish().unwrap();
+        results
+    };
+    assert_eq!(run(), run());
+}
+
+#[test]
+fn records_are_sorted_selections_preserve_duplicates_and_nonfinite_values_survive() {
+    use sporo_core::streams::{Stream, case_rng_key};
+    use sporo_habitat::{Case, Habitat, ProcessSimulator};
+    let p = Project::new("nonfinite");
+    let dir = p.0.join("habitats");
+    let bytes = fs::read(dir.join("bot_matches.sim.toml")).unwrap();
+    let m = sporo_plan::manifest(&bytes, "bot_matches").unwrap();
+    let habitat = Habitat::read(&dir, m.data()).unwrap();
+    let cases:Vec<Case>=(1..=2).map(|i|serde_json::from_value(json!({
+        "case":format!("{i:064x}"),"seed":"7","input":{"player":i},
+        "units":[{"id":format!("unit-{i}"),"tags":{"play_style":"fast"}},{"id":"shared","tags":{"play_style":"slow"}}]
+    })).unwrap()).collect();
+    let run = || {
+        let baseline = json!({"creatures":{}});
+        let mut sim = ProcessSimulator::start(&habitat, &baseline, &cases[0].case).unwrap();
+        let results = sim.simulate(&cases).unwrap();
+        for (case, result) in cases.iter().zip(&results) {
+            assert_eq!(
+                result["luck"],
+                Stream::new(case_rng_key(case.seed.0)).word()
+            );
+        }
+        let table = sim.summarize(&cases, &results).unwrap();
+        assert_eq!(table.rows().len(), 3);
+        assert_eq!(table.rows()[0]["unit"], "shared");
+        assert_eq!(table.rows()[1]["unit"], "unit-1");
+        assert_eq!(table.rows()[2]["unit"], "unit-2");
+        sim.table(table).unwrap();
+        let name = "distance_from_50pct_win_rate";
+        let values = sim.measure(name, &[vec![1, 2], vec![2, 2, 1]]).unwrap();
+        assert_eq!(values, [3., 5.]);
+        assert!(sim.measure(name, &[vec![3]]).is_err());
+        assert!(sim.measure("decks_played", &[vec![1]]).unwrap()[0].is_nan());
+        assert_eq!(
+            sim.measure_output("changes_from_current_cards", &baseline)
+                .unwrap(),
+            f64::NEG_INFINITY
+        );
+        sim.forget().unwrap();
+        assert!(sim.measure(name, &[vec![1]]).is_err());
+        sim.finish().unwrap();
+        (results, values)
+    };
+    assert_eq!(run(), run());
+}
+
+#[cfg(unix)]
+#[test]
+fn promotion_outbound_symlinks_are_refused() {
+    use std::os::unix::fs::symlink;
+    let p = Project::new("good");
+    let vault = p.0.join("data/promotion");
+    fs::create_dir_all(&vault).unwrap();
+    symlink(p.0.join("cases.jsonl"), vault.join("cases.jsonl")).unwrap();
+    for path in [
+        "data/promotion/cases.jsonl",
+        "examples/../data/promotion/cases.jsonl",
+    ] {
+        let err = p.run_cases(path, false);
+        assert!(err.contains("SP0050 promotion inputs refused"), "{err}");
+    }
+    assert!(!p.0.join("habitats/starts").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn listed_file_and_baseline_cannot_point_out_of_promotion() {
+    use std::os::unix::fs::symlink;
+    for (config, original, replacement, diagnostic) in [
+        (
+            "setup.toml",
+            "examples/baseline_cards.toml",
+            "examples/../data/promotion/link",
+            "SP0050 promotion baseline refused".into(),
+        ),
+        (
+            "habitats/bot_matches.sim.toml",
+            "owner.py",
+            "../data/promotion/link",
+            format!(
+                "SP0051 promotion file refused: ../data/promotion/link case {:064x}",
+                1
+            ),
+        ),
+    ] {
+        let p = Project::new("good");
+        let vault = p.0.join("data/promotion");
+        fs::create_dir_all(&vault).unwrap();
+        let config = p.0.join(config);
+        symlink(config.parent().unwrap().join(original), vault.join("link")).unwrap();
+        let text = fs::read_to_string(&config).unwrap();
+        fs::write(config, text.replace(original, replacement)).unwrap();
+        let err = p.run(false);
+        assert!(err.contains(&diagnostic), "{err}");
+        assert!(!p.0.join("habitats/starts").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn promotion_paths_refused_even_through_symlinks() {
+    promotion_paths(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn promotion_directory_symlink() {
+    promotion_paths(true);
+}
+
+#[cfg(unix)]
+fn promotion_paths(directory_link: bool) {
+    use std::os::unix::fs::symlink;
+    for (file, diagnostic) in [
+        ("cases.jsonl", "SP0050 promotion inputs refused".into()),
+        (
+            "examples/baseline_cards.toml",
+            "SP0050 promotion baseline refused".into(),
+        ),
+        (
+            "habitats/owner.py",
+            format!("SP0051 promotion file refused: owner.py case {:064x}", 1),
+        ),
+    ] {
+        let p = Project::new("good");
+        let vault = p.0.join("data/promotion");
+        fs::create_dir_all(vault.parent().unwrap()).unwrap();
+        if directory_link {
+            fs::create_dir(p.0.join("vault")).unwrap();
+            symlink(p.0.join("vault"), &vault).unwrap();
+        } else {
+            fs::create_dir(&vault).unwrap();
+        }
+        let target = vault.join("entry");
+        fs::rename(p.0.join(file), &target).unwrap();
+        symlink(&target, p.0.join(file)).unwrap();
+        let err = p.run(false);
+        assert!(err.contains(&diagnostic), "{err}");
+        assert!(!p.0.join("habitats/starts").exists());
+    }
+}
+
+#[test]
+fn fixture_uses_absolute_supported_interpreter() {
+    let p = Project::new("good");
+    let manifest = fs::read(p.0.join("habitats/bot_matches.sim.toml")).unwrap();
+    let m = sporo_plan::manifest(&manifest, "bot_matches").unwrap();
+    let exe = m.data()["command"][0].as_str().unwrap();
+    assert!(std::path::Path::new(exe).is_absolute(), "{exe}");
+    assert!(
+        Command::new(exe)
+            .args([
+                "-I",
+                "-c",
+                "import sys; assert sys.version_info[:2] in ((3,12),(3,13))"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
