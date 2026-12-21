@@ -114,7 +114,7 @@ Three encodings, each owned by one module of the core (§4.1). No other code bui
 | Encoding | Used for | Shape |
 |---|---|---|
 | **Canonical JSON** | values people may read: plans, genomes, outputs, scorecards, organ state | RFC 8785; no NaN or infinity; floats held as exact bits where the value is a gene (R-IFC-02, R-IFC-03, R-DET-09) |
-| **Hash tuple** | every derived key and seed: `run_key`, `season_seed`, a stream's key | one function `hash_tuple(tag, fields)`: a tag that separates domains, then the fields. Its byte layout is the open part of Q-17, so it sits behind this one function and carries a derivation version (§7.1) |
+| **Hash tuple** | every derived key and seed: `run_key`, `season_seed`, a stream's key | one function `hash_tuple(tag, fields)`: a tag that separates domains, then the fields. D-62 fixes the byte layout for derivation version 1 (§7.1) |
 | **Raw bytes** | blobs that already have one true form: a WASM file, source text, a signature | hashed as they are |
 
 A value is hashed once, where it is made. Other code passes the typed hash around (`Hash<Genome>`, `Hash<Input>`),

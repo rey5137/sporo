@@ -487,6 +487,16 @@ removes or scores a candidate.
 
 → R-CORE-18, R-DET-06, AC-M1-31.
 
+**D-62 — Engine hash tuples (Q-17, engine part).** Approved 2026-12-21.
+
+Derivation version 1 uses the framing of R-M0-16. Hash a versioned ASCII tag such as `sporo/season/v1` or
+`sporo/stream/v1`, one zero byte and the typed fields in order with SHA-256. Reject a zero byte inside the tag.
+Unsigned integers are four or eight bytes, big-endian. A name is one byte of length followed by that many UTF-8
+bytes. Reject names longer than 255 bytes. Write a hash as its 32 raw bytes. Record `derivation = 1` on the season
+row and in the fossil pins.
+
+→ R-DET-02, AC-M1-02.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.
@@ -509,7 +519,7 @@ Q-21 is open. A new question gets the next free number.
 | **Q-14** | Web domains and a legal trademark check for the name. | D-47 (a check before the first release) |
 | **Q-15** | What a niche holds in MVP 0, what a pyribs archive per niche is, and whether one fossil or one per niche is proposed. | D-33 |
 | **Q-16** | The scoring formula: how `less` and `more` lines combine, a baseline value of zero, and how a `must` line is checked. | D-32 |
-| **Q-17** | The search's details: the first population, fresh children, "top 20%", the mutation, the season count, the seed encodings and the generator. | D-34 |
+| **Q-17** | The search's details: the first population, fresh children, "top 20%", the mutation, the season count, the seed encodings and the generator. | D-34 (MVP 0), D-58 and D-62 (engine) |
 | **Q-18** | Where the simulator runs, in which languages, and whether a template is needed for number tuning. | D-17 (the number-tuning template) and D-29 (the owner's process, any language, one protocol) |
 | **Q-19** | MVP 1's second test habitat. | D-18 (a game economy) |
 | **Q-20** | Whether `niches` is in MVP 1. | D-19 (the archive in MVP 1) |

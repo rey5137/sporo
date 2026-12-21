@@ -1,0 +1,597 @@
+//! Architecture §4.3 dependency, purity and isolation checks (R-ARC-09, AC-M1-03).
+
+use proc_macro2::{TokenStream, TokenTree};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const PURE_CRATES: &[&str] = &["sporo-core"];
+const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
+const TRANSITIVE: &[&str] = &[
+    "block-buffer",
+    "cfg-if",
+    "cpufeatures",
+    "crypto-common",
+    "digest",
+    "generic-array",
+    "itoa",
+    "libc",
+    "memchr",
+    "proc-macro2",
+    "quote",
+    "serde_core",
+    "serde_derive",
+    "syn",
+    "typenum",
+    "unicode-ident",
+    "version_check",
+    "zmij",
+];
+const ALLOWED: &[&str] = &["serde", "serde_json", "sha2"];
+const LEGACY_DIR: &str = "mvp0";
+const LEGACY_PACKAGE: &str = "sporo0";
+
+fn crate_dir() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn check_dependencies(metadata: &Value) -> Result<(), String> {
+    let workspace = metadata["workspace_members"].as_array().unwrap();
+    let packages: BTreeMap<_, _> = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pkg| (pkg["id"].as_str().unwrap(), pkg))
+        .collect();
+    let core = workspace
+        .iter()
+        .map(|id| packages[id.as_str().unwrap()])
+        .find(|pkg| pkg["name"] == "sporo-core")
+        .expect("missing workspace sporo-core");
+
+    // Check declarations too, so disabled optional dependencies cannot bypass L-1.
+    for dep in core["dependencies"].as_array().unwrap() {
+        let name = dep["name"].as_str().unwrap();
+        let tokenizer = dep["kind"] == "dev" && name == "proc-macro2";
+        if !dep["path"].is_null()
+            || dep["source"] != REGISTRY
+            || !(tokenizer || ALLOWED.contains(&name))
+        {
+            return Err(format!("L-1: prohibited dependency {name}"));
+        }
+    }
+
+    // A registry patch can change the resolved package without changing the declaration.
+    let nodes: BTreeMap<_, _> = metadata["resolve"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| (node["id"].as_str().unwrap(), node))
+        .collect();
+    let root = core["id"].as_str().unwrap();
+    let mut pending = vec![root];
+    let mut visited = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        for dep in nodes[id]["deps"].as_array().unwrap() {
+            let kinds = dep["dep_kinds"].as_array().unwrap();
+            if !kinds
+                .iter()
+                .any(|k| k["kind"].is_null() || (id != root && k["kind"] == "build"))
+            {
+                continue;
+            }
+            let target = dep["pkg"].as_str().unwrap();
+            let pkg = packages[target];
+            let name = pkg["name"].as_str().unwrap();
+            let allowed = ALLOWED.contains(&name) || (id != root && TRANSITIVE.contains(&name));
+            if !allowed || pkg["source"] != REGISTRY || workspace.contains(&pkg["id"]) {
+                return Err(format!(
+                    "L-1: prohibited resolved package {target} via {id}"
+                ));
+            }
+            pending.push(target);
+        }
+    }
+    Ok(())
+}
+
+/// AC-M1-03 L-1. Check declarations and the locked graph of normal dependencies.
+#[test]
+fn core_has_only_pure_external_dependencies() {
+    let result = Command::new(env!("CARGO"))
+        .args(["metadata", "--offline", "--locked", "--format-version", "1"])
+        .current_dir(crate_dir())
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    check_dependencies(&serde_json::from_slice(&result.stdout).unwrap()).unwrap();
+}
+
+/// AC-M1-03 L-1. A local crate cannot take an allowlisted name.
+#[test]
+fn dependency_check_rejects_planted_edges() {
+    for dep in [
+        json!({"name":"sporo-plan","path":"crates/sporo-plan"}),
+        json!({"name":"sha2","path":"crates/sha2"}),
+        json!({"name":"reqwest","rename":"serde","source":REGISTRY}),
+    ] {
+        let fixture = json!({"workspace_members":["core"],
+            "packages":[{"id":"core","name":"sporo-core","dependencies":[dep]}]});
+        assert_eq!(
+            check_dependencies(&fixture),
+            Err(format!(
+                "L-1: prohibited dependency {}",
+                dep["name"].as_str().unwrap()
+            ))
+        );
+    }
+}
+
+fn generated_directory(relative: &Path) -> bool {
+    if relative == Path::new("engine/target") {
+        return true;
+    }
+    for project in [LEGACY_DIR, "sdk/python"] {
+        if let Ok(path) = relative.strip_prefix(project) {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            return name == "__pycache__"
+                || (path.components().count() == 1
+                    && (matches!(
+                        name,
+                        ".venv" | ".pytest_cache" | ".ruff_cache" | ".mypy_cache"
+                    ) || name.ends_with(".egg-info")));
+        }
+    }
+    false
+}
+
+fn sources(repo: &Path, root: &Path) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            if !generated_directory(path.strip_prefix(repo).unwrap()) {
+                paths.extend(sources(repo, &path));
+            }
+        } else if matches!(
+            path.extension().and_then(|s| s.to_str()),
+            Some("rs" | "py" | "pyi" | "toml" | "sh" | "json" | "lock")
+        ) {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    paths
+}
+
+fn check_purity(source: &str) -> Result<(), String> {
+    let tokens = source
+        .parse::<TokenStream>()
+        .map_err(|err| format!("L-2: invalid Rust: {err}"))?;
+    check_tokens(tokens)
+}
+
+fn check_tokens(tokens: TokenStream) -> Result<(), String> {
+    const FORBIDDEN: &[&str] = &[
+        "fs",
+        "exists",
+        "try_exists",
+        "is_file",
+        "is_dir",
+        "is_symlink",
+        "canonicalize",
+        "metadata",
+        "symlink_metadata",
+        "read_dir",
+        "read_link",
+        "net",
+        "process",
+        "thread",
+        "env",
+        "option_env",
+        "SystemTime",
+        "Instant",
+        "RandomState",
+        "random_range",
+        "random_bool",
+        "random_ratio",
+        "from_os_rng",
+        "try_from_os_rng",
+        "thread_rng",
+        "rng",
+        "random",
+        "getrandom",
+        "OsRng",
+        "ThreadRng",
+        "async",
+        "libm",
+        "HashMap",
+        "HashSet",
+        "stdin",
+        "stdout",
+        "stderr",
+        "println",
+        "eprintln",
+        "print",
+        "eprint",
+        "dbg",
+        "include_bytes",
+        "include_str",
+        "sin_cos",
+        "ln_1p",
+        "exp_m1",
+        "asinh",
+        "acosh",
+        "atanh",
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "atan2",
+        "exp",
+        "exp2",
+        "ln",
+        "log",
+        "log2",
+        "log10",
+        "powf",
+        "powi",
+        "hypot",
+        "cbrt",
+        "sinh",
+        "cosh",
+        "tanh",
+    ];
+    for token in tokens {
+        match token {
+            TokenTree::Group(group) => check_tokens(group.stream())?,
+            TokenTree::Ident(ident) => {
+                let name = ident.to_string();
+                let word = name.strip_prefix("r#").unwrap_or(&name);
+                if FORBIDDEN.contains(&word) {
+                    return Err(format!("L-2: prohibited API {word}"));
+                }
+            }
+            TokenTree::Literal(_) | TokenTree::Punct(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// AC-M1-03 L-2. The list grows as ring 1 and 2 crates appear.
+#[test]
+fn pure_crates_avoid_forbidden_apis() {
+    for name in PURE_CRATES {
+        let root = crate_dir().parent().unwrap().join(name).join("src");
+        let files = sources(crate_dir().ancestors().nth(3).unwrap(), &root);
+        assert!(
+            files.iter().any(|p| p.ends_with("lib.rs")),
+            "missing sources for {name}"
+        );
+        for path in files.iter().filter(|p| p.extension().unwrap() == "rs") {
+            check_purity(&fs::read_to_string(path).unwrap())
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        }
+    }
+}
+
+/// AC-M1-03 L-2. Cover paths, grouped imports, macros and calls.
+#[test]
+fn purity_check_rejects_planted_apis() {
+    for api in [
+        "std::fs::read",
+        "use std::{fmt, net};",
+        "std::time::SystemTime",
+        "std::time::Instant",
+        "std::env::var",
+        "std::process::Command",
+        "std::thread::spawn",
+        "rand::thread_rng()",
+        "rand::rng()",
+        "env!(\"HOME\")",
+        "async fn run()",
+        "x.sin()",
+        "HashMap::new()",
+    ] {
+        assert!(check_purity(api).is_err(), "{api}");
+    }
+}
+
+fn check_python_imports(source: &str, forbidden: &[&str]) -> Result<(), String> {
+    for line in source.replace("\\\n", " ").lines() {
+        for statement in line.split('#').next().unwrap().split(';') {
+            let Some((keyword, names)) = statement.trim().split_once(char::is_whitespace) else {
+                continue;
+            };
+            // "from a.b import x, y" has one module, "import a.b as x, c" has two.
+            let count = match keyword {
+                "from" => 1,
+                "import" => usize::MAX,
+                _ => continue,
+            };
+            for name in names.split(',').take(count) {
+                let root = name
+                    .trim_start()
+                    .split(|c: char| c == '.' || c.is_whitespace())
+                    .next()
+                    .unwrap();
+                if forbidden.contains(&root) {
+                    return Err(format!("L-13: import of {root}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_isolation(path: &Path, source: &str, legacy: bool) -> Result<(), String> {
+    let python = matches!(
+        path.extension().and_then(|s| s.to_str()),
+        Some("py" | "pyi")
+    );
+    let modules: &[&str] = if legacy {
+        &["engine", "sdk", "sporo", "sporo_sim", "sporo_core"]
+    } else {
+        &[LEGACY_DIR, LEGACY_PACKAGE]
+    };
+    if python {
+        check_python_imports(source, modules)?;
+    }
+    if legacy {
+        // Keep path and package checks separate from Python's import grammar.
+        let normalized = source.replace('\\', "/");
+        for token in
+            normalized.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '/')))
+        {
+            if token
+                .split('/')
+                .any(|part| matches!(part, "engine" | "sdk"))
+                && token.contains('/')
+            {
+                return Err(format!("L-13: path to {token}"));
+            }
+            if matches!(token, "sporo-sim" | "sporo-core")
+                || (!python && matches!(token, "sporo_sim" | "sporo_core"))
+            {
+                return Err(format!("L-13: reference to {token}"));
+            }
+        }
+    } else {
+        for line in source.lines() {
+            // Only the two scanner constants and the R-M0-16 vector may name the legacy code.
+            if path == Path::new("crates/sporo-core/tests/layering.rs")
+                && (line.starts_with("const LEGACY_DIR:")
+                    || line.starts_with("const LEGACY_PACKAGE:"))
+            {
+                continue;
+            }
+            let line = if path == Path::new("crates/sporo-core/tests/hash.rs") {
+                line.replace(&format!("\"{LEGACY_PACKAGE}/season/v1\""), "")
+            } else {
+                line.to_owned()
+            };
+            for name in [LEGACY_DIR, LEGACY_PACKAGE] {
+                if line
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|part| part == name)
+                {
+                    return Err(format!("L-13: reference to {name}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// AC-M1-03 L-13. Check both directions, including tests and package manifests.
+#[test]
+fn engine_and_sdk_are_isolated_from_legacy_code() {
+    let repo = crate_dir().ancestors().nth(3).unwrap();
+    for (dir, required) in [
+        ("engine", "Cargo.toml"),
+        ("sdk", "python/pyproject.toml"),
+        (LEGACY_DIR, "pyproject.toml"),
+    ] {
+        let root = repo.join(dir);
+        let files = sources(repo, &root);
+        assert!(files.contains(&root.join(required)), "missing {required}");
+        for path in files {
+            let source = fs::read_to_string(&path).unwrap();
+            check_isolation(
+                path.strip_prefix(&root).unwrap(),
+                &source,
+                dir == LEGACY_DIR,
+            )
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        }
+    }
+}
+
+/// AC-M1-03 L-13. Imports and paths in either direction must fail the real check.
+#[test]
+fn isolation_check_rejects_planted_references() {
+    let path = Path::new("example.py");
+    for source in [
+        format!("from {LEGACY_PACKAGE} import x"),
+        format!("../{LEGACY_DIR}/"),
+    ] {
+        assert!(check_isolation(path, &source, false).is_err());
+    }
+    for source in [
+        "from sporo_sim import x",
+        "import engine",
+        "../sdk/python",
+        "../engine/Cargo.toml",
+    ] {
+        assert!(check_isolation(path, source, true).is_err());
+    }
+}
+
+/// AC-M1-03 L-1. Patches leave the manifest's dependency declaration unchanged.
+#[test]
+fn dependency_check_follows_resolved_packages() {
+    let mut graph = json!({
+        "workspace_members": ["core"],
+        "packages": [
+            {"id":"core","name":"sporo-core","dependencies":[{"name":"sha2","source":REGISTRY}]},
+            {"id":"direct","name":"sha2","source":REGISTRY},
+            {"id":"indirect","name":"digest","source":REGISTRY}
+        ],
+        "resolve":{"nodes":[
+            {"id":"core","deps":[{"name":"alias","pkg":"direct","dep_kinds":[{"kind":null}]}]},
+            {"id":"direct","deps":[{"name":"digest","pkg":"indirect","dep_kinds":[{"kind":null}]}]},
+            {"id":"indirect","deps":[]}
+        ]}
+    });
+    check_dependencies(&graph).unwrap();
+    graph["workspace_members"] = json!(["core", "direct"]);
+    graph["packages"][1]["source"] = Value::Null;
+    assert!(
+        check_dependencies(&graph).is_err(),
+        "patched workspace sha2"
+    );
+    graph["packages"][1]["source"] = json!(REGISTRY);
+    assert!(check_dependencies(&graph).is_err(), "workspace member");
+    graph["workspace_members"] = json!(["core"]);
+    graph["packages"][2]["source"] = json!("git+https://example.invalid/digest");
+    assert!(check_dependencies(&graph).is_err(), "transitive git source");
+    graph["packages"][2]["source"] = Value::Null;
+    assert!(
+        check_dependencies(&graph).is_err(),
+        "transitive path source"
+    );
+    graph["packages"][2]["source"] = json!(REGISTRY);
+    graph["packages"][2]["name"] = json!("reqwest");
+    assert!(
+        check_dependencies(&graph).is_err(),
+        "renamed transitive dependency"
+    );
+}
+
+/// AC-M1-03 L-2. These calls reach the host without directly naming fs or rand.
+#[test]
+fn purity_check_covers_indirect_apis() {
+    for api in [
+        r#"Path::new("flag").exists()"#,
+        "path.try_exists()",
+        "path.is_file()",
+        "path.read_dir()",
+        "std::hash::RandomState::new()",
+        "x.exp_m1()",
+        "x.ln_1p()",
+        "x.sin_cos()",
+    ] {
+        assert!(check_purity(api).is_err(), "{api}");
+    }
+}
+
+/// AC-M1-03 L-2. Macro arguments remain visible after a URL.
+#[test]
+fn purity_check_inspects_macro_arguments() {
+    let code = r#"format!("https://host/{}", std::process::id())"#;
+    assert_eq!(
+        check_purity(code),
+        Err("L-2: prohibited API process".into())
+    );
+}
+
+/// AC-M1-03 L-2. Comments and literal contents never name APIs.
+#[test]
+fn purity_check_ignores_non_code() {
+    check_purity(
+        r##"let s = "random"; let t = r#"std::fs"#; let c = '/';
+        /* outer /* process */ thread */ // net
+        let b = b"env";"##,
+    )
+    .unwrap();
+}
+
+/// AC-M1-03 L-2 and L-13. Ordinary module directories must be traversed.
+#[test]
+fn source_scan_reaches_nested_modules() {
+    let root = std::env::temp_dir().join(format!("sporo-layering-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let rust = root.join("engine/crates/sporo-core/src/baseline/mod.rs");
+    let python = root.join("sdk/python/sporo_sim/runs/helper.py");
+    for path in [&rust, &python] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+    fs::write(&rust, "std::fs::read(path)").unwrap();
+    fs::write(&python, format!("import {LEGACY_PACKAGE}")).unwrap();
+    let cache = root.join("engine/target/.fingerprint/dependency.json");
+    fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    fs::write(&cache, "{}").unwrap();
+    let files = sources(&root, &root);
+    let found_rust =
+        files.contains(&rust) && check_purity(&fs::read_to_string(&rust).unwrap()).is_err();
+    let found_python = files.contains(&python)
+        && check_isolation(&python, &fs::read_to_string(&python).unwrap(), false).is_err();
+    fs::remove_dir_all(&root).unwrap();
+    assert!(!files.contains(&cache));
+    assert!(found_rust, "baseline/mod.rs");
+    assert!(found_python, "runs/helper.py");
+}
+
+/// AC-M1-03 L-13. Import roots must be compared as entire names.
+#[test]
+fn isolation_check_reads_all_import_names() {
+    let path = Path::new("example.py");
+    for source in [
+        "import sys, engine",
+        "import os, sdk.python as sdk_module",
+        "from engine.core import value",
+        "import sporo",
+    ] {
+        assert!(check_isolation(path, source, true).is_err(), "{source}");
+    }
+}
+
+/// AC-M1-03 L-13. Prefixes are not imports of the engine or SDK.
+#[test]
+fn isolation_check_accepts_unrelated_modules() {
+    for source in [
+        "from engine_utils import parse",
+        "import sdk_tools",
+        "from sporo_sim_helpers import cases",
+    ] {
+        check_isolation(Path::new("example.py"), source, true).unwrap();
+    }
+}
+
+/// AC-M1-03 L-13. Generated directories are relative to the project owning them.
+#[test]
+fn source_exclusions_are_project_relative() {
+    for path in [
+        "engine/target",
+        "sdk/python/.venv",
+        "sdk/python/.pytest_cache",
+        "sdk/python/sporo_sim.egg-info",
+        "sdk/python/sporo_sim/__pycache__",
+    ] {
+        assert!(generated_directory(Path::new(path)), "{path}");
+    }
+    for path in [
+        "engine/crates/sporo-core/src/target",
+        "sdk/python/sporo_sim/build",
+        "sdk/python/sporo_sim/dist",
+        "sdk/python/sporo_sim/.venv",
+    ] {
+        assert!(!generated_directory(Path::new(path)), "{path}");
+    }
+}

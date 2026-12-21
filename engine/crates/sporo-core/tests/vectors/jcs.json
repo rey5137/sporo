@@ -1,0 +1,17 @@
+[
+  {
+    "source": "RFC 8785 sections 3.2.2 and 3.2.4",
+    "input": {"numbers":[333333333.33333329,1E30,4.50,2e-3,0.000000000000000000000000001],"string":"\u20ac$\u000f\nA'\u0042\u0022\u005c\\\"\/","literals":[null,true,false]},
+    "expected": "{\"literals\":[null,true,false],\"numbers\":[333333333.3333333,1e+30,4.5,0.002,1e-27],\"string\":\"€$\\u000f\\nA'B\\\"\\\\\\\\\\\"/\"}"
+  },
+  {
+    "source": "RFC 8785 section 3.2.3, keys nested in an array",
+    "input": [{"€":1,"\r":2,"דּ":3,"1":4,"😀":5,"\u0080":6,"ö":7}],
+    "expected": "[{\"\\r\":2,\"1\":4,\"\":6,\"ö\":7,\"€\":1,\"😀\":5,\"דּ\":3}]"
+  },
+  {
+    "source": "RFC 8785 section 3.2.2.2, additional escaping cases",
+    "input": ["\b\t\n\f\r\u0000\u001F/\u2028\\\""],
+    "expected": "[\"\\b\\t\\n\\f\\r\\u0000\\u001f/ \\\\\\\"\"]"
+  }
+]
