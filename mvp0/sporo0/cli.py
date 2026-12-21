@@ -13,6 +13,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--workers", type=int)
     run.add_argument("--seasons", type=int)
     run.add_argument("--population", type=int)
+    why = commands.add_parser("why", help="explain gene changes")
+    why.add_argument("path", type=Path)
+    diff = commands.add_parser("diff", help="compare train results")
+    diff.add_argument("left", type=Path)
+    diff.add_argument("right", type=Path)
     args = parser.parse_args(argv)
     if args.command == "inputs":
         from .generate import regenerate
@@ -21,6 +26,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     from . import fossil
+
+    if args.command in ("why", "diff"):
+        from . import explain
+
+        try:
+            if args.command == "why":
+                print(explain.why(fossil.read(args.path)))
+            else:
+                print(explain.diff(fossil.read(args.left), fossil.read(args.right)))
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
+        return 0
+
     from .promotion import promote_logged
     from .search import run_search, save_archive
 
