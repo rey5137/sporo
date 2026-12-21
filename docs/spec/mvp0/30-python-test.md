@@ -116,9 +116,10 @@ every pair plays 6 matches, 3 with each deck first: 1 770 pairs, 10 620 matches 
 deck and no pairing. The search's loader can open only `train`, and no module the search imports reads `promotion`
 (INV-2).
 
-Before baseline simulation or search, the train loader compares the D-49 hash of both files with the pinned
-seed-1 hash in `inputs.TRAIN_SET_HASH`. A mismatch names the observed hash and directs the user to regenerate
-with `uv run sporo0 inputs`. Loading never regenerates the set.
+Before baseline simulation or search, the train loader compares the D-49 hash of both files' raw bytes with the
+pinned seed-1 hash in `inputs.TRAIN_SET_HASH`. Only a match permits parsing either file. A mismatch names the
+observed hash and directs the user to regenerate with `uv run sporo0 inputs`, even for malformed TOML.
+Loading never regenerates the set.
 
 The train loader, setup and baseline readers, train cache reader and fossil readers (including comparison with an
 existing fossil at publication) check the opened file before reading bytes from that same descriptor. They refuse
@@ -304,7 +305,7 @@ and MVP 0 ends with a "no" (D-35). Tests use small fixture sets and their own lo
 | **AC-M0-02** | 1 | A deliberately strengthened card raises the win rate of decks holding it above baseline by more than a stated threshold. Pair matches by seed and seat. State the seed, match count and why chance alone is unlikely to clear the threshold (R-QA-04). |
 | **AC-M0-03** | setup | `examples/cardgame.toml` round-trips into the dataclasses. Refuse an unknown table or key, a missing key, a wrong type, a missing baseline, an edited creature value or an overflowing weight total, naming the table and key. |
 | **AC-M0-04** | 2 | Regenerating the inputs with the same seed gives byte-identical files and the pinned train hash (`test_ac_m0_04_regenerate`). |
-| **AC-M0-05** | 2 | The train loader refuses promotion paths and symlink aliases (`test_ac_m0_05_train_refuses_promotion`). Guarded reads refuse hard links and promotion file identities before reading bytes (`test_ac_m0_05_hard_link`, `test_ac_m0_05_file_identity`) and stop on denied metadata access (`test_ac_m0_05_unreadable_metadata`). |
+| **AC-M0-05** | 2 | The train loader refuses promotion paths and symlink aliases (`test_ac_m0_05_train_refuses_promotion`). Guarded reads refuse hard links and promotion file identities before reading bytes, including through directory symlinks with cycles (`test_ac_m0_05_hard_link`, `test_ac_m0_05_file_identity`, `test_ac_m0_05_directory_alias`). The scan checks names in sorted order and stops on denied metadata access (`test_ac_m0_05_scan_order`, `test_ac_m0_05_unreadable_metadata`). Refusing a setup directory closes its descriptor (`test_ac_m0_05_setup_directory_closed`). |
 | **AC-M0-06** | 3, 4 | The baseline's `n` is exactly 1.0 for every `thrive` line and its score is exactly 0, including a line with a zero baseline value. Refuse a zero baseline value without a `scale` and a nonfinite weight denominator (D-54). Saved baseline scores reload equal. |
 | **AC-M0-07** | 4 | Drop a candidate failing a `must` line or raising `PlanError` before ranking. Memoize the rejection and consume the child slot. Refuse a baseline planning failure even with a warm cache (D-55). |
 | **AC-M0-08** | 5 | Two runs with the same seed, in two separate processes with different `PYTHONHASHSEED` values, give identical archives after N seasons. |
@@ -314,8 +315,8 @@ and MVP 0 ends with a "no" (D-35). Tests use small fixture sets and their own lo
 | **AC-M0-12** | 8 | A fossil written then read is equal; a fossil replays to the same scores from its genes and the inputs its hashes name; a changed input file is refused; a fossil with a missing or unknown `format` is refused, naming it; the file holds no date, time, host name or path. |
 | **AC-M0-13** | 9 | `why` and `diff` give the expected output on two fixture fossils. |
 | **AC-M0-14** | exit | A fossil from `sporo0 run` beats the published card values on the promotion set with the paired test, and a second run with the same seed makes the same fossil, byte for byte. If the test fails, the exit is the recorded "no" of R-M0-17: the same log row from a second run with the same seed, and no fossil. |
-| **AC-M0-15** | 2 | No deck, pairing or match seed appears in both committed sets (`test_ac_m0_15_disjoint_inputs`). Substituting a promotion deck or match seed in train is refused before simulation (`test_ac_m0_15_spliced_train`). |
-| **AC-M0-16** | 5 | Guarded train reads work without `data/promotion/` (`test_ac_m0_16_train_alone`). Search produces identical archives with that directory present or absent (`test_ac_m0_16_no_promotion`). The search process neither opens promotion files nor imports `sporo0.promotion` (`test_ac_m0_16_search_access`). |
+| **AC-M0-15** | 2 | No deck, pairing or match seed appears in both committed sets (`test_ac_m0_15_disjoint_inputs`). Substituting a promotion deck or match seed in train is refused before simulation (`test_ac_m0_15_spliced_train`). A hash mismatch reports the observed digest and regeneration command before parsing, even for deeply nested arrays in either file (`test_ac_m0_15_hash_before_parse`). |
+| **AC-M0-16** | 5 | Guarded train reads work without `data/promotion/` (`test_ac_m0_16_train_alone`). Search produces identical archives with that directory present or absent (`test_ac_m0_16_no_promotion`). The search process and its spawned simulation workers neither open promotion files nor import `sporo0.promotion` (`test_ac_m0_16_search_access`). The audit detects a promotion read made only by a worker (`test_ac_m0_16_worker_audit`). |
 | **AC-M0-17** | 1, 5 | A run with 1 worker and a run with 4 workers give byte-identical archives, saved scores and fossil. Include a passing case that plays real baseline and candidate promotion matches and publishes both fossils independently (R-M0-13). |
 | **AC-M0-18** | 1 | The Linux Python 3.12 job runs and passes R-M0-15 against `gym-locm==2.0.0b1`. Every listed match agrees on winner, turns and both final healths. The test proves each ability and item colour takes effect and includes a simultaneous lethal win for the second player. |
 | **AC-M0-19** | 1 | The vendored card list has 160 cards and its license and source note beside it; `examples/baseline_cards.toml` equals the list's creature values; every baseline value is inside its gene's range (R-M0-14). |

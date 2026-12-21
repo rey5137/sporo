@@ -156,17 +156,22 @@ def train_safe_path(path: Path) -> Path:
     return resolved
 
 
-def _in_promotion(info: os.stat_result, directory: Path) -> bool:
-    # Compare metadata only (INV-2). A promotion file can itself be a symlink.
+def _in_promotion(info: os.stat_result, directory: Path, visited: set[tuple[int, int]]) -> bool:
+    # Follow directory aliases once per identity, inspecting metadata only (INV-2).
     try:
+        current = directory.stat()
+        identity = current.st_dev, current.st_ino
+        if identity in visited:
+            return False
+        visited.add(identity)
         entries = os.scandir(directory)
     except FileNotFoundError:
         return False
     with entries:
-        for entry in entries:
+        for entry in sorted(entries, key=lambda item: item.name):
             try:
-                if entry.is_dir(follow_symlinks=False):
-                    if _in_promotion(info, Path(entry.path)):
+                if entry.is_dir():
+                    if _in_promotion(info, Path(entry.path), visited):
                         return True
                 elif os.path.samestat(info, entry.stat()):
                     return True
@@ -177,11 +182,11 @@ def _in_promotion(info: os.stat_result, directory: Path) -> bool:
 
 def read_guarded_bytes(path: Path) -> bytes:
     """Check the opened file after train_safe_path has checked its ancestors (INV-2)."""
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as source:
+    with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW)) as source:
         info = os.fstat(source.fileno())
         if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
             raise PermissionError(f"{path}: hard links are refused to protect promotion inputs")
-        if _in_promotion(info, Path("data/promotion")):
+        if _in_promotion(info, Path("data/promotion"), set()):
             raise PermissionError(f"{path}: promotion inputs are reserved for the promotion test")
         return source.read()
 

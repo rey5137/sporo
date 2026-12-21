@@ -325,6 +325,31 @@ def test_ac_m0_09_independent_births(setup, baseline, monkeypatch):
         assert before[style] == after[style]
 
 
+def _audited_search(directory, seed, *args):
+    root = Path(__file__).resolve().parents[1]
+    process = subprocess.run(
+        [sys.executable, Path(__file__).with_name("audited_search.py").resolve(), *args],
+        cwd=directory,
+        env={"PYTHONHASHSEED": seed, "PYTHONPATH": str(root)},
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    violations = [line for line in process.stderr.splitlines() if line.startswith("promotion access: ")]
+    return process.stdout, violations
+
+
+def test_ac_m0_16_worker_audit(tmp_path):
+    """AC-M0-16: a promotion read made only by a spawned worker reaches the search audit."""
+    path = tmp_path / "data/promotion/decks.toml"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"worker probe")
+    stdout, violations = _audited_search(tmp_path, "1", "--probe-worker")
+    assert stdout.strip() == "worker probe"
+    assert violations == [f"promotion access: {path.resolve()}"]
+
+
 @pytest.fixture(scope="module")
 def search_runs(tmp_path_factory):
     root = Path(__file__).resolve().parents[1]
@@ -351,54 +376,16 @@ def search_runs(tmp_path_factory):
         if name == "B":
             setup = "custom.toml"
             (directory / "examples/cardgame.toml").rename(directory / setup)
-        script = """
-import json
-import os
-from pathlib import Path
-import sys
-
-train = Path("data/train").resolve()
-promotion = Path("data/promotion").resolve()
-opened = set()
-violations = []
-
-def audit(event, args):
-    if event == "open" and isinstance(args[0], (str, bytes)):
-        path = Path(os.fsdecode(args[0])).resolve()
-        if path.is_relative_to(promotion):
-            violations.append(str(path))
-        if path.parent == train:
-            opened.add(path.name)
-    elif event == "import" and args[0] == "sporo0.promotion":
-        violations.append(args[0])
-
-sys.addaudithook(audit)
-from sporo0.search import run_search, save_archive
-result = run_search(Path(sys.argv[1]), int(sys.argv[2]), 2, 3)
-print(result.proposal.evaluation.digest.hex())
-print(save_archive(result))
-if "sporo0.promotion" in sys.modules:
-    violations.append("sporo0.promotion")
-print(json.dumps([sorted(opened), violations]))
-"""
-        process = subprocess.run(
-            [sys.executable, "-c", script, setup, str(workers)],
-            cwd=directory,
-            env={"PYTHONHASHSEED": seed, "PYTHONPATH": str(root)},
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
+        stdout, violations = _audited_search(directory, seed, setup, str(workers))
         (path,) = (directory / "runs").glob("*/archive.toml")
-        assert str(path.relative_to(directory)) in process.stdout
+        assert str(path.relative_to(directory)) in stdout
         payload = path.read_bytes()
         data = tomllib.loads(payload.decode())
         assert path.parent.name == data["run"]["run_id"]
-        assert data["proposal"]["genome_hash"] in process.stdout
+        assert data["proposal"]["genome_hash"] in stdout
         assert (directory / "data/promotion").exists() == (name != "D")
         outputs[name] = payload
-        access[name] = json.loads(process.stdout.splitlines()[-1])
+        access[name] = json.loads(stdout.splitlines()[-1]), violations
     return outputs, access
 
 

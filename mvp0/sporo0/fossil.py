@@ -1,5 +1,7 @@
 """Canonical format 1 fossils and immutable publication (R-M0-08, D-53, RFC 0001)."""
 
+import fcntl
+import os
 import re
 import tomllib
 from collections.abc import Mapping
@@ -348,19 +350,24 @@ def publish(fossil: Fossil) -> Path:
         raise ValueError("invalid fossil record")
     path = Path("fossils") / f"{fossil.id}.toml"
     config.train_safe_path(path)
-    if not path.exists():
-        path.parent.mkdir(exist_ok=True)
-        with TemporaryDirectory(dir=path.parent) as tmp:
-            target = Path(tmp) / path.name
-            target.write_bytes(raw)
-            # A concurrent publisher can win between the existence check and the link.
-            with suppress(FileExistsError):
-                path.hardlink_to(target)
-                return path
-    # A racing creator may have installed a symlink after the path check (INV-2).
-    if config.read_guarded_bytes(path) != raw:
-        raise ValueError(f"conflicting fossil {path}")
-    return path
+    path.parent.mkdir(exist_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        # A second publisher must see the final link only after temporary link cleanup.
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        if not path.exists():
+            with TemporaryDirectory(dir=path.parent) as tmp:
+                target = Path(tmp) / path.name
+                target.write_bytes(raw)
+                with suppress(FileExistsError):
+                    path.hardlink_to(target)
+                    return path
+        # A racing creator may have installed a symlink after the path check (INV-2).
+        if config.read_guarded_bytes(path) != raw:
+            raise ValueError(f"conflicting fossil {path}")
+        return path
+    finally:
+        os.close(directory)
 
 
 def replay(path: Path, setup: Path = Path("examples/cardgame.toml"), workers: int | None = None) -> Fossil:

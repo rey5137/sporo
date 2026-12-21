@@ -118,9 +118,8 @@ def load_train(path: Path) -> Inputs:
     )
     digest = hash_inputs(raw)
     try:
-        inputs = parse_inputs(raw, "train")
         if digest != TRAIN_SET_HASH:
             raise ValueError("does not match seed 1")
+        return parse_inputs(raw, "train")
     except ValueError as error:
         raise ValueError(f"train set {digest}: {error}. Regenerate with uv run sporo0 inputs") from error
-    return inputs
