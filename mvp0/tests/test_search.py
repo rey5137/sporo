@@ -41,7 +41,7 @@ def test_search_baseline_without_draws(setup, monkeypatch):
     monkeypatch.setattr(search, "Stream", Mock(side_effect=AssertionError))
     genes, birth = child(setup, 0, 0)
     assert genes == BASE
-    assert birth == search.Birth(0, season_seed(42, 0), "combo", 0, "baseline", ())
+    assert birth == search.Birth(0, season_seed(42, 0), "combo", 0, "baseline", (), ())
 
 
 def test_search_fresh_vectors(setup):
@@ -51,14 +51,14 @@ def test_search_fresh_vectors(setup):
     expected[22] = Values(4, 5, 5)
     expected[104] = Values(5, 5, 6)
     assert genes == tuple(expected)
-    assert birth == search.Birth(0, season_seed(42, 0), "combo", 1, "fresh", (genome_hash(BASE),))
+    assert birth == search.Birth(0, season_seed(42, 0), "combo", 1, "fresh", (genome_hash(BASE),), (BASE,))
 
     genes, birth = child(setup, 1, 1, POOL)
     expected = list(BASE)
     expected[60] = Values(4, 5, 7)
     expected[90] = Values(4, 4, 6)
     assert genes == tuple(expected)
-    assert birth == search.Birth(1, season_seed(42, 1), "combo", 1, "fresh", (genome_hash(BASE),))
+    assert birth == search.Birth(1, season_seed(42, 1), "combo", 1, "fresh", (genome_hash(BASE),), (BASE,))
     assert child(setup, 1, 2, POOL)[1].kind == "fresh"
 
 
@@ -73,7 +73,7 @@ def test_search_bred_vector(setup):
     expected[68] = replace(expected[68], defense=expected[68].defense + 1)
     assert genes == tuple(expected)
     assert birth == search.Birth(
-        1, season_seed(42, 1), "combo", 0, "bred", (genome_hash(POOL[3]), genome_hash(POOL[2]))
+        1, season_seed(42, 1), "combo", 0, "bred", (genome_hash(POOL[3]), genome_hash(POOL[2])), (POOL[3], POOL[2])
     )
 
 
@@ -106,7 +106,17 @@ def test_search_singleton_still_mixes(setup):
     draws.below.return_value = 0
     assert search._mix((BASE, BASE), draws) == BASE
     assert draws.below.call_args_list == [call(2)] * 116
-    assert child(setup, 1, 0, (BASE,))[1].parents == (genome_hash(BASE),) * 2
+    birth = child(setup, 1, 0, (BASE,))[1]
+    assert birth.parents == (genome_hash(BASE),) * 2
+    assert birth.parent_values == (BASE, BASE)
+
+
+def test_search_parent_snapshots_match_hashes(setup):
+    """D-53, AC-M0-12. Reject missing or transposed direct parents."""
+    _, birth = child(setup, 1, 0, POOL[:4])
+    for values in ((), (POOL[3],), (POOL[2], POOL[3])):
+        with pytest.raises(ValueError, match="parent"):
+            replace(birth, parent_values=values)
 
 
 def test_search_reflect_without_redraw(setup):
@@ -143,7 +153,9 @@ def changed(count, value=6):
 def elite(baseline, count, value=6, number=1):
     genes = changed(count, value)
     evaluation = search._scored(baseline, genes, genome_hash(genes), baseline.result)
-    return search.Elite(evaluation, search.Birth(0, season_seed(42, 0), "combo", number, "fresh", (genome_hash(BASE),)))
+    return search.Elite(
+        evaluation, search.Birth(0, season_seed(42, 0), "combo", number, "fresh", (genome_hash(BASE),), (BASE,))
+    )
 
 
 def test_archive_cells(baseline):

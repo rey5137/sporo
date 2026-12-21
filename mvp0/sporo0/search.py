@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import tomli_w
 from ribs.archives import GridArchive
 
-from .config import Gene, Setup, Thrive, Values, check_counts, load_setup_snapshot, train_safe_path
+from .config import Gene, Setup, SetupSnapshot, Thrive, Values, check_counts, load_setup_snapshot, train_safe_path
 from .inputs import STYLES, Inputs
 from .judge import Baseline, Genes, Result, Score, cache_identity, train_baseline
 from .streams import Stream, genome_hash, season_seed, stream_key
@@ -26,6 +26,11 @@ class Birth:
     child_no: int
     kind: str
     parents: tuple[bytes, ...]
+    parent_values: tuple[Genes, ...]
+
+    def __post_init__(self) -> None:
+        if tuple(genome_hash(genes) for genes in self.parent_values) != self.parents:
+            raise ValueError("parent genes do not match birth hashes")
 
 
 def _parent_pool(ranked: tuple[Genes, ...], parents_top_pct: int) -> tuple[Genes, ...]:
@@ -88,20 +93,20 @@ def _child(
         return Stream(stream_key(seed, purpose, niche, child_no))
 
     if season_no == 0 and child_no == 0:
-        return baseline, Birth(season_no, seed, niche, child_no, "baseline", ())
+        return baseline, Birth(season_no, seed, niche, child_no, "baseline", (), ())
     if season_no == 0 or child_no >= setup.thrive.population - 2:
         kind = "fresh"
         source = baseline
-        parents = (genome_hash(baseline),)
+        parent_values = (baseline,)
         draws = stream("fresh")
     else:
         kind = "bred"
-        pair = _parents(pool, stream("parents"))
-        source = _mix(pair, stream("mix"))
-        parents = tuple(genome_hash(parent) for parent in pair)
+        parent_values = _parents(pool, stream("parents"))
+        source = _mix(parent_values, stream("mix"))
         draws = stream("mutate")
     genes = _mutate(source, setup.seed.genes, setup.breed.mutate_pct, draws)
-    return genes, Birth(season_no, seed, niche, child_no, kind, parents)
+    parents = tuple(genome_hash(parent) for parent in parent_values)
+    return genes, Birth(season_no, seed, niche, child_no, kind, parents, parent_values)
 
 
 @dataclass(frozen=True)
@@ -266,6 +271,23 @@ class SearchResult:
     train: Inputs
 
 
+def run_identity(snapshot: SetupSnapshot, setup: Setup, cache: dict) -> RunIdentity:
+    """D-52: bind the original file hashes and effective settings for search and replay."""
+    return RunIdentity(
+        format_version=1,
+        search_version=1,
+        simulator_version=cache["simulator_version"],
+        scoring_version=cache["scoring_version"],
+        setup_hash=snapshot.setup_hash,
+        baseline_hash=snapshot.baseline_hash,
+        cards_hash=cache["cards_hash"],
+        train_hash=cache["set_hash"],
+        project_seed=setup.run.project_seed,
+        seasons=setup.run.seasons,
+        population=setup.thrive.population,
+    )
+
+
 def run_search(
     path: Path, workers: int | None = None, seasons: int | None = None, population: int | None = None
 ) -> SearchResult:
@@ -281,19 +303,7 @@ def run_search(
     check_counts(setup.run.seasons, setup.thrive.population)
     baseline = train_baseline(setup, workers, genes=snapshot.baseline)
     cache = cache_identity(baseline.inputs, baseline.genes)
-    identity = RunIdentity(
-        format_version=1,
-        search_version=1,
-        simulator_version=cache["simulator_version"],
-        scoring_version=cache["scoring_version"],
-        setup_hash=snapshot.setup_hash,
-        baseline_hash=snapshot.baseline_hash,
-        cards_hash=cache["cards_hash"],
-        train_hash=cache["set_hash"],
-        project_seed=setup.run.project_seed,
-        seasons=setup.run.seasons,
-        population=setup.thrive.population,
-    )
+    identity = run_identity(snapshot, setup, cache)
     original, elites = _seasons(setup, baseline, workers)
     return SearchResult(identity, original, elites, _proposal(elites), setup.thrive, baseline.inputs)
 
