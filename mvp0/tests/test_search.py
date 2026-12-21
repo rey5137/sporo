@@ -1,5 +1,7 @@
 """Search draw and birth checks (R-M0-06, R-M0-16, D-51)."""
 
+import json
+import os
 import subprocess
 import sys
 import tomllib
@@ -285,10 +287,11 @@ def test_ac_m0_09_independent_births(setup, baseline, monkeypatch):
 
 
 @pytest.fixture(scope="module")
-def runs(tmp_path_factory):
+def search_runs(tmp_path_factory):
     root = Path(__file__).resolve().parents[1]
     assert len(load_train(root / "data/train").pairings) == 3480
     outputs = {}
+    access = {}
     for name, seed, workers in (("A", "1", 1), ("B", "913", 1), ("C", "1", 4), ("D", "1", 1)):
         directory = tmp_path_factory.mktemp(name)
         (directory / "examples").mkdir()
@@ -310,12 +313,34 @@ def runs(tmp_path_factory):
             setup = "custom.toml"
             (directory / "examples/cardgame.toml").rename(directory / setup)
         script = """
+import json
+import os
 from pathlib import Path
 import sys
+
+train = Path("data/train").resolve()
+promotion = Path("data/promotion").resolve()
+opened = set()
+violations = []
+
+def audit(event, args):
+    if event == "open" and isinstance(args[0], (str, bytes)):
+        path = Path(os.fsdecode(args[0])).resolve()
+        if path.is_relative_to(promotion):
+            violations.append(str(path))
+        if path.parent == train:
+            opened.add(path.name)
+    elif event == "import" and args[0] == "sporo0.promotion":
+        violations.append(args[0])
+
+sys.addaudithook(audit)
 from sporo0.search import run_search, save_archive
 result = run_search(Path(sys.argv[1]), int(sys.argv[2]), 2, 3)
 print(result.proposal.evaluation.digest.hex())
 print(save_archive(result))
+if "sporo0.promotion" in sys.modules:
+    violations.append("sporo0.promotion")
+print(json.dumps([sorted(opened), violations]))
 """
         process = subprocess.run(
             [sys.executable, "-c", script, setup, str(workers)],
@@ -334,7 +359,13 @@ print(save_archive(result))
         assert data["proposal"]["genome_hash"] in process.stdout
         assert (directory / "data/promotion").exists() == (name != "D")
         outputs[name] = payload
-    return outputs
+        access[name] = json.loads(process.stdout.splitlines()[-1])
+    return outputs, access
+
+
+@pytest.fixture(scope="module")
+def runs(search_runs):
+    return search_runs[0]
 
 
 def test_ac_m0_08_hash_seeds(runs):
@@ -356,6 +387,18 @@ def test_ac_m0_10_fast_mode(runs):
 def test_ac_m0_16_no_promotion(runs):
     """AC-M0-16: the search completes unchanged with the promotion directory absent."""
     assert runs["A"] == runs["D"]
+
+
+def test_ac_m0_16_search_access(search_runs):
+    """AC-M0-16: observe real train opens but no promotion file open or promotion module import."""
+    outputs, access = search_runs
+    assert outputs["A"] == outputs["D"]
+    for name in ("A", "B", "C", "D"):
+        run = tomllib.loads(outputs[name].decode())["run"]
+        assert (run["project_seed"], run["population"], run["seasons"]) == (42, 3, 2)
+        opened, violations = access[name]
+        assert {"decks.toml", "pairings.toml"} <= set(opened)
+        assert violations == []
 
 
 def test_ac_m0_17_worker_counts(runs):
@@ -574,18 +617,18 @@ def test_run_hashes_match_parsed_files(cold_run, monkeypatch):
         replacements[file.resolve()] = replacement
 
     opened = []
-    original = Path.open
+    original = os.open
 
     def swap(file, *args, **kwargs):
-        stream = original(file, *args, **kwargs)
-        resolved = file.resolve()
+        descriptor = original(file, *args, **kwargs)
+        resolved = Path(file).resolve()
         if resolved in replacements:
             if resolved not in opened:
                 replacements[resolved].replace(resolved)
             opened.append(resolved)
-        return stream
+        return descriptor
 
-    monkeypatch.setattr(Path, "open", swap)
+    monkeypatch.setattr(os, "open", swap)
     actual = search.run_search(path, 1, 1, 3)
     assert actual == expected
     assert opened == [path.resolve(), baseline.resolve()]

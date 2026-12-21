@@ -1,6 +1,5 @@
 """Canonical format 1 fossils and immutable publication (R-M0-08, D-53, RFC 0001)."""
 
-import os
 import re
 import tomllib
 from collections.abc import Mapping
@@ -338,7 +337,7 @@ def _decode(raw: bytes) -> Fossil:
 def read(path: Path) -> Fossil:
     """Read a copy independently of its filename and of any surviving run files."""
     try:
-        return _decode(config.train_safe_path(path).read_bytes())
+        return _decode(config.read_guarded_bytes(config.train_safe_path(path)))
     except (ValueError, KeyError, TypeError, OverflowError, RuntimeError) as error:
         raise ValueError(f"{path}: {error}") from error
 
@@ -359,9 +358,8 @@ def publish(fossil: Fossil) -> Path:
                 path.hardlink_to(target)
                 return path
     # A racing creator may have installed a symlink after the path check (INV-2).
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as existing:
-        if existing.read() != raw:
-            raise ValueError(f"conflicting fossil {path}")
+    if config.read_guarded_bytes(path) != raw:
+        raise ValueError(f"conflicting fossil {path}")
     return path
 
 

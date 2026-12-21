@@ -4,6 +4,8 @@ The keys follow the Sporo setup language so the move to the real language in MVP
 R-LANG-03..05, R-LANG-08..09 and the setup side of INV-2 (`docs/spec/concept/12-setup-language.md`).
 """
 
+import os
+import stat
 import tomllib
 from dataclasses import MISSING, dataclass, fields
 from hashlib import sha256
@@ -154,9 +156,39 @@ def train_safe_path(path: Path) -> Path:
     return resolved
 
 
+def _in_promotion(info: os.stat_result, directory: Path) -> bool:
+    # Compare metadata only (INV-2). A promotion file can itself be a symlink.
+    try:
+        entries = os.scandir(directory)
+    except FileNotFoundError:
+        return False
+    with entries:
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if _in_promotion(info, Path(entry.path)):
+                        return True
+                elif os.path.samestat(info, entry.stat()):
+                    return True
+            except FileNotFoundError:
+                continue
+    return False
+
+
+def read_guarded_bytes(path: Path) -> bytes:
+    """Check the opened file after train_safe_path has checked its ancestors (INV-2)."""
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as source:
+        info = os.fstat(source.fileno())
+        if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+            raise PermissionError(f"{path}: hard links are refused to protect promotion inputs")
+        if _in_promotion(info, Path("data/promotion")):
+            raise PermissionError(f"{path}: promotion inputs are reserved for the promotion test")
+        return source.read()
+
+
 def _read_toml(path: Path, key: str) -> tuple[dict, str]:
     try:
-        raw = train_safe_path(path).read_bytes()
+        raw = read_guarded_bytes(train_safe_path(path))
         return tomllib.loads(raw.decode("utf-8")), sha256(raw).hexdigest()
     except (OSError, ValueError, RuntimeError) as error:
         raise ValueError(f"{key} cannot read {path}: {error}") from error

@@ -117,7 +117,7 @@ def setup_file(tmp_path):
 
 
 @pytest.mark.parametrize("route", ["direct", "file", "directory"])
-def test_setup_blocks_promotion_before_open(tmp_path, monkeypatch, setup_file, route):
+def test_setup_blocks_promotion_before_open(tmp_path, monkeypatch, setup_file, route, forbid_open):
     """AC-M0-03, AC-M0-05: even a symlink to promotion data must never be opened as a baseline."""
     data, write = setup_file
     monkeypatch.chdir(tmp_path)
@@ -133,14 +133,7 @@ def test_setup_blocks_promotion_before_open(tmp_path, monkeypatch, setup_file, r
         path = Path("alias/pairings.toml")
     data["thrive"]["baseline"] = str(path)
     setup = write()
-    original = Path.open
-
-    def guard(self, *args, **kwargs):
-        if self.resolve() == protected.resolve():
-            pytest.fail("opened a promotion input")
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", guard)
+    forbid_open(protected)
     with pytest.raises(ValueError, match=r"thrive\.baseline.*promotion"):
         load_setup(setup)
     with pytest.raises(ValueError, match=r"setup.*promotion"):

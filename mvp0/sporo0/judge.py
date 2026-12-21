@@ -11,7 +11,7 @@ import tomli_w
 
 from . import sim
 from .body import plan
-from .config import Setup, Thrive, Values, load_baseline, train_safe_path
+from .config import Setup, Thrive, Values, load_baseline, read_guarded_bytes, train_safe_path
 from .inputs import STYLES, Inputs, load_train
 from .streams import Stream, genome_hash, promotion_key
 
@@ -337,7 +337,7 @@ def train_baseline(setup: Setup, workers: int | None = None, *, genes: Genes | N
     identity = cache_identity(inputs, genes)
     path = directory / "baseline" / cache_name(identity)
     try:
-        raw = _train_cache_path(path).read_bytes()
+        raw = read_guarded_bytes(_train_cache_path(path))
     except FileNotFoundError:
         raw = None
     baseline = prepare_baseline(inputs, setup.thrive, genes, identity, raw, workers)

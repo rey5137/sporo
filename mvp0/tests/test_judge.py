@@ -34,17 +34,10 @@ def setup(tmp_path, monkeypatch):
     return config
 
 
-def test_ac_m0_06_train_baseline(setup, monkeypatch):
+def test_ac_m0_06_train_baseline(setup, monkeypatch, forbid_open):
     """AC-M0-05, AC-M0-06: cold and warm train work without promotion or any attempt to open it."""
     PROMOTION.rename("unavailable")
-    original_open = Path.open
-
-    def train_only(path, *args, **kwargs):
-        if path.resolve().is_relative_to(PROMOTION.resolve()):
-            pytest.fail(f"unexpected promotion access: {path}")
-        return original_open(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", train_only)
+    forbid_open(PROMOTION)
     monkeypatch.setattr(promotion, "load_promotion", lambda path: pytest.fail("unexpected promotion load"))
     first = judge.train_baseline(setup, 1)
     (cache,) = (TRAIN / "baseline").glob("*.toml")
