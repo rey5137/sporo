@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 import tomli_w
 
-from . import __version__, config, inputs, judge, promotion, search
+from . import __version__, config, inputs, judge, search
 from .inputs import STYLES
 from .streams import genome_hash, season_seed
 
@@ -339,7 +339,7 @@ def read(path: Path) -> Fossil:
     """Read a copy independently of its filename and of any surviving run files."""
     try:
         return _decode(config.train_safe_path(path).read_bytes())
-    except (ValueError, KeyError, TypeError, OverflowError) as error:
+    except (ValueError, KeyError, TypeError, OverflowError, RuntimeError) as error:
         raise ValueError(f"{path}: {error}") from error
 
 
@@ -399,6 +399,8 @@ def replay(path: Path, setup: Path = Path("examples/cardgame.toml"), workers: in
     rebuilt = replace(record, baseline=_train(original), winner=_train(winner))
     if encode(rebuilt) != encode(record):
         raise ValueError("train results differ from fossil")
+    from . import promotion
+
     candidate = promotion.Candidate(run, train, effective.thrive, genes, record.genes)
     logged = promotion.replay(candidate, record.promotion_hash, workers)
     if encode(replace(rebuilt, promotion=_promotion(logged.row))) != encode(record):
