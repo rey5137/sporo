@@ -96,7 +96,7 @@ version from stored data and decisions.
 | ID | Rules | Criterion |
 |---|---|---|
 | **AC-M1-01** | R-IFC-02, R-IFC-03, R-DET-01 | Pass RFC 8785 vectors and reject NaN and infinities. Reordering genes leaves the genome hash unchanged. |
-| **AC-M1-02** | R-DET-02, R-DET-03, D-58 | Fixed vectors for season seed, stream key, ChaCha20 words, bounded integers and shuffle agree on Linux and macOS. Changing one niche's stream leaves the others' children unchanged (AC-DET-02). |
+| **AC-M1-02** | R-DET-02, R-DET-03, D-58, D-63 | Fixed vectors for season seed, stream key, ChaCha20 words, bounded integers and shuffle agree on Linux and macOS. Changing one niche's stream leaves the others' children unchanged (AC-DET-02). |
 | **AC-M1-03** | R-ARC-09, R-ARC-05, R-ARC-06, R-CORE-09 | Start with L-1, L-2 and L-13. Extend the layering tests each slice as the crates appear. Plant a violation for each of L-1..L-13 and see its check fail. Use fixtures for later crates. |
 | **AC-M1-04** | R-CORE-14, R-CORE-18, R-SEC-09, R-M1-01 | Send tuned numbers once. Single and batched cases give identical bytes in order. Check the empty environment, fixed directory and re-canonicalized replies. A mismatch, malformed reply, wrong count or timeout raises `InfraError` naming the case. |
 | **AC-M1-05** | R-CORE-19, R-STO-07, R-M1-02 | Changing a listed file, language, language version or SDK version changes SimId and each `result_key`. Reuse body outputs, rerun simulations and score again. Changing only measure code changes MeasureId and the score key while preserving SimId and case results. |

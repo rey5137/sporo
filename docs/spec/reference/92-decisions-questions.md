@@ -497,6 +497,32 @@ row and in the fossil pins.
 
 → R-DET-02, AC-M1-02.
 
+**D-63 — Genome, seed and stream bytes.** Approved 2026-12-21.
+
+Use D-62 framing for these version 1 tuples, in the field order shown.
+
+| Tag | Fields |
+|---|---|
+| `sporo/genome/v1` | count (`u64`), then name, kind (name `int` or `float`) and payload (`u64`) for each gene |
+| `sporo/season/v1` | project seed (`u64`), season number (`u32`) |
+| `sporo/stream/v1` | season seed (hash), purpose (name), niche (name), child number (`u32`) |
+| `sporo/precheck/v1` | project seed (`u64`) |
+| `sporo/bootstrap/v1` | project seed (`u64`), promotion set (hash), test settings (hash) |
+
+Sort genes by UTF-8 name bytes and reject duplicate names. The payload holds the two's-complement bits of an `i64`
+or the exact IEEE-754 bits of a finite `f64`, including the sign of zero.
+
+Use the purpose names in D-58. The 32-byte key feeds raw ChaCha20 (RFC 8439 §2.3, 20 rounds) with a 96-bit zero
+nonce. The 32-bit block counter starts at zero and never wraps. Read consecutive four-byte groups of the keystream
+as little-endian `u32` words.
+
+For `below(n)`, require `1 <= n <= 2^32 - 1`. Zero is an error. Compute `limit = 2^32 - (2^32 mod n)` in `u64`.
+Draw one word `w` per attempt, rejecting `w >= limit`, and return `w mod n` on acceptance. For a Fisher–Yates
+shuffle of at most `2^32 - 1` items, visit `i` from `len - 1` down to 1 and swap items `i` and `below(i + 1)`.
+An empty or single-item shuffle consumes no words.
+
+→ R-DET-02, AC-M1-02.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.
