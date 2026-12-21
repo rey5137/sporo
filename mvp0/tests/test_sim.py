@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from sporo0 import sim
-from sporo0.body import plan
+from sporo0.body import PlanError, plan
 from sporo0.config import Values, load_baseline, load_setup
 
 CARDS = sim.PUBLISHED
@@ -18,12 +18,12 @@ def test_sim_plan():
     """AC-M0-02: all creature triples change, items and the published list stay intact."""
     setup = load_setup(Path("examples/cardgame.toml"))
     genes = load_baseline(Path(setup.thrive.baseline), setup.seed.genes)
-    assert plan(CARDS, genes) == CARDS
+    assert plan(CARDS, genes=genes) == CARDS
     tuned = plan(CARDS, (Values(0, 12, 12),) * 116)
     assert tuned[:116] == tuple(replace(c, cost=0, attack=12, defense=12) for c in CARDS[:116])
     assert tuned[116:] == CARDS[116:]
     assert CARDS[0].cost == 1
-    with pytest.raises(ValueError):
+    with pytest.raises(PlanError, match="116 creature triples"):
         plan(CARDS, genes[:-1])
 
 

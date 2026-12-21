@@ -391,7 +391,7 @@ def replay(path: Path, setup: Path = Path("examples/cardgame.toml"), workers: in
     baseline = judge.prepare_baseline(train, effective.thrive, genes, cache, None, workers)
     result = baseline.evaluate(record.genes, workers)
     if result is None:
-        raise ValueError("fossil failed a must check")
+        raise ValueError("fossil failed a must check or planning gate")
     original = search._scored(baseline, genes, genome_hash(genes), baseline.result)
     winner = search._scored(baseline, record.genes, genome_hash(record.genes), result)
     rebuilt = replace(record, baseline=_train(original), winner=_train(winner))

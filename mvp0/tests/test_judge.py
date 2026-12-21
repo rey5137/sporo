@@ -11,7 +11,8 @@ from shutil import copyfile
 import pytest
 import tomli_w
 
-from sporo0 import judge, promotion, sim
+from sporo0 import judge, promotion, search, sim
+from sporo0.body import PlanError
 from sporo0.config import Measure, Must, Values, load_setup
 from sporo0.inputs import STYLES, Deck, Inputs, Pairing, load_train
 from sporo0.judge import Measures, Record, Result, Score
@@ -147,6 +148,56 @@ def test_judge_weight(tmp_path, weight):
         load_setup(path)
 
 
+@pytest.mark.parametrize("gene", ["cost", "attack", "defense"])
+def test_judge_published_baseline(tmp_path, monkeypatch, gene):
+    """AC-M0-03, R-M0-05: formatting is free but an in-range edit fails before baseline simulation."""
+    data = tomllib.loads(SETUP.read_text())
+    original = Path(data["thrive"]["baseline"])
+    baseline = tomllib.loads(original.read_text())
+    path = tmp_path / "cards.toml"
+    path.write_text("# equivalent baseline\n" + tomli_w.dumps(baseline))
+    data["thrive"]["baseline"] = str(path)
+    setup = tmp_path / "setup.toml"
+    setup.write_text(tomli_w.dumps(data))
+    assert judge.baseline_genes(load_setup(setup)) == judge.baseline_genes(load_setup(SETUP))
+    baseline["creatures"]["1"][gene] += 1
+    path.write_text(tomli_w.dumps(baseline))
+    monkeypatch.setattr(search, "train_baseline", _no_matches)
+    with pytest.raises(ValueError, match=rf"thrive\.baseline\.creatures\.1\.{gene}\b"):
+        search.run_search(setup, 1, 1, 3)
+
+
+@pytest.mark.parametrize(
+    "weights, key",
+    [
+        ((10**309, 1, 2), r"less\[0\]"),
+        ((10**308, 10**308, 2), r"less\[1\]"),
+        ((10**308, 1, 10**308), r"more\[0\]"),
+    ],
+)
+def test_judge_weight_overflow(tmp_path, monkeypatch, weights, key):
+    """AC-M0-03, AC-M0-06, D-54: refuse the first overflowing weight at setup and in direct calls."""
+    data = tomllib.loads(SETUP.read_text())
+    for line, weight in zip(data["thrive"]["less"] + data["thrive"]["more"], weights, strict=True):
+        line["weight"] = weight
+    path = tmp_path / "setup.toml"
+    path.write_text(tomli_w.dumps(data))
+    monkeypatch.setattr(search, "train_baseline", _no_matches)
+    message = rf"thrive\.{key}\.weight\b"
+    with pytest.raises(ValueError, match=message):
+        search.run_search(path, 1, 1, 3)
+    thrive = load_setup(SETUP).thrive
+    distance, changes = thrive.less
+    direct = replace(
+        thrive,
+        less=(replace(distance, weight=weights[0]), replace(changes, weight=weights[1])),
+        more=(replace(thrive.more[0], weight=weights[2]),),
+    )
+    base = Result((), Measures(0.25, 0, 4.0), ())
+    with pytest.raises(ValueError, match=message):
+        judge.score(direct, base, base)
+
+
 def test_judge_empty_lines(tmp_path):
     """AC-M0-06: the weighted mean needs at least one line."""
     data = tomllib.loads(SETUP.read_text())
@@ -202,6 +253,41 @@ def test_ac_m0_07_gates_before_play(setup, tiny, monkeypatch):
     impossible = replace(thrive, must=(Must("cards_changed_at_most", -1),))
     with pytest.raises(ValueError, match="baseline.*cards_changed_at_most"):
         judge.train_baseline(replace(setup, thrive=impossible))
+
+
+@pytest.mark.parametrize("warm", [False, True])
+def test_judge_baseline_plan_error(setup, tiny, monkeypatch, warm):
+    """AC-M0-07, D-55: even cached baseline records cannot bypass planning."""
+    setup = replace(setup, thrive=replace(setup.thrive, less=setup.thrive.less[1:]))
+    if warm:
+        judge.train_baseline(setup)
+    cache = TRAIN / "baseline"
+    before = {p: p.read_bytes() for p in cache.glob("*.toml")}
+    assert bool(before) == warm
+
+    def refuse(cards, genes):
+        raise PlanError("invalid baseline")
+
+    monkeypatch.setattr(judge, "plan", refuse)
+    monkeypatch.setattr(sim, "play_matches", _no_matches)
+    for _ in range(2):
+        with pytest.raises(ValueError, match="baseline failed planning gate: invalid baseline"):
+            judge.train_baseline(setup)
+        assert {p: p.read_bytes() for p in cache.glob("*.toml")} == before
+
+
+def test_judge_unexpected_plan_exception(setup, tiny, monkeypatch):
+    """D-55: a plain ValueError is not a candidate rejection."""
+    setup = replace(setup, thrive=replace(setup.thrive, less=setup.thrive.less[1:]))
+    baseline = judge.train_baseline(setup)
+
+    def broken(cards, genes):
+        raise ValueError("unexpected error")
+
+    monkeypatch.setattr(judge, "plan", broken)
+    monkeypatch.setattr(sim, "play_matches", _no_matches)
+    with pytest.raises(ValueError, match="unexpected error"):
+        baseline.evaluate((Values(2, 3, 2), *baseline.genes[1:]))
 
 
 def test_judge_candidate_workers(setup):

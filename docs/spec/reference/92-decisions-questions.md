@@ -417,6 +417,29 @@ against the matching passing log row. Refuse any mismatch. Replay never appends 
 
 → R-M0-08, R-M0-09, R-M0-11..13, R-M0-16..17, R-DET-01..03, R-DET-09, D-49..52, AC-M0-12..14, AC-M0-17, AC-M0-22.
 
+**D-54 — MVP 0 finite weight denominator.** Approved 2026-12-21.
+
+During setup validation, start at `0.0` and use `+= float(weight)` for each positive integer weight in D-50 order
+(`less` then `more`, each in file order). Refuse a conversion overflow or a nonfinite running total before simulation.
+Name the first offending key, including the direction and line index, for example `thrive.more[0].weight`.
+Apply the same check in `score()` for callers that construct the records directly. Keep the arithmetic for accepted
+setups unchanged.
+
+→ R-M0-02, R-M0-05, AC-M0-03, AC-M0-06, D-50.
+
+**D-55 — MVP 0 body arguments and planning gate.** Approved 2026-12-21.
+
+`plan(input, genes)` takes the published card list and the candidate's triples in creature id order. It uses no
+senses snapshot and makes no draws. The body raises `PlanError` when it cannot plan a candidate. Other exceptions
+propagate. A baseline planning failure refuses the run even when the match records are cached.
+
+Search treats `PlanError` like a failed `must` line. The child uses its slot, the rejection is memoized by genome
+hash and the candidate receives no matches, score or archive offer. Fossil replay refuses a rejected candidate
+before ranking. Promotion refuses a rejected proposal before bootstrap, writes no log row and leaves the set
+available for another attempt.
+
+→ R-M0-03, R-M0-05, R-M0-12, R-M0-17, AC-M0-07, AC-M0-12, AC-M0-22, INV-3, INV-5.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

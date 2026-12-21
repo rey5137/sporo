@@ -17,7 +17,7 @@ The problem is the first audience's own (`SPEC.md` §0): a designer who tunes ca
 that designer yet, because the game is built in. Its simulator is the first example of the habitat contract
 (`concept/10` §6), which adds no rule to MVP 0.
 
-In MVP 0 the body is a plain Python function `plan(input, senses) -> output` steered by the genes, the niche archive is
+In MVP 0 the body is a plain Python function `plan(input, genes) -> output` (D-55), the niche archive is
 pyribs, the setup file is TOML (`concept/12` §3), and a fossil is a TOML file in git. There is no sandbox, no AI, no
 database and no organ beyond `thrive`, `breed` and `niches` (P-2).
 
@@ -32,7 +32,7 @@ mvp0/
     config.py            # reads the TOML setup file
     streams.py           # seeds, stream keys and the generator (R-M0-16)
     sim.py               # the habitat: LOCM 1.2 bot matches with a fixed seed
-    body.py              # plan(input, senses) for card-game balance
+    body.py              # plan(input, genes) for card-game balance
     judge.py             # gates, scores against the baseline, paired test
     search.py            # seasons, breed, mutate, pyribs archive per niche
     fossil.py            # writes and reads fossil TOML files
@@ -59,6 +59,7 @@ planned. `pyribs` and `numpy` are pinned to exact versions, because a fossil mus
 **R-M0-02** `MVP0` **Setup file.** `config.py` reads the setup file it is given (`examples/cardgame.toml`) into frozen
 dataclasses. It accepts only the tables and keys of `concept/12` §3. An unknown table or key, a missing key or a value
 of the wrong type is refused with an error naming the table and the key (R-LANG-04).
+Check the published baseline values and the finite weight total before simulation (R-M0-05, D-54).
 Search needs `thrive.population` in 3..2^32 and `run.seasons` in 1..2^32, including command-line overrides.
 Both upper bounds are inclusive because the numbers encoded as `u32be` start at zero (R-M0-16).
 Require `run.mode = "fast"` and `niches.by = "play_style"`. In `breed`, require `parents_top_pct` in 1..100,
@@ -66,8 +67,9 @@ Require `run.mode = "fast"` and `niches.by = "play_style"`. In `breed`, require 
 `cards_changed_at_most` gate must limit survivors to at most 40 changed creatures (R-M0-06, D-51).
 
 **R-M0-03** `MVP0` **Step 1, simulator.** The game is the battle phase of Legends of Code and Magic (LOCM) 1.2
-(D-30, D-48). There is no draft phase. `body.plan(input, senses)` runs once per candidate. It takes the card list
-and returns it with all 348 genes applied (cost, attack and defense of the 116 creatures). Items are unchanged.
+(D-30, D-48). There is no draft phase. `body.plan(input, genes)` runs once per candidate. It takes the published
+card list and the candidate's 116 triples in creature id order (D-55). It returns the list with all 348 genes
+applied (cost, attack and defense). Items are unchanged.
 `play_match(cards, deck_a, deck_b, first, match_seed)` takes that tuned list, two decks, which deck plays first
 and a match seed. It returns `(winner, turns)`. The seed only shuffles the decks (R-M0-16).
 
@@ -130,11 +132,15 @@ scored once (R-M0-05), an elite's score does not change from season to season, a
 with like (R-M0-07). The season seed feeds the search only, never the simulator.
 
 **R-M0-05** `MVP0` **Steps 3 and 4, baseline and judge.** The baseline (the published creature values) is scored once
-per set and saved separately (D-50). The search uses only train. Only the promotion test computes or reads the
-promotion baseline. The judge checks the `must` lines before simulation. A candidate that fails one is out, never scored
+per set and saved separately (D-50). After checking types and ranges, compare each creature's cost, attack and
+defense with the packaged card list in id order. Refuse the first difference naming
+`thrive.baseline.creatures.<id>.<gene>`. Equivalent TOML formatting is accepted.
+
+The search uses only train. Only the promotion test computes or reads the promotion baseline. The judge checks
+the `must` lines before planning. A candidate that fails one is out, never scored
 low (INV-3). A `must` line is a named check with parameters (`concept/12` R-LANG-08). `cards_changed_at_most` fails a
 candidate when more than `value` cards differ from the baseline in any gene. The baseline must pass every `must` line,
-or the run is refused with the check's name.
+or the run is refused with the check's name. Planning is also a gate (R-M0-12, D-55).
 
 The measures, each over the decks of one set (D-31, D-32):
 
@@ -150,7 +156,8 @@ The gain is `1 - n` for a `less` line and `n - 1` for a `more` line.
 `score = sum(weight * gain) / sum(weight)`. The baseline scores 0, and higher is better. All of it is plain Python
 float arithmetic with `+ - * /` only. Sum in a fixed order (decks by id, creatures by id, all `less` lines in file
 order then all `more` lines in file order). Use no `numpy` sum or `math` function that may differ between machines
-(R-QA-08).
+(R-QA-08). At setup and in `score()`, accumulate weights from `0.0` with `+= float(weight)` in that same line order.
+Refuse conversion overflow or a nonfinite running total naming the first offending `weight` key (D-54).
 
 **R-M0-06** `MVP0` **Steps 5 and 6, search and fast mode.** Fast mode runs `[run] seasons` seasons back-to-back on the
 train data; `sporo0 run` starts it. D-51 fixes draw order on the streams of R-M0-16 (D-33, D-34).
@@ -279,6 +286,7 @@ the score at the tested index, the score on the whole set (each deck once), and 
 `float.hex()` strings. A zero denominator on either side stops the test immediately, without another draw. Check the
 whole-set score and every draw score for finiteness before sorting. A zero denominator or any nonfinite score gives
 the verdict `undefined`. Record each unavailable or nonfinite score as `"undefined"`. The failure consumes the set.
+If the proposal raises `PlanError`, refuse it before bootstrap. Write no row and leave the set available (D-55).
 The log holds no date, and only totals leave the promotion set (INV-2). Before a test, `sporo0 run` regenerates the
 promotion set in memory from its declared seed and refuses a byte mismatch. Every set validation error, including a
 parse or train exclusion error, names the SHA-256 of the two files as read (D-49). If the promotion set already has a
@@ -294,11 +302,11 @@ and MVP 0 ends with a "no" (D-35). Tests use small fixture sets and their own lo
 |---|---|---|
 | **AC-M0-01** | 1 | The same seed gives the same win rates twice; different seeds give different win rates. |
 | **AC-M0-02** | 1 | A deliberately strengthened card raises the win rate of decks holding it above baseline by more than a stated threshold. Pair matches by seed and seat. State the seed, match count and why chance alone is unlikely to clear the threshold (R-QA-04). |
-| **AC-M0-03** | setup | `examples/cardgame.toml` round-trips into the dataclasses; an unknown table or key, a missing key, a wrong type and a missing baseline are each refused naming the table and key. |
+| **AC-M0-03** | setup | `examples/cardgame.toml` round-trips into the dataclasses. Refuse an unknown table or key, a missing key, a wrong type, a missing baseline, an edited creature value or an overflowing weight total, naming the table and key. |
 | **AC-M0-04** | 2 | Regenerating the inputs with the same seed gives byte-identical files and the pinned train hash (`test_ac_m0_04_regenerate`). |
 | **AC-M0-05** | 2 | The train loader refuses promotion paths and symlink aliases (`test_ac_m0_05_train_refuses_promotion`). Guarded reads refuse hard links and promotion file identities before reading bytes (`test_ac_m0_05_hard_link`, `test_ac_m0_05_file_identity`) and stop on denied metadata access (`test_ac_m0_05_unreadable_metadata`). |
-| **AC-M0-06** | 3, 4 | The baseline's `n` is exactly 1.0 for every `thrive` line and its score is exactly 0, on a line with a zero baseline value too; a zero baseline value without a `scale` is refused; saved baseline scores reload equal. |
-| **AC-M0-07** | 4 | A candidate failing a `must` line is dropped, not ranked. |
+| **AC-M0-06** | 3, 4 | The baseline's `n` is exactly 1.0 for every `thrive` line and its score is exactly 0, including a line with a zero baseline value. Refuse a zero baseline value without a `scale` and a nonfinite weight denominator (D-54). Saved baseline scores reload equal. |
+| **AC-M0-07** | 4 | Drop a candidate failing a `must` line or raising `PlanError` before ranking. Memoize the rejection and consume the child slot. Refuse a baseline planning failure even with a warm cache (D-55). |
 | **AC-M0-08** | 5 | Two runs with the same seed, in two separate processes with different `PYTHONHASHSEED` values, give identical archives after N seasons. |
 | **AC-M0-09** | 5 | Changing one niche's stream does not change another niche's children. |
 | **AC-M0-10** | 6 | Fast mode ends a short run with a best train score strictly better than the baseline's; the test states its seed and season count (R-QA-04). |
@@ -308,7 +316,7 @@ and MVP 0 ends with a "no" (D-35). Tests use small fixture sets and their own lo
 | **AC-M0-14** | exit | A fossil from `sporo0 run` beats the published card values on the promotion set with the paired test, and a second run with the same seed makes the same fossil, byte for byte. If the test fails, the exit is the recorded "no" of R-M0-17: the same log row from a second run with the same seed, and no fossil. |
 | **AC-M0-15** | 2 | No deck, pairing or match seed appears in both committed sets (`test_ac_m0_15_disjoint_inputs`). Substituting a promotion deck or match seed in train is refused before simulation (`test_ac_m0_15_spliced_train`). |
 | **AC-M0-16** | 5 | Guarded train reads work without `data/promotion/` (`test_ac_m0_16_train_alone`). Search produces identical archives with that directory present or absent (`test_ac_m0_16_no_promotion`). The search process neither opens promotion files nor imports `sporo0.promotion` (`test_ac_m0_16_search_access`). |
-| **AC-M0-17** | 1, 5 | A run with 1 worker and a run with 4 workers give byte-identical archives, saved scores and fossil (R-M0-13). |
+| **AC-M0-17** | 1, 5 | A run with 1 worker and a run with 4 workers give byte-identical archives, saved scores and fossil. Include a passing case that plays real baseline and candidate promotion matches and publishes both fossils independently (R-M0-13). |
 | **AC-M0-18** | 1 | The Linux Python 3.12 job runs and passes R-M0-15 against `gym-locm==2.0.0b1`. Every listed match agrees on winner, turns and both final healths. The test proves each ability and item colour takes effect and includes a simultaneous lethal win for the second player. |
 | **AC-M0-19** | 1 | The vendored card list has 160 cards and its license and source note beside it; `examples/baseline_cards.toml` equals the list's creature values; every baseline value is inside its gene's range (R-M0-14). |
 | **AC-M0-20** | 7 | A candidate as strong as the baseline (the baseline's own numbers played on other match seeds), tested with a minimum gain of 0, passes on at most 18 of 200 input seeds. Use precomputed integer records for project seed 42 and input seeds 2–201, 18 decks (6 per style), every pair twice with reversed seats (306 matches per side). Report the count, seeds and set size and check fixture replay (R-QA-04). |
@@ -323,8 +331,8 @@ nothing else from those rules (P-2).
 | Rule | MVP 0 form |
 |---|---|
 | R-CORE-02, `grow` | `body.py` binds the genes to the one fixed `plan` function. There is no grow step and no template. |
-| R-CORE-03, INV-5, senses | No organ feeds the senses. The snapshot holds only the seed, and `plan` is a pure function of its input, its senses and its genes. |
-| R-CORE-06, gates | The gates are the `must` lines and an error raised by `plan`. No sandbox limit, pain test or sleep check exists. |
+| R-CORE-03, INV-5, senses | `plan(input, genes)` is a pure function of the published card list and the candidate's triples in creature id order. It takes no senses snapshot and makes no draws (D-55). |
+| R-CORE-06, gates | The gates are the `must` lines and `PlanError` from `plan`. Search drops rejected children. Promotion and fossil replay refuse rejected candidates. Other exceptions propagate (D-55). No sandbox limit, pain test or sleep check exists. |
 | R-SEA-02, start | Derive the season seed. The input set is the train set, fixed for the whole run. No organ state is loaded. |
 | R-SEA-03, birth | Season zero starts each niche with the baseline and fills its remaining slots with fresh mutations. Each later season breeds all but the last two children per niche, which are fresh mutations of the baseline (R-M0-06). |
 | R-SEA-06, keep | The archive of each niche decides what is kept: one elite for each cell (R-M0-06). All candidates have the same size, so a tie goes to the smaller genome hash. |
