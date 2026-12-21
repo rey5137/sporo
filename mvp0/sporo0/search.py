@@ -35,8 +35,8 @@ class Birth:
 
 def _parent_pool(ranked: tuple[Genes, ...], parents_top_pct: int) -> tuple[Genes, ...]:
     """Freeze the eligible prefix of the niche's ranked genomes (D-51)."""
-    m = len(ranked)
-    return ranked[: min(m, max(2, (m * parents_top_pct + 99) // 100))]
+    eligible = (len(ranked) * parents_top_pct + 99) // 100
+    return ranked[: max(2, eligible)]
 
 
 def _parents(pool: tuple[Genes, ...], draws: Stream) -> tuple[Genes, Genes]:
@@ -185,8 +185,7 @@ class _Archive:
 
         self.grid.clear()
         self.metadata.clear()
-        for cell in sorted(winners):
-            elite = winners[cell]
+        for cell, elite in sorted(winners.items()):
             evaluation = elite.evaluation
             info = self.grid.add_single(_flatten(evaluation.genes), elite.score.value, [evaluation.changed])
             if not info["status"] or self.grid.index_of_single([evaluation.changed]) != cell:

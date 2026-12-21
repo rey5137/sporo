@@ -183,7 +183,8 @@ def _attempt(run: Candidate, workers: int | None, log: Path, replay_hash: str | 
     directory = os.open(log.parent, os.O_RDONLY)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX)
-        rows = _read(log, tuple(known))
+        fields = tuple(known)
+        rows = _read(log, fields)
         previous = next((r for r in rows if r["promotion_hash"] == known["promotion_hash"]), None)
         if replay_hash is not None and (previous is None or previous["verdict"] != "pass"):
             raise ValueError(f"no passing log row for promotion set {replay_hash}")
@@ -196,7 +197,7 @@ def _attempt(run: Candidate, workers: int | None, log: Path, replay_hash: str | 
             "whole": result.whole.hex() if result.whole is not None else "undefined",
             "verdict": result.verdict,
         }
-        _validate(row, tuple(known))
+        _validate(row, fields)
         if previous is not None:
             if _encode([row]) != _encode([previous]):
                 raise ValueError(f"promotion set {inputs.set_hash} gave a different result")
