@@ -196,6 +196,9 @@ winner's birth, the niche it was born in, parents, the SHA-256 of the setup file
 list and of each input set (R-DET-01), and the versions of `sporo0` and its libraries. The file is written in a fixed
 key order so the same fossil is the same bytes. The name and the content come only from those values: no date, time,
 host name, path or worker count (INV-1). `sporo0` writes the file; a person commits it (R-REL-07).
+Use the D-53 id as the filename stem and refuse conflicting bytes or a noncanonical or invalid fossil.
+Replay requires matching inputs and a passing log row, reproduces train and promotion scores exactly and refuses
+any mismatch without recording an attempt (D-53).
 
 **R-M0-09** `MVP0` **Step 9, `why` and `diff`.** `sporo0 why` shows which genes changed from the parents and from the
 baseline. `sporo0 diff` shows how win rates and scores changed between two fossils.

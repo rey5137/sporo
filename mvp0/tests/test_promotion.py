@@ -16,7 +16,7 @@ from unittest.mock import Mock
 import pytest
 import tomli_w
 
-from sporo0 import cli, judge, promotion, search
+from sporo0 import cli, fossil, judge, promotion, search
 from sporo0.config import load_setup
 from sporo0.generate import generate
 from sporo0.inputs import STYLES, Deck, Inputs, Pairing
@@ -114,8 +114,11 @@ def attempt(workspace, monkeypatch):
 
 def _play_fixture(monkeypatch, run, verdict):
     calls = []
+    train_play = judge._play
 
     def play(inputs, genes, workers):
+        if inputs.name == "train":
+            return train_play(inputs, genes, workers)
         assert inputs.name == "promotion"
         calls.append((genes, workers))
         if genes == run.baseline.genes:
@@ -131,7 +134,7 @@ def _play_fixture(monkeypatch, run, verdict):
 
 @pytest.mark.parametrize("verdict", ["pass", "fail", "undefined"])
 def test_promotion_cli(attempt, monkeypatch, capsys, verdict):
-    """AC-M0-22, AC-M0-14: one proposal, one row even on replay, no fossil yet (MVP0.6)."""
+    """AC-M0-22, AC-M0-14: one proposal, one row even on replay, one immutable fossil only on pass."""
     run, inputs = attempt
     calls = _play_fixture(monkeypatch, run, verdict)
     SETUP.write_bytes(b"changed after search")
@@ -143,10 +146,21 @@ def test_promotion_cli(attempt, monkeypatch, capsys, verdict):
         (archive,) = Path("runs").glob("*/archive.toml")
         output = capsys.readouterr().out
         assert str(archive) in output and run.proposal.evaluation.digest.hex() in output
-        assert "No fossil written" in output and "recorded in fossils/promotion_tests.toml" in output
+        assert "recorded in fossils/promotion_tests.toml" in output
         assert ("Promotion passed" if verdict == "pass" else f"Promotion failed ({verdict})") in output
-        assert list(LOG.parent.iterdir()) == [LOG]
-        results.append((LOG.read_bytes(), archive.read_bytes()))
+        payload = None
+        if verdict == "pass":
+            (path,) = LOG.parent.glob("sporo0-*.toml")
+            assert str(path) in output and "No fossil written" not in output
+            assert set(LOG.parent.iterdir()) == {LOG, path}
+            payload = path.read_bytes()
+            assert payload == (ROOT / "tests/fixtures/fossil-v1.toml").read_bytes()
+            (row,) = tomllib.loads(LOG.read_text())["tests"]
+            assert fossil.read(path) == fossil.from_run(run, row)
+        else:
+            assert "No fossil written" in output
+            assert list(LOG.parent.iterdir()) == [LOG]
+        results.append((LOG.read_bytes(), archive.read_bytes(), payload))
     assert results[0] == results[1]
     if verdict == "undefined":
         assert calls == [(run.baseline.genes, 1), (run.baseline.genes, 4)]
@@ -302,28 +316,46 @@ def test_promotion_missing(workspace, monkeypatch, capsys):
         assert not LOG.exists()
 
 
-def replay(workers: int) -> int:
-    """Run the CLI with actual promotion matches on six decks per style."""
+def replay(workers: int, passing: bool) -> int:
+    """Run actual matches on six decks per style or inject passing integer records."""
     with pytest.MonkeyPatch.context() as patch:
         train = _install_train(patch)
-        _install_promotion(patch, train, size=6)
+        if passing:
+            _install_promotion(patch, train)
+            run = search.run_search(SETUP, workers, 1, 3)
+            _play_fixture(patch, run, "pass")
+        else:
+            _install_promotion(patch, train, size=6)
         return cli.main([*ARGS[:-1], str(workers)])
 
 
-def test_promotion_process_replay(workspace):
-    """AC-M0-22, R-M0-13: cold/warm cache, independent hash seeds and one/four actual workers."""
+@pytest.mark.parametrize("passing", [False, True], ids=["actual", "passing"])
+def test_promotion_process_replay(workspace, passing):
+    """AC-M0-17, AC-M0-22, R-M0-13: cold/warm cache, independent hash seeds and one/four actual workers."""
     results = []
     directory = Path("data/promotion/baseline")
     for seed, workers, cold in (("1", 1, True), ("913", 4, True), ("42", 1, False)):
         assert directory.exists() == LOG.exists() == (not cold)
         subprocess.run(
-            [sys.executable, "-c", f"from test_promotion import replay; raise SystemExit(replay({workers}))"],
+            [
+                sys.executable,
+                "-c",
+                f"from test_promotion import replay; raise SystemExit(replay({workers}, {passing}))",
+            ],
             env={"PYTHONHASHSEED": seed, "PYTHONPATH": f"{ROOT}:{ROOT / 'tests'}"},
             check=True,
             timeout=120,
         )
         (cache_file,) = directory.glob("*.toml")
-        results.append((LOG.read_bytes(), cache_file.name, cache_file.read_bytes()))
+        payload = None
+        if passing:
+            (path,) = LOG.parent.glob("sporo0-*.toml")
+            payload = path.read_bytes()
+            assert payload == (ROOT / "tests/fixtures/fossil-v1.toml").read_bytes()
+            if cold:
+                path.rename(f"cold-{workers}.toml")
+        (archive,) = Path("runs").glob("*/archive.toml")
+        results.append((LOG.read_bytes(), cache_file.name, cache_file.read_bytes(), archive.read_bytes(), payload))
         if len(results) == 1:
             directory.rename("cold-one-worker")
             LOG.rename("cold-one-worker.toml")
@@ -463,3 +495,181 @@ def test_promotion_validates_before_write(attempt, monkeypatch):
     with pytest.raises(ValueError, match="inconsistent verdict"):
         promotion.promote(run, 1)
     assert not LOG.exists()
+
+
+@pytest.fixture
+def passed(attempt, monkeypatch):
+    run, inputs = attempt
+    _play_fixture(monkeypatch, run, "pass")
+    assert cli.main(ARGS) == 0
+    (path,) = LOG.parent.glob("sporo0-*.toml")
+    before = LOG.read_bytes(), path.read_bytes()
+    assert cli.main(ARGS) == 0
+    assert (LOG.read_bytes(), path.read_bytes()) == before
+    return run, inputs, path
+
+
+def test_fossil_replay(passed, monkeypatch):
+    """AC-M0-12, AC-M0-22: replay both stages from copied bytes without search or publication."""
+    run, _, path = passed
+    before = LOG.read_bytes()
+    copy = path.rename("copy.toml")
+    custom = SETUP.rename("custom.toml")
+    search.run_search.reset_mock()
+    evaluate = Mock(wraps=promotion._evaluate)
+    monkeypatch.setattr(promotion, "_evaluate", evaluate)
+    play = Mock(wraps=judge._play)
+    monkeypatch.setattr(judge, "_play", play)
+    record = fossil.read(copy)
+    assert fossil.replay(copy, custom, 1) == fossil.replay(copy, custom, 4) == record
+    search.run_search.assert_not_called()
+    assert evaluate.call_count == 2
+    assert [(call.args[0].name, call.args[1]) for call in play.call_args_list] == [
+        ("train", run.baseline.genes),
+        ("train", record.genes),
+        ("promotion", record.genes),
+    ] * 2
+    assert list(LOG.parent.iterdir()) == [LOG] and LOG.read_bytes() == before
+
+
+@pytest.mark.parametrize("changed", ["setup", "baseline", "cards", "train", "promotion"])
+def test_fossil_replay_inputs(passed, monkeypatch, changed):
+    """AC-M0-12: each input identity must agree before promotion evaluation."""
+    run, _, path = passed
+    before = LOG.read_bytes(), path.read_bytes()
+    if changed in ("setup", "baseline"):
+        file = SETUP if changed == "setup" else Path(run.thrive.baseline)
+        file.write_bytes(file.read_bytes() + b"\n")
+    elif changed == "cards":
+        monkeypatch.setattr(judge.sim, "PUBLISHED", tuple(reversed(judge.sim.PUBLISHED)))
+    elif changed == "train":
+        monkeypatch.setattr(fossil.inputs, "load_train", lambda path: replace(run.train, seed=9))
+    else:
+        _install_promotion(monkeypatch, run.train, seed=3)
+    monkeypatch.setattr(promotion, "_evaluate", Mock(side_effect=AssertionError("played changed inputs")))
+    for workers in (1, 4):
+        with pytest.raises(ValueError, match=changed):
+            fossil.replay(path, workers=workers)
+    assert before == (LOG.read_bytes(), path.read_bytes())
+
+
+@pytest.mark.parametrize("change", ["absent", "other", "failed", "identity"])
+def test_fossil_requires_logged_pass(passed, monkeypatch, change):
+    """AC-M0-22: a missing or mismatched pass cannot authorize a fresh attempt."""
+    _, _, path = passed
+    data = tomllib.loads(LOG.read_text())
+    row = data["tests"][0]
+    if change == "absent":
+        LOG.rename("saved.toml")
+    else:
+        if change == "other":
+            row["promotion_hash"] = "0" * 64
+        elif change == "failed":
+            row.update(lower=(0.0).hex(), verdict="fail")
+        else:
+            row["run_id"] = "0" * 64
+        LOG.write_text(tomli_w.dumps(data))
+    before = {p: p.read_bytes() for p in LOG.parent.iterdir()}
+    monkeypatch.setattr(promotion, "_evaluate", Mock(side_effect=AssertionError("played without matching pass")))
+    for workers in (1, 4):
+        with pytest.raises(ValueError, match="no passing log row|already used"):
+            fossil.replay(path, workers=workers)
+    assert before == {p: p.read_bytes() for p in LOG.parent.iterdir()}
+
+
+@pytest.mark.parametrize("changed", ["gate", "train", "baseline", "promotion", "log"])
+def test_fossil_replay_results(passed, changed, monkeypatch):
+    """AC-M0-12: enforce gates and compare exact recomputed train, fossil and log scores."""
+    run, _, path = passed
+    record = fossil.read(path)
+    if changed == "gate":
+        genes = tuple(replace(card, cost=(card.cost + 1) % 13) for card in run.baseline.genes)
+        changes = judge.changes_from_current_cards(genes, run.baseline.genes)
+        result = record.winner.result
+        measures = replace(result.measures, changes_from_current_cards=changes)
+        winner = replace(record.winner, result=replace(result, measures=measures))
+        record = replace(record, genes=genes, winner=winner)
+    elif changed == "train":
+        winner = replace(record.winner, overall=replace(record.winner.overall, value=0.0))
+        record = replace(record, winner=winner)
+    elif changed == "baseline":
+        original = replace(record.baseline, overall=replace(record.baseline.overall, value=-0.0))
+        record = replace(record, baseline=original)
+    elif changed == "promotion":
+        record = replace(record, promotion=replace(record.promotion, whole=-0.0))
+    else:
+        data = tomllib.loads(LOG.read_text())
+        data["tests"][0]["whole"] = (-0.0).hex()
+        LOG.write_text(tomli_w.dumps(data))
+    path.write_bytes(fossil.encode(record))
+    before = LOG.read_bytes(), path.read_bytes()
+    reason = {
+        "gate": "fossil failed a must check",
+        "train": "train results differ from fossil",
+        "baseline": "train results differ from fossil",
+        "promotion": "promotion results differ from fossil",
+        "log": "different result",
+    }[changed]
+    play = Mock(wraps=judge._play)
+    monkeypatch.setattr(judge, "_play", play)
+    for workers in (1, 4):
+        play.reset_mock()
+        with pytest.raises(ValueError, match=reason):
+            fossil.replay(path, workers=workers)
+        if changed == "gate":
+            play.assert_called_once_with(run.train, run.baseline.genes, workers)
+    assert before == (LOG.read_bytes(), path.read_bytes())
+
+
+def test_fossil_publication_recovery(attempt, monkeypatch, capsys):
+    """AC-M0-22: log first, clean interruption, recover missing bytes, refuse conflicts and different runs."""
+    run, inputs = attempt
+    _play_fixture(monkeypatch, run, "pass")
+
+    def interrupted(path, target):
+        assert LOG.is_file() and not path.exists()
+        assert target.read_bytes() == (ROOT / "tests/fixtures/fossil-v1.toml").read_bytes()
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "hardlink_to", interrupted)
+        with pytest.raises(SystemExit) as error:
+            cli.main(ARGS)
+        assert error.value.code != 0 and "interrupted" in capsys.readouterr().err
+    before = LOG.read_bytes()
+    assert list(LOG.parent.iterdir()) == [LOG]
+    assert cli.main(ARGS) == 0
+    (path,) = LOG.parent.glob("sporo0-*.toml")
+    saved = path.rename("saved.toml")
+    assert cli.main(ARGS) == 0
+    assert path.read_bytes() == saved.read_bytes() and LOG.read_bytes() == before
+    path.write_bytes(b"conflict")
+    with pytest.raises(SystemExit) as error:
+        cli.main(ARGS)
+    assert error.value.code != 0 and path.name in capsys.readouterr().err
+    search.run_search.return_value = replace(run, identity=replace(run.identity, population=4))
+    with pytest.raises(SystemExit) as error:
+        cli.main(ARGS)
+    assert error.value.code != 0 and inputs.set_hash in capsys.readouterr().err
+    assert set(LOG.parent.iterdir()) == {path, LOG}
+    assert LOG.read_bytes() == before and path.read_bytes() == b"conflict"
+
+
+def test_fossil_logged_snapshot(attempt, monkeypatch):
+    """AC-M0-12: publication takes the immutable committed totals for this exact proposal."""
+    run, _ = attempt
+    _play_fixture(monkeypatch, run, "pass")
+    first = promotion.promote_logged(run, 1)
+    assert first == promotion.promote_logged(run, 4)
+    (row,) = tomllib.loads(LOG.read_text())["tests"]
+    assert first.row == row and first.result.verdict == "pass"
+    with pytest.raises(TypeError):
+        first.row["verdict"] = "fail"
+    for key in ("run_id", "genome_hash"):
+        with pytest.raises(ValueError, match="does not match proposal"):
+            fossil.from_run(run, {**row, key: "0" * 64})
+    candidate = promotion.Candidate(
+        run.identity, run.train, run.thrive, run.baseline.genes, run.proposal.evaluation.genes
+    )
+    with pytest.raises(ValueError, match="no passing log row"):
+        promotion.replay(candidate, None)

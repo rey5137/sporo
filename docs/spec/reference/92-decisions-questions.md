@@ -397,6 +397,26 @@ as quoted `float.hex()` strings. A nonfinite whole-set score or any nonfinite dr
 
 → R-M0-07, R-M0-11, R-M0-13, R-M0-17, AC-M0-22, D-50, D-51.
 
+**D-53 — MVP 0 fossil identity, canonical layout, immutable publication and replay.** Approved 2026-12-21.
+
+Use `sporo0-` plus SHA-256 of `"sporo0/fossil/v1\0"` followed by raw run, promotion and genome digests. Format 1 orders
+`fossil` (format, id, run_id, genome_hash, baseline_genome_hash), `run` (project_seed, seasons, population, then format,
+search, simulator and scoring versions), `birth` (season, season_seed, niche, child, kind, parents), `inputs` (setup,
+baseline, cards, train and promotion hashes), `versions` (sporo0, ribs, numpy, tomli_w), `genes` (values, parent_values),
+`train.winner`, `train.baseline`, then `promotion` (resamples, index, minimum_gain, lower, whole, verdict). Each train
+table holds distance_from_50pct_win_rate, changes_from_current_cards, decks_played, wins and matches in deck id order,
+then overall, combo, fast and slow with score and normalized lines in D-50 order. Niche tables start with distance.
+
+Use default tomli-w 1.2.0 bytes, UTF-8, one final LF, quoted finite `float.hex()`, quoted unpadded decimal u64 project
+seed and 64 lowercase hex digits for season seed and digests. Keep effective D-52 counts and D-51 birth snapshots
+of all 348 genes per direct parent in draw order, including repeats. Assemble in the main process with zero extra
+draws. Publish atomically after a logged pass. Accept identical bytes and refuse conflicts naming the fossil.
+Check format first (RFC 0001), exact canonical bytes, types, ranges, ancestry and parent hashes, derived identities
+and a pass under fixed settings. Replay checks inputs, gates and train records and scores, then reproduces promotion
+against the matching passing log row. Refuse any mismatch. Replay never appends or publishes.
+
+→ R-M0-08, R-M0-09, R-M0-11..13, R-M0-16..17, R-DET-01..03, R-DET-09, D-49..52, AC-M0-12..14, AC-M0-17, AC-M0-22.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.
