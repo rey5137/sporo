@@ -330,6 +330,7 @@ fn expired_grace() {
         &mut b,
         &Fact::Input {
             input_hash: InputHash(h),
+            row_hash: h,
             origin: "real".into(),
             day: "1".into(),
             niche: "n".into(),
@@ -530,6 +531,7 @@ fn restored_root_requires_its_dependencies() {
     let h = Sha256::digest(b"input");
     let input = Fact::Input {
         input_hash: InputHash(h),
+        row_hash: h,
         origin: "real".into(),
         day: "1".into(),
         niche: "n".into(),
@@ -743,6 +745,7 @@ fn input_split_is_closed() {
     ] {
         let input = Fact::Input {
             input_hash: InputHash(Sha256::digest(data)),
+            row_hash: Sha256::digest(data),
             origin: "real".into(),
             day: "1".into(),
             niche: "n".into(),
@@ -796,8 +799,8 @@ fn fossil(m: &mut Sqlite, b: &mut Memory, links: &[Key]) -> Key {
     .unwrap()
 }
 
-fn saved_call(m: &mut Sqlite, b: &mut Memory) -> (Key, Fact) {
-    let input_hash = save_input(m, b, 99);
+fn saved_call(m: &mut Sqlite, b: &mut Memory, input_expiry: i64) -> (Key, Fact) {
+    let input_hash = save_input(m, b, input_expiry);
     m.collect(b, 0, 3).unwrap();
     call_fixture(m, b, input_hash)
 }
@@ -809,6 +812,7 @@ fn save_input(m: &mut Sqlite, b: &mut Memory, expiry: i64) -> InputHash {
         b,
         &Fact::Input {
             input_hash,
+            row_hash: input,
             origin: "real".into(),
             day: "1".into(),
             niche: "n".into(),
@@ -881,7 +885,7 @@ fn regression_pinned_input_set() {
 fn regression_live_senses() {
     let mut m = Sqlite::memory().unwrap();
     let mut b = Memory::default();
-    let (root, call) = saved_call(&mut m, &mut b);
+    let (root, call) = saved_call(&mut m, &mut b, 99);
     m.status(&b, root, Status::Saved, Status::Live, 0).unwrap();
     let senses = Sha256::digest(b"senses");
     b.remove(senses).unwrap();
@@ -1000,7 +1004,7 @@ fn regression_mismatched_output() {
 fn regression_implicit_call_activation() {
     let mut m = Sqlite::memory().unwrap();
     let mut b = Memory::default();
-    let (root, call) = saved_call(&mut m, &mut b);
+    let (root, call) = saved_call(&mut m, &mut b, 0);
     m.save(&mut b, &call, b"call", &[], Some(99), 0).unwrap();
     m.collect(&mut b, 3, 3).unwrap();
     assert_eq!(b.get(Sha256::digest(b"input")), Err(Error::Missing));
@@ -1016,7 +1020,7 @@ fn regression_implicit_call_activation() {
 fn regression_late_call_missing_input() {
     let mut m = Sqlite::memory().unwrap();
     let mut b = Memory::default();
-    let (root, call) = saved_call(&mut m, &mut b);
+    let (root, call) = saved_call(&mut m, &mut b, 0);
     m.status(&b, root, Status::Saved, Status::Live, 0).unwrap();
     m.collect(&mut b, 3, 3).unwrap();
     assert_eq!(
@@ -1079,7 +1083,7 @@ fn publication_live_call_rejects_expired_input_during_grace() {
 fn publication_checks_all_call_blobs_before_activation() {
     let mut m = Sqlite::memory().unwrap();
     let mut b = Memory::default();
-    let (root, call) = saved_call(&mut m, &mut b);
+    let (root, call) = saved_call(&mut m, &mut b, 99);
     m.save(&mut b, &call, b"call", &[], Some(99), 0).unwrap();
     for data in [b"senses".as_slice(), b"call", b"input", b"bundle"] {
         b.remove(Sha256::digest(data)).unwrap();
@@ -1108,4 +1112,269 @@ fn publication_at_input_deadline_before_collection() {
         Err(Error::Expired(input.0))
     );
     assert_eq!(m.read(root, 5).unwrap().status, Status::Proposed);
+}
+
+/// AC-M1-29. Ownership cannot be updated, deleted or replaced even from a raw connection.
+#[test]
+fn split_owners_are_immutable() {
+    let m = Sqlite::memory().unwrap();
+    for (table, cols) in [("input_cases", "'a','hash'"), ("input_units", "'u','tags'")] {
+        m.0.execute(&format!("INSERT INTO {table} VALUES({cols},'train')"), [])
+            .unwrap();
+        for sql in [
+            format!("UPDATE {table} SET split='promotion'"),
+            format!("DELETE FROM {table}"),
+            format!("INSERT OR REPLACE INTO {table} VALUES({cols},'promotion')"),
+            format!(
+                "INSERT INTO {table} VALUES({},'trian')",
+                cols.replace("'a'", "'b'").replace("'u'", "'v'")
+            ),
+        ] {
+            assert_eq!(
+                m.0.execute(&sql, []).unwrap_err().sqlite_error_code(),
+                Some(rusqlite::ErrorCode::ConstraintViolation)
+            );
+        }
+    }
+}
+
+/// AC-M1-29, R-STO-05. No end date is an explicit sentinel, never a missing expiry.
+#[test]
+fn input_expiry_and_blob_are_required() {
+    let mut store = Sqlite::memory().unwrap();
+    let mut blobs = Memory::default();
+    let h = blobs.put(b"case").unwrap();
+    for origin in ["import", "simulator"] {
+        let input = Fact::Input {
+            input_hash: InputHash(h),
+            row_hash: h,
+            origin: origin.into(),
+            day: String::new(),
+            niche: String::new(),
+            split: Split::Train,
+        };
+        for expiry in [None, Some(5)] {
+            assert_eq!(
+                store.insert(&blobs, &input, h, &[], expiry, 0),
+                Err(Error::Corrupt)
+            );
+        }
+        let other = blobs.put(b"other").unwrap();
+        assert_eq!(
+            store.insert(&blobs, &input, other, &[], Some(i64::MAX), 0),
+            Err(Error::Corrupt)
+        );
+    }
+}
+
+#[derive(Default)]
+struct ImportBlobs {
+    inner: Memory,
+    fail_on: Option<Vec<u8>>,
+    reads: std::cell::Cell<usize>,
+}
+impl BlobStore for ImportBlobs {
+    fn put(&mut self, data: &[u8]) -> Result<Sha256> {
+        if self.fail_on.as_deref() == Some(data) {
+            return Err(Error::Backend("interrupted import".into()));
+        }
+        self.inner.put(data)
+    }
+    fn get(&self, h: Sha256) -> Result<Vec<u8>> {
+        self.reads.set(self.reads.get() + 1);
+        self.inner.get(h)
+    }
+    fn list(&self) -> Result<Vec<Sha256>> {
+        self.inner.list()
+    }
+    fn remove(&mut self, h: Sha256) -> Result<()> {
+        self.inner.remove(h)
+    }
+}
+
+fn import_bytes(i: usize, unit: &str) -> Vec<u8> {
+    sporo_core::wire::canonical(&serde_json::json!({
+        "case":format!("{i:064x}"), "seed":"1", "input":{}, "units":[{"id":unit,"tags":{}}]
+    }))
+    .unwrap()
+}
+
+fn import_rows(split: Split) -> inputs::InputBatch {
+    let mut batch = inputs::InputBatch::new(split);
+    for (i, id) in ["a", "b"].into_iter().enumerate() {
+        batch
+            .add(inputs::InputRow::new(i + 1, &import_bytes(i, id)).unwrap())
+            .unwrap();
+    }
+    batch
+}
+
+/// AC-M1-29, INV-2. A promotion import, retry and conflict must never open a promotion blob.
+#[test]
+fn import_without_promotion_reads() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = ImportBlobs::default();
+    let rows = import_rows(Split::Promotion);
+    for n in [2, 0] {
+        assert_eq!(m.import_inputs(&mut b, &rows).unwrap(), n);
+    }
+    assert!(matches!(
+        m.import_inputs(&mut b, &import_rows(Split::Train)),
+        Err(inputs::ImportError::CaseSplit(..))
+    ));
+    assert!(m.train_inputs(&b).unwrap().is_empty());
+    assert_eq!(b.reads.get(), 0);
+}
+
+/// AC-M1-29. A failed second write rolls back ownership and removes only this batch's new blobs.
+#[test]
+fn import_interrupted_write() {
+    for existing in [false, true] {
+        let mut m = Sqlite::memory().unwrap();
+        let mut b = ImportBlobs {
+            fail_on: Some(import_bytes(1, "b")),
+            ..Default::default()
+        };
+        if existing {
+            b.put(&import_bytes(0, "a")).unwrap();
+        }
+        let before = b.list().unwrap();
+        let rows = import_rows(Split::Train);
+        assert!(matches!(
+            m.import_inputs(&mut b, &rows),
+            Err(inputs::ImportError::Store(Error::Backend(_)))
+        ));
+        assert!(m.keys().unwrap().is_empty());
+        assert_eq!(b.list().unwrap(), before);
+        b.fail_on = None;
+        assert_eq!(
+            m.import_inputs(&mut b, &import_rows(Split::Promotion))
+                .unwrap(),
+            2
+        );
+    }
+}
+
+/// AC-M1-29, R-STO-05. Passing the sweep grace period must not break an idempotent import.
+#[test]
+fn imported_inputs_survive_collection() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let cases = import_rows(Split::Train);
+    assert_eq!(m.import_inputs(&mut b, &cases).unwrap(), 2);
+    let expected = m.train_inputs(&b).unwrap();
+    assert_eq!(expected.len(), 2);
+    m.collect(&mut b, 0, 1).unwrap();
+    m.collect(&mut b, 2, 1).unwrap();
+    assert_eq!(m.train_inputs(&b).unwrap(), expected);
+    assert_eq!(m.import_inputs(&mut b, &cases).unwrap(), 0);
+    assert_eq!(m.train_inputs(&b).unwrap(), expected);
+    for bytes in expected {
+        assert!(
+            m.read(
+                Key(
+                    Kind::Input,
+                    sporo_core::hash::hash_tuple(
+                        "sporo/input/v1",
+                        &[sporo_core::hash::Field::Bytes(&bytes)]
+                    )
+                    .unwrap()
+                ),
+                i64::MAX
+            )
+            .is_ok()
+        );
+    }
+}
+
+fn input_fact(h: Sha256, origin: &str) -> Fact {
+    Fact::Input {
+        input_hash: InputHash(h),
+        row_hash: h,
+        origin: origin.into(),
+        day: String::new(),
+        niche: String::new(),
+        split: Split::Promotion,
+    }
+}
+
+/// AC-M1-29. Both generic writing APIs must refuse to bypass ownership.
+#[test]
+fn generic_import_refused() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"row");
+    let fact = input_fact(h, "import");
+    assert_eq!(
+        m.save(&mut b, &fact, b"row", &[], Some(i64::MAX), 0),
+        Err(Error::Corrupt)
+    );
+    assert!(b.list().unwrap().is_empty());
+    b.put(b"row").unwrap();
+    assert_eq!(
+        m.insert(&b, &fact, h, &[], Some(i64::MAX), 0),
+        Err(Error::Corrupt)
+    );
+    assert!(m.keys().unwrap().is_empty());
+}
+
+/// AC-M1-29, R-STO-05. Only imported and simulator inputs may have no end date.
+#[test]
+fn finite_expiry_required() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = b.put(b"row").unwrap();
+    for fact in [
+        input_fact(h, "real"),
+        Fact::Pain {
+            pain_id: h,
+            input_hash: InputHash(h),
+        },
+        Fact::Call {
+            call_id: h,
+            input_hash: InputHash(h),
+            senses_hash: SensesHash(h),
+            fossil_id: h,
+        },
+    ] {
+        assert_eq!(
+            m.insert(&b, &fact, h, &[], Some(i64::MAX), 0),
+            Err(Error::Corrupt)
+        );
+    }
+    m.insert(&b, &input_fact(h, "simulator"), h, &[], Some(i64::MAX), 0)
+        .unwrap();
+}
+
+/// AC-M1-29, R-STO-05. A real input remains readable through collection until its actual end date.
+#[test]
+fn real_input_survives_until_expiry() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let id = save_input(&mut m, &mut b, 10);
+    m.collect(&mut b, 9, 0).unwrap();
+    assert_eq!(b.get(id.0).unwrap(), b"input");
+    m.collect(&mut b, 10, 0).unwrap();
+    assert_eq!(b.get(id.0), Err(Error::Missing));
+}
+
+/// AC-M1-29, INV-2. The stored payload itself establishes ownership, even with no unit metadata supplied.
+#[test]
+fn imported_row_owns_its_units() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = ImportBlobs::default();
+    let batch = |i, split| {
+        let mut rows = inputs::InputBatch::new(split);
+        rows.add(inputs::InputRow::new(1, &import_bytes(i, "u")).unwrap())
+            .unwrap();
+        rows
+    };
+    assert_eq!(
+        m.import_inputs(&mut b, &batch(1, Split::Promotion))
+            .unwrap(),
+        1
+    );
+    assert!(matches!(m.import_inputs(&mut b, &batch(2, Split::Train)),
+        Err(inputs::ImportError::UnitSplit(1, id)) if id == "u"));
+    assert_eq!(b.reads.get(), 0);
 }

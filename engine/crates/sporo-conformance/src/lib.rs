@@ -187,6 +187,7 @@ pub fn retention<M: MetaStore>(factory: impl Fn() -> M) {
     let h = Sha256::digest(b"input");
     let input = Fact::Input {
         input_hash: InputHash(h),
+        row_hash: h,
         origin: "real".into(),
         day: "1".into(),
         niche: "n".into(),
@@ -249,6 +250,7 @@ pub fn units<M: MetaStore>(factory: impl Fn() -> M) {
     let h = Sha256::digest(rows);
     let input = Fact::Input {
         input_hash: InputHash(h),
+        row_hash: h,
         origin: "real".into(),
         day: "1".into(),
         niche: "n".into(),

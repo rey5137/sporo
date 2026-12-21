@@ -42,6 +42,7 @@ pub(super) fn project(db: &Connection, id: i64, blob: Sha256, fact: &Fact) -> Re
             day,
             niche,
             split,
+            ..
         } => db.execute(
             "INSERT INTO inputs VALUES (?,?,?,?,?,?)",
             params![

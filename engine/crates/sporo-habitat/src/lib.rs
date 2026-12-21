@@ -2,10 +2,11 @@
 mod check;
 mod process;
 mod simulator;
-pub use simulator::{Case, ProcessSimulator, Table, Unit};
+pub use simulator::{ProcessSimulator, Table};
+pub use sporo_core::input::{Case, Unit};
 mod identity;
 mod wire;
-pub use identity::{Habitat, Ids, is_promotion};
+pub use identity::{Habitat, Ids, protected_path};
 use std::fmt;
 pub use wire::{canonical, decode};
 

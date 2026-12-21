@@ -421,19 +421,39 @@ fn promotion_bad_tags_missing_files_and_versions_are_refused_before_launch() {
     }
 }
 
+/// AC-M1-29, AC-M1-06. Missing and promotion-only stores give the import instruction.
 #[test]
-fn cases_required_and_codes_explained() {
+fn empty_train_store_and_codes_explained() {
+    let project = Project::new("good");
     let cli = env!("CARGO_BIN_EXE_sporo");
-    let out = Command::new(cli)
-        .args(["habitat", "check", "setup.toml"])
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(
-        String::from_utf8(out.stderr)
-            .unwrap()
-            .contains("SP0049 Pass --cases FILE.jsonl. The train store is not available yet.")
-    );
+    for empty in [true, false] {
+        if !empty {
+            let data = fs::read_to_string(project.0.join("cases.jsonl")).unwrap();
+            fs::write(
+                project.0.join("hidden.jsonl"),
+                data.replace("train", "promotion"),
+            )
+            .unwrap();
+            assert!(
+                Command::new(cli)
+                    .current_dir(&project.0)
+                    .args(["inputs", "import", "--split", "promotion", "hidden.jsonl"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let out = Command::new(cli)
+            .current_dir(&project.0)
+            .args(["habitat", "check", "setup.toml"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8(out.stderr).unwrap().contains(concat!(
+            "SP0049 No train inputs. Run sporo inputs import ",
+            "--split train FILE.jsonl or pass --cases FILE.jsonl."
+        )));
+    }
     for (code, help) in &sporo_plan::HELP[48..] {
         let out = Command::new(cli).args(["explain", code]).output().unwrap();
         assert!(out.status.success());
@@ -651,4 +671,186 @@ fn fixture_uses_absolute_supported_interpreter() {
             .unwrap()
             .success()
     );
+}
+
+/// AC-M1-29, AC-M1-06. Train inputs use the fixture checks and never open promotion blobs.
+#[test]
+fn habitat_from_train_store() {
+    let p = Project::new("good");
+    let fixture = p.run(true);
+    let data = fs::read_to_string(p.0.join("cases.jsonl")).unwrap();
+    let mut hidden: serde_json::Value = serde_json::from_str(data.lines().next().unwrap()).unwrap();
+    hidden["case"] = json!(format!("{:064x}", 3));
+    hidden["units"][0]["id"] = json!("private");
+    hidden["split"] = json!("promotion");
+    fs::write(p.0.join("hidden.jsonl"), hidden.to_string()).unwrap();
+    let cli = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sporo"));
+        cmd.current_dir(&p.0);
+        cmd
+    };
+    for (split, file) in [("promotion", "hidden.jsonl"), ("train", "cases.jsonl")] {
+        let out = cli()
+            .args(["inputs", "import", "--split", split, file])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let hash = sporo_core::hash::Sha256::digest(&sporo_habitat::canonical(&hidden).unwrap());
+    fs::remove_file(p.0.join(".sporo/blobs").join(hash.to_string())).unwrap();
+    assert_eq!(p.run(true), fixture);
+    fs::remove_file(p.0.join("cases.jsonl")).unwrap();
+    let out = cli()
+        .args(["habitat", "check", "setup.toml"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), fixture);
+}
+
+fn import_private(p: &Project, case: u64, unit: &str) -> String {
+    let data = fs::read_to_string(p.0.join("cases.jsonl")).unwrap();
+    let mut hidden: serde_json::Value = serde_json::from_str(data.lines().next().unwrap()).unwrap();
+    hidden.as_object_mut().unwrap().remove("split");
+    hidden["case"] = json!(format!("{case:064x}"));
+    hidden["units"][0]["id"] = json!(unit);
+    fs::write(p.0.join("private.jsonl"), hidden.to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_sporo"))
+        .current_dir(&p.0)
+        .args(["inputs", "import", "--split", "promotion", "private.jsonl"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let hash = sporo_core::hash::Sha256::digest(&sporo_habitat::canonical(&hidden).unwrap());
+    format!(".sporo/blobs/{hash}")
+}
+
+/// AC-M1-29, INV-2. An unmarked promotion blob cannot be used as a fixture, even through a symlink.
+#[test]
+fn refuse_store_blob_fixtures() {
+    let p = Project::new("good");
+    let path = import_private(&p, 1, "unit-1");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&path, p.0.join("alias.jsonl")).unwrap();
+        std::os::unix::fs::symlink(".sporo", p.0.join("alias")).unwrap();
+        for file in ["alias.jsonl", &path.replacen(".sporo", "alias", 1)] {
+            assert!(
+                p.run_cases(file, false)
+                    .contains("SP0050 store inputs refused")
+            );
+        }
+    }
+    assert!(
+        p.run_cases(&path, false)
+            .contains("SP0050 store inputs refused")
+    );
+    assert!(
+        p.run_cases(".sporo/store.sqlite", false)
+            .contains("SP0050 store inputs refused")
+    );
+    assert!(!p.0.join("habitats/starts").exists());
+}
+
+/// AC-M1-29, INV-2. Unmarked fixtures still obey persistent case ownership.
+#[test]
+fn refuse_promotion_case_in_explicit_fixtures() {
+    let p = Project::new("good");
+    let blob = import_private(&p, 1, "private");
+    fs::remove_file(p.0.join(blob)).unwrap();
+    let err = p.run_cases("private.jsonl", false);
+    assert!(
+        err.contains(&format!("SP0050 promotion case {:064x}", 1)),
+        "{err}"
+    );
+    assert!(!p.0.join("habitats/starts").exists());
+}
+
+/// AC-M1-29, INV-2. Even the last train-marked fixture must pass before the first launch.
+#[test]
+fn refuse_promotion_unit_in_explicit_fixtures() {
+    let p = Project::new("good");
+    let blob = import_private(&p, 3, "unit-2");
+    fs::remove_file(p.0.join(blob)).unwrap();
+    let err = p.run(false);
+    assert!(err.contains("SP0050 promotion unit unit-2"), "{err}");
+    assert!(!p.0.join("habitats/starts").exists());
+}
+
+fn private_baseline() -> Project {
+    let p = Project::new("good");
+    let blob = import_private(&p, 3, "private");
+    let config = p.0.join("setup.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(config, text.replace("examples/baseline_cards.toml", &blob)).unwrap();
+    p
+}
+
+/// AC-M1-29, INV-2. A promotion blob cannot become the tuned baseline.
+#[test]
+fn refuse_store_baseline() {
+    let p = private_baseline();
+    let err = p.run(false);
+    assert!(err.contains("SP0050 store baseline refused"), "{err}");
+    assert!(!p.0.join("habitats/starts").exists());
+}
+
+/// AC-M1-29, INV-2. Plan compilation also reads the baseline without launching the simulator.
+#[test]
+fn refuse_store_baseline_in_plan() {
+    let p = private_baseline();
+    let out = Command::new(env!("CARGO_BIN_EXE_sporo"))
+        .current_dir(&p.0)
+        .args(["plan", "check", "setup.toml"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("SP0050 store baseline refused"), "{err}");
+}
+
+/// AC-M1-29, INV-2. Refuse a listed blob before hashing any of its contents.
+#[test]
+fn refuse_store_manifest_file() {
+    let p = Project::new("good");
+    let blob = import_private(&p, 3, "private");
+    let config = p.0.join("habitats/bot_matches.sim.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    let files = json!(["owner.py", format!("../{blob}")]);
+    fs::write(config, text.replace(r#"["owner.py"]"#, &files.to_string())).unwrap();
+    let err = p.run(false);
+    assert!(err.contains("SP0051 store file refused"), "{err}");
+    assert!(!p.0.join("habitats/starts").exists());
+}
+
+/// AC-M1-29, INV-2. The blob directory may point outside the canonical store.
+#[cfg(unix)]
+#[test]
+fn refuse_alias_to_symlinked_blob_directory() {
+    use std::os::unix::fs::symlink;
+    let p = Project::new("good");
+    fs::create_dir(p.0.join(".sporo")).unwrap();
+    fs::create_dir(p.0.join("external")).unwrap();
+    symlink("../external", p.0.join(".sporo/blobs")).unwrap();
+    let blob = import_private(&p, 3, "private");
+    symlink(
+        p.0.join(blob).canonicalize().unwrap(),
+        p.0.join("alias.jsonl"),
+    )
+    .unwrap();
+    let err = p.run_cases("alias.jsonl", false);
+    assert!(err.contains("SP0050 store inputs refused"), "{err}");
+    assert!(!p.0.join("habitats/starts").exists());
 }

@@ -340,6 +340,8 @@ dependencies = [
  "sporo-core",
  "sporo-habitat",
  "sporo-plan",
+ "sporo-store-fs",
+ "sporo-store-sqlite",
  "toml",
 ]
 

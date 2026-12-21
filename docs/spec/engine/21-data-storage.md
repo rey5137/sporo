@@ -27,7 +27,7 @@ each a file named by the SHA-256 of its bytes (a local folder at first, S3-compa
 | promotion_tests | one promotion test run (D-23) | candidate, promotion set hash, test settings hash, verdict |
 | ai_calls | one AI request | prompt_hash, sample_no, model, params, response_hash, tokens, cost |
 | budget | money and CPU spent | scope (night, month), limit, used |
-| inputs | one saved input | input_hash, from (real or simulator), day, niche, split (train or promotion), expires_at |
+| inputs | one saved input | input_hash, row blob hash, origin, day, niche, split, expires_at |
 | calls | one live call in the app | input_hash, senses_hash, fossil_id, output_hash, expires_at |
 | pains | one complaint test | pain_id, author, text, input_hash, check, status, expires_at |
 | fossils | one frozen winner | fossil_id, cand_id, bundle_hash, engine_signature, state |
@@ -48,14 +48,19 @@ re-running.
 **R-STO-03** `MVP1` **Blob first, row second.** A blob is written before the row that points to it.
 
 **R-STO-04** `MVP1` **Cleanup is mark and sweep.** Start from the roots (live and proposed fossils, confirmed pains,
-current elites, pinned seasons), keep everything they reach, and delete the rest only after a grace period of some
-hours.
+current elites, pinned seasons and unexpired inputs), keep everything they reach, and delete the rest only after
+a grace period of some hours.
 
-**R-STO-05** `MVP1` **Data has an end date.** Inputs, calls and pains carry `expires_at`; replay works until that date.
+**R-STO-05** `MVP1` **Real data has an end date.** Real inputs, calls and pains carry a finite `expires_at`.
+Replay works until that date. Imported and simulator inputs also require `expires_at` but use `i64::MAX` for no end
+date (D-70).
 A fossil's saved calls are kept at least as long as the fossil is live.
 
-**R-STO-06** `MVP1` Every input row records its split, train or promotion, when it is saved; the split never changes
-(INV-2).
+**R-STO-06** `MVP1` Every input row records its split, train or promotion, when saved. The split of a case and of
+each of its units is fixed for life, including across cases. A unit id always carries the same tags. Retain the
+ownership records and the digest of each unit's tags after input expiry.
+Import a file atomically. Refuse a changed case, a split change or a row that disagrees with the requested split.
+An identical case in the same split is a no-op (D-70, INV-2).
 
 **R-STO-07** `MVP1` **Simulator results have their own key.** `result_key` = hash(run output hash, case hash, simulator
 id, simulator settings hash; D-66 defines both). A score is keyed by its results, so a changed simulator re-scores without re-running a

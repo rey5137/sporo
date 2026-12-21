@@ -85,6 +85,7 @@ pub enum Field<'a> {
     U32(u32),
     U64(u64),
     Name(&'a str),
+    Bytes(&'a [u8]),
     Hash(Sha256),
 }
 
@@ -111,6 +112,8 @@ pub fn hash_tuple(tag: &str, fields: &[Field<'_>]) -> Result<Sha256, TupleError>
                 hash.update([len]);
                 hash.update(name.as_bytes());
             }
+            // D-70 uses the entire remaining tuple for a single canonical row.
+            Field::Bytes(bytes) => hash.update(bytes),
             Field::Hash(digest) => hash.update(digest.0),
         }
     }

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 53] = [
+pub const HELP: [(&str, &str); 58] = [
     ("SP0001", "Use valid TOML syntax."),
     ("SP0002", "Remove the unknown key or correct its spelling."),
     ("SP0003", "Use format = 1 in sporo-project.toml."),
@@ -16,7 +16,8 @@ pub const HELP: [(&str, &str); 53] = [
     ),
     (
         "SP0005",
-        "Use sporo plan check FILE, sporo plan show FILE or sporo explain CODE.",
+        "Use sporo plan check FILE, sporo plan show FILE, sporo habitat check FILE [--cases FILE.jsonl], \
+         sporo inputs import --split train|promotion FILE.jsonl or sporo explain CODE.",
     ),
     ("SP0006", "Use a UTF-8 setup path."),
     (
@@ -99,7 +100,7 @@ pub const HELP: [(&str, &str); 53] = [
     ),
     (
         "SP0049",
-        "Pass --cases FILE.jsonl. The train store is not available yet.",
+        "No train inputs. Run sporo inputs import --split train FILE.jsonl or pass --cases FILE.jsonl.",
     ),
     (
         "SP0050",
@@ -116,6 +117,23 @@ pub const HELP: [(&str, &str); 53] = [
     (
         "SP0053",
         "Remove state and use only the supplied case seed.",
+    ),
+    (
+        "SP0054",
+        "Use a new case id for changed content, including its seed, units and tags.",
+    ),
+    ("SP0055", "Keep a case in its original split."),
+    (
+        "SP0056",
+        "Keep every unit in its original split, even across different cases.",
+    ),
+    (
+        "SP0057",
+        "Match the row's split to --split or omit the row's split.",
+    ),
+    (
+        "SP0058",
+        "Keep the original tags for a unit id in every case.",
     ),
 ];
 #[derive(Debug)]

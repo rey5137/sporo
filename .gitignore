@@ -18,6 +18,9 @@ target/
 mvp0/runs/
 mvp0/data/*/baseline/
 
+# Local engine store
+.sporo/
+
 # IDE
 .idea/
 .vscode/

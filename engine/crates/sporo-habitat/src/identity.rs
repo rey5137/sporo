@@ -55,9 +55,17 @@ fn digest(value: &Value) -> Result<Sha256> {
     Ok(Sha256::digest(&canonical(value)?))
 }
 
-/// INV-2. Check the supplied location before following a link out of the vault.
-pub fn is_promotion(root: &Path, file: &Path) -> std::io::Result<bool> {
-    let promotion = std::path::absolute(root)?.join("data/promotion");
+/// INV-2. The blob directory can be a link to a separate volume.
+pub fn protected_path(root: &Path, file: &Path) -> std::io::Result<Option<&'static str>> {
+    if under(root.join(".sporo"), file)? || under(root.join(".sporo/blobs"), file)? {
+        return Ok(Some("store"));
+    }
+    Ok(under(root.join("data/promotion"), file)?.then_some("promotion"))
+}
+
+/// INV-2. Check the supplied location too, before following a link out of the protected directory.
+fn under(dir: PathBuf, file: &Path) -> std::io::Result<bool> {
+    let protected = std::path::absolute(dir)?;
     let file = std::path::absolute(file)?;
     let mut original = PathBuf::new();
     for part in file.components() {
@@ -67,10 +75,10 @@ pub fn is_promotion(root: &Path, file: &Path) -> std::io::Result<bool> {
             original.push(part);
         }
     }
-    if original.starts_with(&promotion) {
+    if original.starts_with(&protected) {
         return Ok(true);
     }
-    match promotion.canonicalize() {
+    match protected.canonicalize() {
         Ok(dir) => {
             if let Some(parent) = file.parent()
                 && parent.canonicalize()?.starts_with(&dir)
@@ -91,9 +99,10 @@ fn files(dir: &Path, list: &Value) -> Result<Sha256> {
     {
         let file = dir.join(&path);
         if let Some(root) = dir.parent()
-            && is_promotion(root, &file).map_err(|e| Error::Setup(format!("{path}: {e}")))?
+            && let Some(source) =
+                protected_path(root, &file).map_err(|e| Error::Setup(format!("{path}: {e}")))?
         {
-            return Err(Error::Setup(format!("promotion file refused: {path}")));
+            return Err(Error::Setup(format!("{source} file refused: {path}")));
         }
         if !file.is_file() || hashes.contains_key(&path) {
             return Err(Error::Setup(format!("missing or duplicate file {path}")));

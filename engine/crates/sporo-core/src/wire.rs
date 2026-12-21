@@ -1,0 +1,63 @@
+//! RFC 0002 wire numbers and canonical JSON shared by input rows and simulator messages.
+use crate::json::{canonical_json, parse};
+use serde_json::Value;
+
+// Check integer *tokens* before serde can promote an overflowing u64 to f64.
+fn safe_numbers(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                i += 1;
+            }
+            b'0'..=b'9' | b'-' => {
+                let start = i;
+                while i < bytes.len()
+                    && matches!(bytes[i], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
+                {
+                    i += 1;
+                }
+                let token = &bytes[start..i];
+                if !token.iter().any(|c| matches!(c, b'.' | b'e' | b'E'))
+                    && !std::str::from_utf8(token)
+                        .ok()
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .is_some_and(|n| n.unsigned_abs() < 1 << 53)
+                {
+                    return false;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    true
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Value, String> {
+    if !safe_numbers(bytes) {
+        return Err("unsafe integer".into());
+    }
+    parse(bytes).map_err(|e| format!("invalid JSON: {e:?}"))?;
+    serde_json::from_slice(bytes).map_err(|e| e.to_string())
+}
+
+pub fn canonical(value: &Value) -> Result<Vec<u8>, String> {
+    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    if !safe_numbers(&bytes) {
+        return Err("unsafe integer".into());
+    }
+    let canonical = parse(&bytes)
+        .and_then(|v| canonical_json(&v))
+        .map_err(|e| format!("{e:?}"))?;
+    if !safe_numbers(&canonical) {
+        return Err("unsafe integer".into());
+    }
+    Ok(canonical)
+}

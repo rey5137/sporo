@@ -3,7 +3,9 @@
 pub mod decimal;
 pub mod genome;
 pub mod hash;
+pub mod input;
 pub mod json;
 pub mod plan;
 pub mod store;
 pub mod streams;
+pub mod wire;

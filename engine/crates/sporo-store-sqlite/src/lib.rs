@@ -6,6 +6,7 @@ use sporo_core::{
 };
 use std::{collections::BTreeMap, path::Path};
 mod facts;
+pub mod inputs;
 #[cfg(test)]
 mod tests;
 
@@ -63,6 +64,8 @@ impl Sqlite {
                     "blob_references" => "OR (fact=NEW.fact AND hash=NEW.hash)",
                     "result_runs" => "OR (fact=NEW.fact AND run_key=NEW.run_key)",
                     "unit_sources" => "OR (fact=NEW.fact AND result_set=NEW.result_set)",
+                    "input_cases" => "OR case_id=NEW.case_id",
+                    "input_units" => "OR unit_id=NEW.unit_id",
                     "decisions" => "OR id=NEW.id",
                     "jobs" => "OR job_key=NEW.job_key",
                     "devices" => "OR device_key=NEW.device_key",
@@ -198,33 +201,49 @@ fn check_publication(c: &Connection, b: &dyn BlobStore, key: Key, now: i64) -> R
     Ok(())
 }
 
-impl MetaStore for Sqlite {
-    fn layout(&self) -> Result<Layout> {
-        version(&self.0)
-    }
-    fn insert(
-        &mut self,
+enum PrimaryBlob {
+    Existing(Sha256),
+    Written(Sha256),
+}
+
+impl Sqlite {
+    fn insert_in(
+        tx: &Connection,
         b: &dyn BlobStore,
         fact: &Fact,
-        blob: Sha256,
+        primary: PrimaryBlob,
         links: &[Key],
         expiry: Option<i64>,
         now: i64,
     ) -> Result<()> {
         let Key(k, h) = fact.key();
+        let (PrimaryBlob::Existing(blob) | PrimaryBlob::Written(blob)) = primary;
         if matches!(k, Kind::Input | Kind::Pain | Kind::Call) != expiry.is_some() {
             return Err(Error::Corrupt);
         }
-        if matches!(k, Kind::Units | Kind::Input) && h != blob {
+        let indefinite = matches!(fact, Fact::Input {origin,..} if matches!(origin.as_str(), "import" | "simulator"));
+        if indefinite != (expiry == Some(i64::MAX)) {
             return Err(Error::Corrupt);
         }
-        let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        if let Fact::Input {
+            row_hash, origin, ..
+        } = fact
+            && (*row_hash != blob || (origin != "import" && h != blob))
+        {
+            return Err(Error::Corrupt);
+        }
+        if k == Kind::Units && h != blob {
+            return Err(Error::Corrupt);
+        }
         let (mut blobs, mut dependencies) = references(fact);
         blobs.push(blob);
         blobs.sort();
         blobs.dedup();
         for &hash in &blobs {
-            b.get(hash)?;
+            // Import verified the digest returned by put. Never reopen promotion bytes (INV-2).
+            if hash != blob || matches!(primary, PrimaryBlob::Existing(_)) {
+                b.get(hash)?;
+            }
         }
         let old: Option<(i64, String, bool, Vec<u8>)> = tx
             .query_row(
@@ -254,7 +273,7 @@ impl MetaStore for Sqlite {
                 params![k as u8, h.to_string(), blob.to_string(), expiry, payload],
             ).map_err(db)?;
             let id = tx.last_insert_rowid();
-            facts::project(&tx, id, blob, fact)?;
+            facts::project(tx, id, blob, fact)?;
             for hash in blobs {
                 tx.execute(
                     "INSERT INTO blob_references VALUES(?,?)",
@@ -276,14 +295,43 @@ impl MetaStore for Sqlite {
             }
             id
         };
-        record_sources(&tx, id, fact, links)?;
+        record_sources(tx, id, fact, links)?;
         // An interrupted unlink can leave a timer from a different fact sharing these bytes.
         tx.execute("DELETE FROM orphans WHERE blob_hash IN (SELECT hash FROM blob_references WHERE fact=?)",
             [id]).map_err(db)?;
         // Only restored roots and calls of live fossils can be protected on insert.
         if restoring || k == Kind::Call {
-            check_publication(&tx, b, fact.key(), now)?;
+            check_publication(tx, b, fact.key(), now)?;
         }
+        Ok(())
+    }
+}
+impl MetaStore for Sqlite {
+    fn layout(&self) -> Result<Layout> {
+        version(&self.0)
+    }
+    fn insert(
+        &mut self,
+        b: &dyn BlobStore,
+        fact: &Fact,
+        blob: Sha256,
+        links: &[Key],
+        expiry: Option<i64>,
+        now: i64,
+    ) -> Result<()> {
+        if fact.is_import() {
+            return Err(Error::Corrupt);
+        }
+        let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        Self::insert_in(
+            &tx,
+            b,
+            fact,
+            PrimaryBlob::Existing(blob),
+            links,
+            expiry,
+            now,
+        )?;
         tx.commit().map_err(db)
     }
     fn read(&self, key: Key, now: i64) -> Result<Row> {

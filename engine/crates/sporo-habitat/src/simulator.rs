@@ -1,24 +1,9 @@
 //! D-61 retries re-establish the handshake, tuned value and current record table.
+use crate::Case;
 use crate::{Error, Habitat, Ids, Result, canonical, identity::Hello, process::Process};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sporo_core::{decimal::Seed, hash::Sha256};
+use sporo_core::hash::Sha256;
 use std::collections::{BTreeMap, BTreeSet};
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Unit {
-    pub id: String,
-    pub tags: BTreeMap<String, String>,
-}
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Case {
-    pub case: String,
-    pub seed: Seed,
-    pub input: Value,
-    pub units: Vec<Unit>,
-}
 
 #[derive(Clone, Debug)]
 pub struct Table {
@@ -85,18 +70,9 @@ impl Habitat {
         let tags = self.manifest["units"]["tags"].as_object().unwrap();
         let mut units = BTreeMap::new();
         for c in cases {
-            if c.case.len() != 64
-                || !c.case.bytes().all(|b| matches!(b, b'0'..=b'9'|b'a'..=b'f'))
-                || c.units.is_empty()
-            {
-                return Err(Error::Case(format!(
-                    "{} invalid case hash or missing units",
-                    c.case
-                )));
-            }
+            c.validate_structure().map_err(Error::Case)?;
             for unit in &c.units {
-                if unit.id.is_empty()
-                    || unit.tags.len() != tags.len()
+                if unit.tags.len() != tags.len()
                     || unit.tags.iter().any(|(k, v)| {
                         tags.get(k)
                             .and_then(Value::as_array)

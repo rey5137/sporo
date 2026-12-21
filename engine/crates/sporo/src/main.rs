@@ -1,4 +1,5 @@
 mod habitat;
+mod inputs;
 use sporo_plan::{Error, HELP, manifest, project, setup};
 use std::{env, fs, path::Path, process::ExitCode};
 fn read(p: &Path) -> Result<Vec<u8>, String> {
@@ -7,6 +8,16 @@ fn read(p: &Path) -> Result<Vec<u8>, String> {
 fn diagnostic(p: &Path, e: Error) -> String {
     format!("{}:{}: {} {}", p.display(), e.line, e.code, e.message)
 }
+fn project_root<'a>(dir: &'a Path, file: &str) -> Result<&'a Path, String> {
+    let root = dir
+        .ancestors()
+        .find(|p| p.join("sporo-project.toml").is_file())
+        .ok_or_else(|| format!("{file}:1: SP0007 missing sporo-project.toml"))?;
+    let marker = root.join("sporo-project.toml");
+    project(&read(&marker)?).map_err(|e| diagnostic(&marker, e))?;
+    Ok(root)
+}
+
 fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
     let usage = || format!("sporo:1: SP0005 {}", HELP[4].1);
     if let [cmd, code] = args
@@ -22,9 +33,22 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
     let [cmd, action, file, rest @ ..] = args else {
         return Err(usage());
     };
-    let cases = if cmd == "habitat" && action == "check" {
+    if cmd == "inputs" && action == "import" && file == "--split" {
+        let [split, path] = rest else {
+            return Err(usage());
+        };
+        let split = match split.to_str() {
+            Some("train") => sporo_core::store::Split::Train,
+            Some("promotion") => sporo_core::store::Split::Promotion,
+            _ => return Err(usage()),
+        };
+        let cwd = env::current_dir().map_err(|e| format!("sporo:1: SP0004 {e}"))?;
+        return inputs::import(project_root(&cwd, "sporo")?, Path::new(path), split);
+    }
+    let checking = cmd == "habitat" && action == "check";
+    let cases = if checking {
         match rest {
-            [] => return Err(format!("sporo:1: SP0049 {}", HELP[48].1)),
+            [] => None,
             [flag, path] if flag == "--cases" => Some(Path::new(path)),
             _ => return Err(usage()),
         }
@@ -42,28 +66,23 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         .map_err(|e| format!("{file}:1: SP0004 {e}"))?;
     let path = resolved.as_path();
     let dir = path.parent().unwrap_or(path);
-    let root = dir
-        .ancestors()
-        .find(|p| p.join("sporo-project.toml").is_file())
-        .ok_or_else(|| format!("{file}:1: SP0007 missing sporo-project.toml"))?;
-    let marker = root.join("sporo-project.toml");
-    project(&read(&marker)?).map_err(|e| diagnostic(&marker, e))?;
+    let root = project_root(dir, file)?;
     let input = setup(&read(path)?).map_err(|e| diagnostic(path, e))?;
     let sim = root
         .join("habitats")
         .join(format!("{}.sim.toml", input.simulator()));
     let m = manifest(&read(&sim)?, input.simulator()).map_err(|e| diagnostic(&sim, e))?;
     let baseline_path = root.join(input.baseline());
-    if cases.is_some()
-        && sporo_habitat::is_promotion(root, &baseline_path).map_err(|e| format!("SP0004 {e}"))?
+    if let Some(source) =
+        sporo_habitat::protected_path(root, &baseline_path).map_err(|e| format!("SP0004 {e}"))?
     {
-        return Err("SP0050 promotion baseline refused".into());
+        return Err(format!("SP0050 {source} baseline refused"));
     }
     let baseline = read(&baseline_path)?;
     let plan = input
         .compile(&m, &baseline)
         .map_err(|e| diagnostic(path, e))?;
-    if let Some(cases) = cases {
+    if checking {
         return habitat::check(root, cases, &m, &baseline, plan.bytes());
     }
     if action == "show" {

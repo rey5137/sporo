@@ -504,6 +504,7 @@ Use D-62 framing for these version 1 tuples, in the field order shown.
 | Tag | Fields |
 |---|---|
 | `sporo/plan/v1` | SHA-256 of canonical plan bytes (hash) |
+| `sporo/input/v1` | raw RFC 8785 bytes of one input row without `split` (D-70, no length prefix) |
 | `sporo/genome/v1` | count (`u64`), then name, kind (name `int` or `float`) and payload (`u64`) for each gene |
 | `sporo/season/v1` | project seed (`u64`), season number (`u32`) |
 | `sporo/stream/v1` | season seed (hash), purpose (name), niche (name), child number (`u32`) |
@@ -581,6 +582,34 @@ The SDK's `Rng(seed)` and Rust's `case_rng_key(seed)` derive the same 32-byte ke
 raw ChaCha20 with a zero nonce and counter starting at zero, little-endian `u32` words, `below` and shuffle.
 
 → R-DET-02, R-CORE-15, AC-M1-02, RFC 0002 §9.
+
+**D-70 — Imported inputs and split ownership.** Approved 2026-12-21.
+
+From anywhere under the project root, `sporo inputs import --split train|promotion <file.jsonl>` creates
+`.sporo/store.sqlite` and `.sporo/blobs/` under that root as needed. Parse rows as habitat fixtures. Hash the
+canonical row without the optional `split` using D-63, including the case id, seed, input, units and tags.
+The input fact references the full canonical row by its plain SHA-256. Set origin to `import` and leave day and
+niche empty. The plan will select niches from unit tags. Import passes logical `now = 0` and has no clock.
+Inputs with origin `import` or `simulator` store `expires_at = i64::MAX` for no end date. Real inputs, calls and
+pains still require an end date (R-STO-05).
+
+Validate the whole file against itself and stored ids before writing. Each case id is a 64-character lowercase
+hex digest. Require at least one unit, unique nonempty unit ids within a case and string tags.
+Derive case and unit ids and tag digests from the validated row itself. Persist immutable ownership in the
+import transaction. Only this transaction may save inputs with origin `import`.
+Record the SHA-256 of each unit's RFC 8785 tag object and refuse a changed digest for that unit, even across files.
+Refuse a changed input hash for a case, a case or unit in the other split, or a row split different from the flag.
+Give each refusal its own code and name the file, line and offending id. Count identical repeats in the same
+split once per repeat and report `imported N, already present M`.
+
+Conflict checks compare ids and hashes only. The train reader takes no split argument. By default
+`sporo habitat check` runs the same checks on train cases in case id order and directs the user to import if
+there are none. Before launching the simulator, refuse explicit `--cases` rows marked promotion or containing
+a promotion-owned case or unit id. Check ids even when the row omits its split. Fixtures, baselines and
+manifest-listed files cannot come from the promotion directory, project store or its blob directory. Check each
+directory independently through symlinks. Collection preserves unexpired input facts and their blobs.
+
+→ R-STO-02, R-STO-04..06, R-CORE-15, R-M1-03, INV-2, AC-M1-29, RFC 0002 §8.
 
 ## 2. Questions and how they were settled
 

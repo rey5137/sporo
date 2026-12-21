@@ -1,7 +1,7 @@
 //! Payload coverage for storage and cleanup (R-STO-03..05).
 use sporo_core::{hash::*, store::*};
 
-/// AC-M1-12, AC-M1-13, AC-M1-35. Allocate a distinct digest for each field,
+/// AC-M1-12, AC-M1-13, AC-M1-29, AC-M1-35. Allocate a distinct digest for each field,
 /// including each parent. Only the fact's own identity may be absent from its references.
 #[test]
 fn every_payload_hash_is_accounted_for() {
@@ -25,6 +25,7 @@ fn every_payload_hash_is_accounted_for() {
         Fact::Units { table_hash: next() },
         Fact::Input {
             input_hash: InputHash(next()),
+            row_hash: next(),
             origin: "real".into(),
             day: "1".into(),
             niche: "n".into(),

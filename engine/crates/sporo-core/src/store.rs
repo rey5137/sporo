@@ -101,6 +101,7 @@ pub enum Fact {
     },
     Input {
         input_hash: InputHash,
+        row_hash: Sha256,
         origin: String,
         day: String,
         niche: String,
@@ -185,7 +186,8 @@ pub enum Fact {
 pub fn references(fact: &Fact) -> (Vec<Sha256>, Vec<Key>) {
     use Fact::*;
     match fact {
-        Run { .. } | Input { .. } | Units { .. } => (vec![], vec![]),
+        Run { .. } | Units { .. } => (vec![], vec![]),
+        Input { row_hash, .. } => (vec![*row_hash], vec![]),
         Result {
             case_hash,
             simulator_id,
@@ -250,6 +252,11 @@ pub fn references(fact: &Fact) -> (Vec<Sha256>, Vec<Key>) {
 }
 
 impl Fact {
+    /// D-70. Only the ownership transaction can publish an imported row.
+    pub fn is_import(&self) -> bool {
+        matches!(self, Self::Input { origin, .. } if origin == "import")
+    }
+
     pub fn key(&self) -> Key {
         match self {
             Self::Run { run_key, .. } => Key(Kind::Run, run_key.0),
@@ -337,6 +344,9 @@ pub trait MetaStore {
         expiry: Option<i64>,
         now: i64,
     ) -> Result<Key> {
+        if fact.is_import() {
+            return Err(Error::Corrupt);
+        }
         let blob = b.put(data)?;
         self.insert(b, fact, blob, links, expiry, now)?;
         Ok(fact.key())
@@ -416,8 +426,10 @@ pub fn validate_publication(
 pub fn expired(rows: &BTreeMap<Key, Row>, now: i64) -> BTreeSet<Key> {
     rows.iter()
         .filter_map(|(&k, r)| {
-            (r.expires_at.is_some_and(|end| now >= end) && live_owner(rows, r).is_none())
-                .then_some(k)
+            (r.expires_at
+                .is_some_and(|end| end != i64::MAX && now >= end)
+                && live_owner(rows, r).is_none())
+            .then_some(k)
         })
         .collect()
 }
@@ -425,7 +437,10 @@ pub fn reachable(rows: &BTreeMap<Key, Row>, now: i64) -> BTreeSet<Sha256> {
     let dead = expired(rows, now);
     let mut stack: Vec<_> = rows
         .iter()
-        .filter_map(|(&k, r)| (r.root() || live_owner(rows, r).is_some()).then_some(k))
+        // R-STO-05. Inputs are reusable until expiry, even before any season references them.
+        .filter_map(|(&k, r)| {
+            (r.kind == Kind::Input || r.root() || live_owner(rows, r).is_some()).then_some(k)
+        })
         .collect();
     let mut seen = BTreeSet::new();
     let mut keep = BTreeSet::new();

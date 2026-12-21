@@ -16,6 +16,10 @@ CREATE TABLE results(fact INTEGER PRIMARY KEY REFERENCES facts(id), result_key T
 CREATE TABLE unit_records(fact INTEGER PRIMARY KEY REFERENCES facts(id), table_hash TEXT NOT NULL);
 CREATE TABLE inputs(fact INTEGER PRIMARY KEY REFERENCES facts(id), input_hash TEXT NOT NULL, origin TEXT NOT NULL,
     day TEXT NOT NULL, niche TEXT NOT NULL, split TEXT NOT NULL CHECK(split IN ('train','promotion')));
+CREATE TABLE input_cases(case_id TEXT PRIMARY KEY NOT NULL, input_hash TEXT NOT NULL,
+    split TEXT NOT NULL CHECK(split IN ('train','promotion')));
+CREATE TABLE input_units(unit_id TEXT PRIMARY KEY NOT NULL, tags_hash TEXT NOT NULL,
+    split TEXT NOT NULL CHECK(split IN ('train','promotion')));
 CREATE TABLE calls(fact INTEGER PRIMARY KEY REFERENCES facts(id), call_id TEXT NOT NULL, input_hash TEXT NOT NULL,
     senses_hash TEXT NOT NULL, fossil_id TEXT NOT NULL, output_hash TEXT NOT NULL);
 CREATE TABLE pains(fact INTEGER PRIMARY KEY REFERENCES facts(id), pain_id TEXT NOT NULL, details_hash TEXT NOT NULL,

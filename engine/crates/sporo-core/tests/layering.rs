@@ -120,6 +120,23 @@ fn core_has_only_pure_external_dependencies() {
     check_dependencies(&metadata).unwrap();
     check_plan(&metadata).unwrap();
     check_adapters(&metadata);
+    // AC-M1-29. Only the CLI composes these two adapters for input import.
+    let cli = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "sporo")
+        .unwrap();
+    for name in ["sporo-store-sqlite", "sporo-store-fs"] {
+        assert!(
+            cli["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|dep| dep["name"] == name && dep["kind"].is_null() && dep["source"].is_null()),
+            "missing {name}"
+        );
+    }
     let habitat = metadata["packages"]
         .as_array()
         .unwrap()

@@ -1,29 +1,6 @@
 use serde_json::Value;
-use sporo_habitat::{Case, Habitat, decode};
+use sporo_habitat::{Habitat, decode};
 use std::path::Path;
-
-fn fixtures(root: &Path, path: &Path) -> Result<Vec<Case>, String> {
-    if sporo_habitat::is_promotion(root, path).map_err(|e| format!("SP0004 {e}"))? {
-        return Err("SP0050 promotion inputs refused".into());
-    }
-    let bytes = super::read(path)?;
-    let mut cases = Vec::new();
-    for (i, line) in bytes.split(|&b| b == b'\n').enumerate() {
-        if line.iter().all(u8::is_ascii_whitespace) {
-            continue;
-        }
-        let loc = format!("{}:{}: SP0050", path.display(), i + 1);
-        let mut data = decode(line).map_err(|e| format!("{loc} {e}"))?;
-        let case = data["case"].as_str().unwrap_or("missing case").to_owned();
-        if let Some(split) = data.as_object_mut().and_then(|row| row.remove("split"))
-            && split != "train"
-        {
-            return Err(format!("{loc} {case} refused split {split}"));
-        }
-        cases.push(serde_json::from_value(data).map_err(|e| format!("{loc} {case} {e}"))?);
-    }
-    Ok(cases)
-}
 
 fn finite(value: &toml::Value) -> bool {
     match value {
@@ -36,12 +13,15 @@ fn finite(value: &toml::Value) -> bool {
 
 pub fn check(
     root: &Path,
-    path: &Path,
+    path: Option<&Path>,
     manifest: &sporo_plan::Manifest,
     baseline: &[u8],
     plan: &[u8],
 ) -> Result<(), String> {
-    let cases = fixtures(root, path)?;
+    let cases = match path {
+        Some(path) => super::inputs::fixtures(root, path)?,
+        None => super::inputs::train(root)?,
+    };
     let case = &cases.first().ok_or("SP0050 empty cases file")?.case;
     let habitat = Habitat::read(&root.join("habitats"), manifest.data())
         .map_err(|e| format!("{e} case {case}"))?;

@@ -1,0 +1,127 @@
+//! One JSONL wire format for imported inputs and habitat fixtures (R-M1-03, D-70).
+use sporo_core::store::{Error, Split};
+use sporo_habitat::{Case, decode};
+use sporo_store_fs::Folder;
+use sporo_store_sqlite::{
+    Sqlite,
+    inputs::{ImportError, InputBatch, InputRow},
+};
+use std::path::Path;
+
+fn train_case(line: &[u8], loc: &str) -> Result<Case, String> {
+    let invalid = |e| format!("{loc} SP0050 {e}");
+    let mut data = decode(line).map_err(|e| invalid(e.to_string()))?;
+    let (case, split) = Case::parse_row(&mut data).map_err(invalid)?;
+    if let Some(split) = split
+        && split != "train"
+    {
+        return Err(invalid(format!("{} refused split {split}", case.case)));
+    }
+    Ok(case)
+}
+
+fn rows(bytes: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
+    bytes
+        .split(|&b| b == b'\n')
+        .enumerate()
+        .filter(|(_, line)| !line.iter().all(u8::is_ascii_whitespace))
+        .map(|(i, line)| (i + 1, line))
+}
+
+fn guard_train(root: &Path, path: &Path) -> Result<(), String> {
+    if let Some(source) =
+        sporo_habitat::protected_path(root, path).map_err(|e| format!("SP0004 {e}"))?
+    {
+        return Err(format!("SP0050 {source} inputs refused"));
+    }
+    Ok(())
+}
+
+pub fn fixtures(root: &Path, path: &Path) -> Result<Vec<Case>, String> {
+    guard_train(root, path)?;
+    let db = root.join(".sporo/store.sqlite");
+    let store = db
+        .try_exists()
+        .map_err(|e| format!("SP0004 {e}"))?
+        .then(|| Sqlite::open(db))
+        .transpose()
+        .map_err(store_error)?;
+    rows(&super::read(path)?)
+        .map(|(n, line)| {
+            let loc = format!("{}:{n}:", path.display());
+            let case = train_case(line, &loc)?;
+            if let Some(store) = &store {
+                if store.promotion_case(&case.case).map_err(store_error)? {
+                    return Err(format!("{loc} SP0050 promotion case {} refused", case.case));
+                }
+                for unit in &case.units {
+                    if store.promotion_unit(&unit.id).map_err(store_error)? {
+                        return Err(format!("{loc} SP0050 promotion unit {} refused", unit.id));
+                    }
+                }
+            }
+            Ok(case)
+        })
+        .collect()
+}
+
+fn store_error(e: Error) -> String {
+    format!(".sporo:1: SP0004 {e:?}")
+}
+
+pub fn import(root: &Path, path: &Path, split: Split) -> Result<(), String> {
+    let name = path.display();
+    if split == Split::Train {
+        guard_train(root, path)?;
+    }
+    let diagnostic = |e| match e {
+        ImportError::Invalid(n, reason) => format!("{name}:{n}: SP0050 {reason}"),
+        ImportError::RowSplit(n, id, value) => {
+            format!("{name}:{n}: SP0057 {id} refused split {value}")
+        }
+        ImportError::Changed(n, id) => format!("{name}:{n}: SP0054 {id} changed case"),
+        ImportError::CaseSplit(n, id) => {
+            format!("{name}:{n}: SP0055 {id} case belongs to the other split")
+        }
+        ImportError::UnitSplit(n, id) => {
+            format!("{name}:{n}: SP0056 {id} unit belongs to the other split")
+        }
+        ImportError::UnitTags(n, id) => format!("{name}:{n}: SP0058 {id} unit tags changed"),
+        ImportError::Store(e) => store_error(e),
+    };
+    let mut cases = InputBatch::new(split);
+    let mut count = 0;
+    for (n, line) in rows(&super::read(path)?) {
+        cases
+            .add(InputRow::new(n, line).map_err(diagnostic)?)
+            .map_err(diagnostic)?;
+        count += 1;
+    }
+    let dir = root.join(".sporo");
+    let mut blobs = Folder::open(dir.join("blobs")).map_err(store_error)?;
+    let mut store = Sqlite::open(dir.join("store.sqlite")).map_err(store_error)?;
+    let imported = store
+        .import_inputs(&mut blobs, &cases)
+        .map_err(diagnostic)?;
+    println!("imported {imported}, already present {}", count - imported);
+    Ok(())
+}
+
+pub fn train(root: &Path) -> Result<Vec<Case>, String> {
+    let dir = root.join(".sporo");
+    let path = dir.join("store.sqlite");
+    let empty = || format!("sporo:1: SP0049 {}", sporo_plan::HELP[48].1);
+    if !path.is_file() {
+        return Err(empty());
+    }
+    let store = Sqlite::open(&path).map_err(store_error)?;
+    let blobs = Folder::open(dir.join("blobs")).map_err(store_error)?;
+    let rows = store.train_inputs(&blobs).map_err(store_error)?;
+    if rows.is_empty() {
+        return Err(empty());
+    }
+    rows.iter()
+        .enumerate()
+        .map(|(i, line)| train_case(line, &format!("{}:{}:", path.display(), i + 1)))
+        .collect()
+}
