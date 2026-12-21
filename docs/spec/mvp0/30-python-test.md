@@ -190,7 +190,7 @@ are fixed in `judge.py`, not in the setup file, and are written to the log and t
 choice the test makes comes from a stream made from the project seed (R-DET-02). A promotion set is tested once in its
 life: a second test of the same set is refused unless it is the same run again (R-M0-17).
 
-**R-M0-08** `MVP0` **Step 8, fossil.** On a pass, write `fossils/<name>.toml`: genes, scores, baseline scores, the
+**R-M0-08** `MVP0` **Step 8, fossil.** On a pass, write `fossils/<name>.toml`: the format version `format = 1` as the first key (RFC 0001), genes, scores, baseline scores, the
 promotion test's result and settings, project seed, the season count, the season number and season seed of the
 winner's birth, the niche it was born in, parents, the SHA-256 of the setup file, of the baseline file, of the card
 list and of each input set (R-DET-01), and the versions of `sporo0` and its libraries. The file is written in a fixed
@@ -290,7 +290,7 @@ and MVP 0 ends with a "no" (D-35). Tests use small fixture sets and their own lo
 | **AC-M0-09** | 5 | Changing one niche's stream does not change another niche's children. |
 | **AC-M0-10** | 6 | Fast mode ends a short run with a best train score strictly better than the baseline's; the test states its seed and season count (R-QA-04). |
 | **AC-M0-11** | 7 | A known-better candidate passes; the baseline against itself fails; a gain under the minimum fails. |
-| **AC-M0-12** | 8 | A fossil written then read is equal; a fossil replays to the same scores from its genes and the inputs its hashes name; a changed input file is refused; the file holds no date, time, host name or path. |
+| **AC-M0-12** | 8 | A fossil written then read is equal; a fossil replays to the same scores from its genes and the inputs its hashes name; a changed input file is refused; a fossil with a missing or unknown `format` is refused, naming it; the file holds no date, time, host name or path. |
 | **AC-M0-13** | 9 | `why` and `diff` give the expected output on two fixture fossils. |
 | **AC-M0-14** | exit | A fossil from `sporo0 run` beats the published card values on the promotion set with the paired test, and a second run with the same seed makes the same fossil, byte for byte. If the test fails, the exit is the recorded "no" of R-M0-17: the same log row from a second run with the same seed, and no fossil. |
 | **AC-M0-15** | 2 | No deck, pairing or match seed appears in both `data/train/` and `data/promotion/`. |
