@@ -1,6 +1,30 @@
-"""Step 1, fixed decks in draw order for the simulator and parity checks (R-M0-03)."""
+"""Fixed decks for the simulator and parity checks (R-M0-03) and promotion access checks (INV-2)."""
+
+import os
+from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture
+def forbid_open(monkeypatch):
+    """Watch both path-based reads and the guarded descriptor open (AC-M0-05)."""
+
+    def forbid(protected):
+        root = protected.resolve()
+
+        def guard(original):
+            def checked(path, *args, **kwargs):
+                if Path(path).resolve().is_relative_to(root):
+                    pytest.fail(f"unexpected promotion access: {path}")
+                return original(path, *args, **kwargs)
+
+            return checked
+
+        monkeypatch.setattr(Path, "open", guard(Path.open))
+        monkeypatch.setattr(os, "open", guard(os.open))
+
+    return forbid
 
 
 @pytest.fixture

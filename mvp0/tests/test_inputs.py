@@ -12,7 +12,7 @@ import pytest
 
 from sporo0.config import load_setup
 from sporo0.generate import generate
-from sporo0.inputs import load_train
+from sporo0.inputs import TRAIN_SET_HASH, hash_inputs, load_train
 from sporo0.promotion import load_promotion
 from sporo0.sim import play_style
 
@@ -24,6 +24,7 @@ def files(directory):
 
 
 def test_ac_m0_04_regenerate(tmp_path):
+    """AC-M0-04: regeneration reproduces the committed files and the pinned seed-1 identity."""
     for seed in ("11", "29"):
         directory = tmp_path / seed
         directory.mkdir()
@@ -36,6 +37,7 @@ def test_ac_m0_04_regenerate(tmp_path):
         )
         for name in ("train", "promotion"):
             assert files(directory / "data" / name) == files(DATA / name)
+        assert hash_inputs(files(directory / "data/train")) == TRAIN_SET_HASH
 
 
 def test_changed_seed():
@@ -77,6 +79,8 @@ def test_ac_m0_05_train_refuses_promotion(tmp_path):
 
 
 def test_ac_m0_15_disjoint_inputs():
+    """AC-M0-15: committed sets are disjoint. test_ac_m0_15_spliced_train covers deck and match_seed at load time."""
+
     def identity(inputs):
         decks = [d.cards for d in inputs.decks]
         return (

@@ -7,10 +7,11 @@ from hashlib import sha256
 from itertools import combinations
 from pathlib import Path
 
-from .config import train_safe_path
+from .config import read_guarded_bytes, train_safe_path
 from .sim import play_style
 
 STYLES = ("combo", "fast", "slow")
+TRAIN_SET_HASH = "21b33519677bd62737bbdc6b2be589ec8b49acc840129373d434e337548ff20a"
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,15 @@ def parse_inputs(raw: tuple[bytes, bytes], name: str, excluded: Inputs | None = 
 
 def load_train(path: Path) -> Inputs:
     directory = train_safe_path(path)
-    decks = train_safe_path(directory / "decks.toml").read_bytes()
-    pairs = train_safe_path(directory / "pairings.toml").read_bytes()
-    return parse_inputs((decks, pairs), "train")
+    raw = (
+        read_guarded_bytes(train_safe_path(directory / "decks.toml")),
+        read_guarded_bytes(train_safe_path(directory / "pairings.toml")),
+    )
+    digest = hash_inputs(raw)
+    try:
+        inputs = parse_inputs(raw, "train")
+        if digest != TRAIN_SET_HASH:
+            raise ValueError("does not match seed 1")
+    except ValueError as error:
+        raise ValueError(f"train set {digest}: {error}. Regenerate with uv run sporo0 inputs") from error
+    return inputs
