@@ -1,10 +1,13 @@
 """Format 1 canonical bytes, refusal and immutable publication (D-53, AC-M0-12, AC-M0-22)."""
 
 import errno
+import fcntl
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from threading import Event
 
 import pytest
 import tomli_w
@@ -249,6 +252,42 @@ def test_fossil_immutable(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match=path.name):
         fossil.publish(other)
     assert path.read_bytes() == GOLDEN.read_bytes() and list(path.parent.iterdir()) == [path]
+
+
+def test_fossil_concurrent_publish(tmp_path, monkeypatch):
+    """AC-M0-22: an identical publisher waits for temporary link cleanup before comparing bytes."""
+    monkeypatch.chdir(tmp_path)
+    record = fossil.read(GOLDEN)
+    linked, competing, resume = Event(), Event(), Event()
+    link, lock = Path.hardlink_to, fcntl.flock
+
+    def pause(destination, source):
+        link(destination, source)
+        assert destination.stat().st_nlink == 2
+        linked.set()
+        assert resume.wait(10)
+
+    def observe(fd, operation):
+        if linked.is_set():
+            competing.set()
+        return lock(fd, operation)
+
+    monkeypatch.setattr(Path, "hardlink_to", pause)
+    monkeypatch.setattr(fcntl, "flock", observe)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(fossil.publish, record)
+        try:
+            assert linked.wait(5)
+            second = pool.submit(fossil.publish, record)
+            # Without serialization the second call finishes while both names still exist.
+            second.add_done_callback(lambda future: competing.set())
+            assert competing.wait(5)
+        finally:
+            resume.set()
+        path = first.result()
+        assert second.result() == path
+    assert path.read_bytes() == GOLDEN.read_bytes()
+    assert path.stat().st_nlink == 1 and list(path.parent.iterdir()) == [path]
 
 
 @pytest.mark.parametrize("conflict", [False, True])

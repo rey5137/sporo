@@ -12,7 +12,7 @@ import pytest
 
 from sporo0.config import load_setup
 from sporo0.generate import generate
-from sporo0.inputs import TRAIN_SET_HASH, hash_inputs, load_train
+from sporo0.inputs import TRAIN_SET_HASH, hash_inputs, load_train, parse_inputs
 from sporo0.promotion import load_promotion
 from sporo0.sim import play_style
 
@@ -65,7 +65,10 @@ def test_float_indices(tmp_path, field):
     text = path.read_text()
     assert line in text
     path.write_text(text.replace(line, line + ".0", 1))
+    raw = files(directory)
     with pytest.raises(ValueError, match="invalid input records"):
+        parse_inputs(raw, "train")
+    with pytest.raises(ValueError, match=rf"{hash_inputs(raw)}.*uv run sporo0 inputs"):
         load_train(directory)
 
 
@@ -118,11 +121,29 @@ def test_schedule_and_styles(loader, name, n, k, total, count):
     assert inputs.set_hash == digest.hexdigest()
 
 
-@pytest.mark.parametrize("problem", ["blank", "header", "style", "deck", "seed", "seat", "order"])
-def test_invalid_inputs(tmp_path, problem):
+@pytest.mark.parametrize(
+    ("problem", "diagnostic"),
+    [
+        ("blank", "noncanonical inputs or wrong header"),
+        ("header", "noncanonical inputs or wrong header"),
+        ("order", "noncanonical inputs or wrong header"),
+        ("count", "wrong deck count"),
+        ("style", "invalid deck id or style"),
+        ("id", "invalid deck id or style"),
+        ("cards", "expected 30 published ids"),
+        ("deck", "unsorted or duplicate deck"),
+        ("seed", "invalid pairing or duplicate seed"),
+        ("seat", "invalid pairing or duplicate seed"),
+        ("missing", "longer than argument"),
+        ("encoding", "invalid input records"),
+        ("toml", "invalid input records"),
+    ],
+)
+def test_invalid_inputs(tmp_path, problem, diagnostic):
+    """AC-M0-15: parser diagnostics remain specific, but the loader checks the set hash first."""
     directory = copytree(DATA / "train", tmp_path / "train")
-    deck = problem in ("blank", "style", "deck", "order")
-    path = directory / ("decks.toml" if deck else "pairings.toml")
+    pairing = problem in ("header", "seed", "seat", "missing")
+    path = directory / ("pairings.toml" if pairing else "decks.toml")
     lines = path.read_text().splitlines()
     if problem == "blank":
         lines.append("")
@@ -130,16 +151,30 @@ def test_invalid_inputs(tmp_path, problem):
         lines[2] = 'set_seed = "2"'
     elif problem == "style":
         lines[6] = 'style = "fast"'
+    elif problem == "id":
+        lines[5] = "id = 1"
+    elif problem == "cards":
+        lines[7] = "cards = [0]"
+    elif problem == "count":
+        del lines[-5:]
     elif problem == "deck":
         lines[12] = lines[7]
     elif problem == "seed":
         lines[14] = lines[8]
     elif problem == "seat":
         lines[7] = "first = 1"
-    else:
+    elif problem == "missing":
+        del lines[-6:]
+    elif problem == "order":
         lines[6], lines[7] = lines[7], lines[6]
-    path.write_text("\n".join(lines) + "\n")
-    with pytest.raises(ValueError):
+    if problem in ("encoding", "toml"):
+        path.write_bytes(b"\xff" if problem == "encoding" else b"[")
+    else:
+        path.write_text("\n".join(lines) + "\n")
+    raw = files(directory)
+    with pytest.raises(ValueError, match=diagnostic):
+        parse_inputs(raw, "train")
+    with pytest.raises(ValueError, match=rf"{hash_inputs(raw)}.*does not match seed 1.*uv run sporo0 inputs"):
         load_train(directory)
 
 
