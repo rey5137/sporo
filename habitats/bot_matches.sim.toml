@@ -1,0 +1,38 @@
+# habitats/bot_matches.sim.toml
+format = 1                      # R-IFC-09: unknown format refused by name
+name = "bot_matches"            # must equal the file stem
+version = "1"                   # owner's version string, enters SimId
+protocol = 1                    # the protocol version this habitat speaks
+command = ["python3", "-I", "{dir}/locm/run.py"]
+
+[simulator]                     # hashed into SimId
+files = ["locm/run.py", "../mvp0/sporo0/__init__.py", "../mvp0/sporo0/sim.py",
+         "../mvp0/sporo0/streams.py", "../mvp0/sporo0/locm/__init__.py",
+         "../mvp0/sporo0/locm/cardlist.txt"]
+
+[judging]                       # summarize, measures, checks: hashed into MeasureId
+files = ["locm/measures.py"]
+
+[units]
+tags = { play_style = ["combo", "fast", "slow"] }
+
+[[measures]]
+name = "distance_from_50pct_win_rate"
+kind = "records"
+scope = "niche"                 # default; a setup line may override
+[[measures]]
+name = "decks_played"
+kind = "records"
+scope = "all"
+[[measures]]
+name = "changes_from_current_cards"
+kind = "output"
+
+[[checks]]
+name = "cards_changed_at_most"
+params = { value = "int" }
+
+[timeouts]                      # never hashed into SimId; D-61
+start_ms = 30000
+case_ms = 10000
+call_ms = 60000

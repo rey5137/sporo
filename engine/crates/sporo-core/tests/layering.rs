@@ -9,7 +9,7 @@ use std::{
     process::Command,
 };
 
-const PURE_CRATES: &[&str] = &["sporo-core"];
+const PURE_CRATES: &[&str] = &["sporo-core", "sporo-plan"];
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const TRANSITIVE: &[&str] = &[
     "block-buffer",
@@ -115,7 +115,83 @@ fn core_has_only_pure_external_dependencies() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    check_dependencies(&serde_json::from_slice(&result.stdout).unwrap()).unwrap();
+
+    let mut metadata: Value = serde_json::from_slice(&result.stdout).unwrap();
+    check_dependencies(&metadata).unwrap();
+    check_plan(&metadata).unwrap();
+    let plan = metadata["packages"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|p| p["name"] == "sporo-plan")
+        .unwrap();
+    plan["dependencies"].as_array_mut().unwrap().push(
+        serde_json::json!({"name":"sporo-core","rename":"other","optional":true,"path":"../other"}),
+    );
+    assert_eq!(
+        check_plan(&metadata).unwrap_err(),
+        "L-3: prohibited dependency sporo-core"
+    );
+}
+fn check_plan(metadata: &Value) -> Result<(), String> {
+    let packages = metadata["packages"].as_array().unwrap();
+    let workspace = metadata["workspace_members"].as_array().unwrap();
+    let member = |name: &str| {
+        packages
+            .iter()
+            .find(|p| p["name"] == name && workspace.contains(&p["id"]))
+            .unwrap()
+    };
+    let plan = member("sporo-plan");
+    let core = member("sporo-core");
+    let pure = ["toml", "serde", "serde_json"];
+    for dep in plan["dependencies"].as_array().unwrap() {
+        let name = dep["name"].as_str().unwrap();
+        if !(name == "sporo-core"
+            && dep["source"].is_null()
+            && dep["path"].as_str().map(Path::new)
+                == Path::new(core["manifest_path"].as_str().unwrap()).parent()
+            || pure.contains(&name) && dep["source"] == REGISTRY)
+        {
+            return Err(format!("L-3: prohibited dependency {name}"));
+        }
+    }
+    let nodes = metadata["resolve"]["nodes"].as_array().unwrap();
+    let mut stack = vec![&plan["id"]];
+    let mut visited = BTreeSet::new();
+    while let Some(id) = stack.pop() {
+        if !visited.insert(id.as_str().unwrap()) {
+            continue;
+        }
+        let node = nodes.iter().find(|n| n["id"] == *id).unwrap();
+        for dep in node["deps"].as_array().unwrap() {
+            let target = &dep["pkg"];
+            if *target == core["id"] && *id == plan["id"] {
+                continue;
+            }
+            let pkg = packages.iter().find(|p| p["id"] == *target).unwrap();
+            let name = pkg["name"].as_str().unwrap();
+            let transitive = [
+                "toml_datetime",
+                "toml_parser",
+                "toml_writer",
+                "winnow",
+                "serde_spanned",
+                "indexmap",
+                "equivalent",
+                "hashbrown",
+            ];
+            if pkg["source"] != REGISTRY
+                || !(pure.contains(&name)
+                    || TRANSITIVE.contains(&name)
+                    || transitive.contains(&name))
+            {
+                return Err(format!("L-3: prohibited package {name}"));
+            }
+            stack.push(target);
+        }
+    }
+    Ok(())
 }
 
 /// AC-M1-03 L-1. A local crate cannot take an allowlisted name.
@@ -593,5 +669,18 @@ fn source_exclusions_are_project_relative() {
         "sdk/python/sporo_sim/.venv",
     ] {
         assert!(!generated_directory(Path::new(path)), "{path}");
+    }
+}
+
+/// AC-M1-11. Compare data files without importing legacy code.
+#[test]
+fn unchanged_examples() {
+    let root = crate_dir().ancestors().nth(3).unwrap();
+    for name in ["cardgame.toml", "baseline_cards.toml"] {
+        let path = Path::new("examples").join(name);
+        assert_eq!(
+            fs::read(root.join(&path)).unwrap(),
+            fs::read(root.join(LEGACY_DIR).join(path)).unwrap()
+        );
     }
 }

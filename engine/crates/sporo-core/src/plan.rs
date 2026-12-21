@@ -1,0 +1,280 @@
+//! Versioned canonical plan (R-LANG-07, R-IFC-09).
+use crate::{
+    hash::{Field, PlanHash, Sha256, hash_tuple},
+    json::{Json, canonical_json, parse},
+};
+#[derive(Debug, PartialEq, Clone)]
+pub struct Plan(Vec<u8>, Compiled);
+#[derive(Debug, PartialEq)]
+pub enum PlanError {
+    Invalid,
+    UnknownFormat(String),
+}
+impl Plan {
+    pub fn read(bytes: &[u8]) -> Result<Self, PlanError> {
+        let value = parse(bytes).map_err(|_| PlanError::Invalid)?;
+        let Json::Object(ref fields) = value else {
+            return Err(PlanError::Invalid);
+        };
+        let format = fields.get("format").ok_or(PlanError::Invalid)?;
+        if format != &Json::Number(1.) {
+            return Err(PlanError::UnknownFormat(format!("plan format {format:?}")));
+        }
+        for key in ["manifest_hash", "baseline_hash"] {
+            if !matches!(fields.get(key),Some(Json::String(s)) if s.len()==64 && s.bytes().all(|b| b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()))
+            {
+                return Err(PlanError::Invalid);
+            }
+        }
+        // Serde also accepts positional structs. The wire format only uses objects.
+        for section in [
+            "habitat", "seed", "thrive", "breed", "run", "fossil", "niches",
+        ] {
+            let Some(Json::Object(table)) = fields.get(section) else {
+                return Err(PlanError::Invalid);
+            };
+            for key in ["genes", "must", "less", "more"] {
+                if let Some(Json::Array(rows)) = table.get(key)
+                    && rows.iter().any(|row| !matches!(row, Json::Object(_)))
+                {
+                    return Err(PlanError::Invalid);
+                }
+            }
+        }
+        let canonical = canonical_json(&value).map_err(|_| PlanError::Invalid)?;
+        let typed: Compiled = serde_json::from_slice(&canonical).map_err(|_| PlanError::Invalid)?;
+        if !typed.valid() {
+            return Err(PlanError::Invalid);
+        }
+        Ok(Self(canonical, typed))
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+    pub fn plan_hash(&self) -> PlanHash {
+        PlanHash(
+            hash_tuple(
+                "sporo/plan/v1",
+                &[Field::Hash(Sha256::digest(self.bytes()))],
+            )
+            .expect("constant tag and fixed digest"),
+        )
+    }
+}
+
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Compiled {
+    format: u8,
+    manifest_hash: String,
+    baseline_hash: String,
+    habitat: Habitat,
+    seed: Seed,
+    thrive: Thrive,
+    breed: Breed,
+    niches: Niches,
+    run: Run,
+    fossil: Fossil,
+}
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Habitat {
+    name: String,
+    input: String,
+    simulate: String,
+    cases_per_season: Integer,
+}
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Seed {
+    name: String,
+    genes: Vec<Gene>,
+}
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Gene {
+    name: String,
+    each: String,
+    min: Integer,
+    max: Integer,
+}
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Thrive {
+    must: Vec<Gate>,
+    less: Vec<Score>,
+    more: Vec<Score>,
+    population: u64,
+}
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Score {
+    measure: String,
+    kind: String,
+    #[serde(deserialize_with = "Nullable::deserialize")]
+    scope: Scope,
+    #[serde(default, deserialize_with = "present")]
+    tag: Option<String>,
+    weight: f64,
+    #[serde(default, deserialize_with = "present")]
+    scale: Option<f64>,
+}
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Threshold {
+    measure: String,
+    kind: String,
+    scope: String,
+    #[serde(default, deserialize_with = "present")]
+    at_least: Option<f64>,
+    #[serde(default, deserialize_with = "present")]
+    at_most: Option<f64>,
+}
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Breed {
+    parents_top_pct: u8,
+    mutate_pct: u8,
+    mix_from_parents: u8,
+}
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Niches {
+    #[serde(deserialize_with = "Nullable::deserialize")]
+    by: Nullable,
+    values: Vec<String>,
+}
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Run {
+    project_seed: String,
+    seasons: u64,
+    mode: String,
+}
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fossil {
+    every: String,
+}
+
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(untagged)]
+enum Integer {
+    Small(i64),
+    Large(String),
+}
+impl Integer {
+    fn get(&self) -> Option<i64> {
+        match self {
+            Self::Small(n) => (n.unsigned_abs() < 1 << 53).then_some(*n),
+            Self::Large(s) => s
+                .parse::<i64>()
+                .ok()
+                .filter(|n| n.unsigned_abs() >= 1 << 53 && n.to_string() == *s),
+        }
+    }
+}
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(untagged)]
+enum Nullable {
+    Text(String),
+    Null(()),
+}
+type Scope = Nullable;
+#[derive(Debug, PartialEq, Clone, Deserialize)]
+#[serde(untagged)]
+enum Gate {
+    Bound(Threshold),
+    Check(BTreeMap<String, serde_json::Value>),
+}
+impl Compiled {
+    fn valid(&self) -> bool {
+        let h = &self.habitat;
+        let t = &self.thrive;
+        let mut genes = BTreeSet::new();
+        let tag = match &self.niches.by {
+            Nullable::Null(()) => None,
+            Nullable::Text(s) => Some(s),
+        };
+        let values = &self.niches.values;
+        let b = &self.breed;
+        h.cases_per_season.get().is_some_and(|n| n > 0)
+            && h.name.len() <= 255
+            && h.input.len() <= 255
+            && self.seed.name.len() <= 255
+            && h.simulate.len() <= 64
+            && h.simulate.starts_with(|c: char| c.is_ascii_lowercase())
+            && h.simulate
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            && self
+                .run
+                .project_seed
+                .parse::<u64>()
+                .is_ok_and(|n| n.to_string() == self.run.project_seed)
+            && (1..=1 << 32).contains(&self.run.seasons)
+            && self.run.mode == "fast"
+            && self.fossil.every == "patch"
+            && (1..=100).contains(&b.parents_top_pct)
+            && b.mutate_pct <= 100
+            && b.mix_from_parents == 2
+            && !self.seed.genes.is_empty()
+            && self.seed.genes.iter().all(|g| {
+                g.each.len() <= 255
+                    && g.name.len() <= 255
+                    && genes.insert(&g.name)
+                    && matches!((g.min.get(),g.max.get()),(Some(a),Some(b)) if a<b)
+            })
+            && tag.is_none() == values.is_empty()
+            && tag.is_none_or(|s| s.len() <= 255)
+            && values.windows(2).all(|w| w[0] < w[1])
+            && values.iter().all(|v| !v.is_empty() && v.len() <= 255)
+            && (3..=1 << 32).contains(&t.population)
+            && !(t.less.is_empty() && t.more.is_empty())
+            && t.less.iter().chain(&t.more).all(|s| {
+                !s.measure.is_empty()
+                    && s.measure.len() <= 255
+                    && s.weight > 0.
+                    && s.scale.is_none_or(|x| x > 0.)
+                    && match (&s.scope, s.kind.as_str()) {
+                        (Scope::Null(()), "output") => s.tag.is_none(),
+                        (Scope::Text(v), "records") if v == "all" => s.tag.is_none(),
+                        (Scope::Text(v), "records") if v == "niche" => {
+                            tag.is_some() && s.tag.as_ref() == tag
+                        }
+                        _ => false,
+                    }
+            })
+            && t.must.iter().all(|g| match g {
+                Gate::Bound(x) => {
+                    !x.measure.is_empty()
+                        && x.measure.len() <= 255
+                        && matches!(x.kind.as_str(), "output" | "records")
+                        && x.scope == "all"
+                        && x.at_least.is_some() != x.at_most.is_some()
+                }
+                Gate::Check(m) => {
+                    m.get("check")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|v| !v.is_empty() && v.len() <= 255)
+                        && m.keys().all(|k| k.len() <= 255)
+                        && !m.contains_key("measure")
+                        && m.values().all(|v| {
+                            v.is_string()
+                                || v.is_boolean()
+                                || v.as_f64()
+                                    .is_some_and(|x| !(9007199254740992.0..1e21).contains(&x.abs()))
+                        })
+                }
+            })
+    }
+}
+
+// Optional fields can be omitted. An explicit null is not a typed value.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}

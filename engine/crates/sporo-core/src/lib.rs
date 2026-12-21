@@ -4,4 +4,5 @@ pub mod decimal;
 pub mod genome;
 pub mod hash;
 pub mod json;
+pub mod plan;
 pub mod streams;

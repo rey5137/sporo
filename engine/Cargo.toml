@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/sporo-core"]
+members = ["crates/sporo-core", "crates/sporo-plan", "crates/sporo"]
 resolver = "3"
 
 [workspace.package]

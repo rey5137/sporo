@@ -1,0 +1,783 @@
+//! Stable diagnostics for the compiler and CLI.
+use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde_json::{Value, json};
+use sporo_core::{hash::Sha256, plan::Plan};
+use std::collections::{BTreeMap, BTreeSet};
+use toml::Spanned;
+
+/// Stable public codes, in numeric order. Never renumber existing entries.
+pub const HELP: [(&str, &str); 48] = [
+    ("SP0001", "Use valid TOML syntax."),
+    ("SP0002", "Remove the unknown key or correct its spelling."),
+    ("SP0003", "Use format = 1 in sporo-project.toml."),
+    (
+        "SP0004",
+        "Check that the requested file exists and is readable.",
+    ),
+    (
+        "SP0005",
+        "Use sporo plan check FILE, sporo plan show FILE or sporo explain CODE.",
+    ),
+    ("SP0006", "Use a UTF-8 setup path."),
+    (
+        "SP0007",
+        "Put sporo-project.toml above the resolved setup file.",
+    ),
+    ("SP0008", "Save the document as UTF-8."),
+    ("SP0009", "Set simulator protocol to 1."),
+    ("SP0010", "Use simulator manifest format 1."),
+    ("SP0011", "Use the declared value type for this field."),
+    ("SP0012", "Supply the required field in its parent table."),
+    (
+        "SP0013",
+        "Match the manifest name to its lowercase file stem.",
+    ),
+    ("SP0014", "Supply a nonempty array of command strings."),
+    (
+        "SP0015",
+        "Use relative file paths with only leading parent segments.",
+    ),
+    ("SP0016", "List a file only once per section."),
+    ("SP0017", "Specify a positive timeout in milliseconds."),
+    ("SP0018", "Limit names to 255 UTF-8 bytes."),
+    ("SP0019", "Declare distinct nonempty strings for each tag."),
+    (
+        "SP0020",
+        "Rename the parameter. check and measure select gates.",
+    ),
+    ("SP0021", "Declare int, float, string or bool parameters."),
+    ("SP0022", "Remove scope from the output measure."),
+    ("SP0023", "Declare all or niche for a records measure."),
+    ("SP0024", "Choose records or output as the measure kind."),
+    ("SP0025", "Give each declaration a nonempty name."),
+    ("SP0026", "Declare each name once per category."),
+    (
+        "SP0027",
+        "Start with a lowercase letter and use up to 64 lowercase letters, digits or underscores.",
+    ),
+    ("SP0028", "Set cases_per_season in habitat."),
+    ("SP0029", "Remove one of the two season count aliases."),
+    (
+        "SP0030",
+        "Choose a value inside the allowed range for this field.",
+    ),
+    ("SP0031", "Use fast mode and patch fossil frequency."),
+    ("SP0032", "Give each gene a distinct name."),
+    ("SP0033", "Set the minimum below the maximum."),
+    ("SP0034", "Supply at least one gene."),
+    ("SP0035", "Declare a scoring measure under less or more."),
+    (
+        "SP0036",
+        "Use an unsigned 64-bit seed. Quote decimal values above i64 maximum.",
+    ),
+    (
+        "SP0037",
+        "Compile with the manifest selected by habitat.simulate.",
+    ),
+    ("SP0038", "Choose a tag declared in units.tags."),
+    ("SP0039", "Use a check declared by the simulator."),
+    ("SP0040", "Provide all parameters declared by the check."),
+    (
+        "SP0041",
+        "Match the parameter type in the check declaration.",
+    ),
+    ("SP0042", "Remove the undeclared check parameter."),
+    ("SP0043", "Select a declared measure."),
+    ("SP0044", "Supply exactly one of at_least or at_most."),
+    ("SP0045", "Use a positive weight or scale."),
+    (
+        "SP0046",
+        "Use all or declare niches before selecting niche scope.",
+    ),
+    (
+        "SP0047",
+        "Use finite numbers. Dates and times are unsupported.",
+    ),
+    (
+        "SP0048",
+        "Remove the NUL character from the command argument.",
+    ),
+];
+#[derive(Debug)]
+pub struct Error {
+    pub line: usize,
+    pub code: &'static str,
+    pub message: String,
+}
+type Result<T> = std::result::Result<T, Error>;
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+enum Part {
+    Key(String),
+    Index(usize),
+}
+type Location = Vec<Part>;
+struct Node {
+    value: Value,
+    offsets: BTreeMap<Location, usize>,
+}
+struct Reader;
+impl<'de> Deserialize<'de> for Node {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        d.deserialize_any(Reader)
+    }
+}
+impl Node {
+    fn scalar(value: Value) -> Self {
+        Self {
+            value,
+            offsets: BTreeMap::new(),
+        }
+    }
+    fn add(&mut self, key: String, offset: usize, node: Node) {
+        let part = match self.value.as_array() {
+            Some(a) => Part::Index(a.len()),
+            None => Part::Key(key.clone()),
+        };
+        self.offsets.insert(vec![part.clone()], offset);
+        for (k, v) in node.offsets {
+            self.offsets
+                .insert(std::iter::once(part.clone()).chain(k).collect(), v);
+        }
+        if let Some(a) = self.value.as_array_mut() {
+            a.push(node.value)
+        } else {
+            self.value[key] = node.value
+        }
+    }
+}
+impl<'de> Visitor<'de> for Reader {
+    type Value = Node;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("setup value")
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Node, E> {
+        Ok(Node::scalar(json!(v)))
+    }
+    fn visit_bool<E: de::Error>(self, v: bool) -> std::result::Result<Node, E> {
+        Ok(Node::scalar(json!(v)))
+    }
+    fn visit_i64<E: de::Error>(self, v: i64) -> std::result::Result<Node, E> {
+        Ok(Node::scalar(json!(v)))
+    }
+    fn visit_u64<E: de::Error>(self, v: u64) -> std::result::Result<Node, E> {
+        Ok(Node::scalar(json!(v)))
+    }
+    fn visit_f64<E: de::Error>(self, v: f64) -> std::result::Result<Node, E> {
+        if !v.is_finite() {
+            return Err(E::custom("nonfinite number"));
+        }
+        Ok(Node::scalar(json!(v)))
+    }
+    fn visit_map<M: MapAccess<'de>>(self, mut m: M) -> std::result::Result<Node, M::Error> {
+        let mut n = Node::scalar(json!({}));
+        while let Some(k) = m.next_key::<Spanned<String>>()? {
+            let pos = k.span().start;
+            n.add(k.into_inner(), pos, m.next_value()?);
+        }
+        Ok(n)
+    }
+    fn visit_seq<S: SeqAccess<'de>>(self, mut s: S) -> std::result::Result<Node, S::Error> {
+        let mut n = Node::scalar(json!([]));
+        let mut i = 0;
+        while let Some(v) = s.next_element::<Spanned<Node>>()? {
+            n.add(i.to_string(), v.span().start, v.into_inner());
+            i += 1;
+        }
+        Ok(n)
+    }
+}
+struct Doc {
+    data: Value,
+    lines: BTreeMap<Location, usize>,
+}
+fn line(bytes: &[u8], pos: usize) -> usize {
+    1 + bytes.iter().take(pos).filter(|&&b| b == b'\n').count()
+}
+impl Doc {
+    fn parse(bytes: &[u8]) -> Result<Self> {
+        let text = std::str::from_utf8(bytes).map_err(|e| Error {
+            line: line(bytes, e.valid_up_to()),
+            code: "SP0008",
+            message: e.to_string(),
+        })?;
+        let node: Node = toml::from_str(text).map_err(|e| Error {
+            line: line(bytes, e.span().map_or(0, |s| s.start)),
+            code: if toml::from_str::<toml::Table>(text).is_ok() {
+                "SP0047"
+            } else {
+                "SP0001"
+            },
+            message: e.message().into(),
+        })?;
+        Ok(Self {
+            data: node.value,
+            lines: node
+                .offsets
+                .into_iter()
+                .map(|(k, p)| (k, line(bytes, p)))
+                .collect(),
+        })
+    }
+    // Only schema paths use dot notation. User keys are single components.
+    fn location(&self, path: &str) -> Location {
+        let mut value = &self.data;
+        let mut parts = Vec::new();
+        if !path.is_empty() {
+            for part in path.split('.') {
+                if value.is_array()
+                    && let Ok(i) = part.parse::<usize>()
+                {
+                    parts.push(Part::Index(i));
+                    value = &value[i];
+                } else {
+                    parts.push(Part::Key(part.into()));
+                    value = &value[part];
+                }
+            }
+        }
+        parts
+    }
+    fn err(&self, path: &str, code: &'static str, msg: &str) -> Error {
+        self.at(self.location(path), code, msg)
+    }
+    fn field(&self, path: &str, key: &str, code: &'static str, msg: &str) -> Error {
+        let mut loc = self.location(path);
+        loc.push(Part::Key(key.into()));
+        self.at(loc, code, msg)
+    }
+    fn at(&self, mut loc: Location, code: &'static str, msg: &str) -> Error {
+        let path = loc
+            .iter()
+            .map(|p| match p {
+                Part::Key(k) => k.clone(),
+                Part::Index(i) => i.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(".");
+        while !loc.is_empty() && !self.lines.contains_key(&loc) {
+            loc.pop();
+        }
+        Error {
+            line: self.lines.get(&loc).copied().unwrap_or(1),
+            code,
+            message: format!("{path} {msg}"),
+        }
+    }
+    fn version(&self, key: &str, name: &str) -> Result<()> {
+        let v = &self.data[key];
+        if v != 1 {
+            let code = match name {
+                "project" => "SP0003",
+                "simulator" => "SP0009",
+                _ => "SP0010",
+            };
+            return Err(self.err(key, code, &format!("unsupported {name} {key} {v}")));
+        }
+        Ok(())
+    }
+    fn schema(&self, path: &str, v: &Value, spec: &str) -> Result<()> {
+        let table = v
+            .as_object()
+            .ok_or_else(|| self.err(path, "SP0011", "expected table"))?;
+
+        let keys: BTreeSet<_> = spec
+            .split_whitespace()
+            .map(|f| f.split_once(':').unwrap().0)
+            .collect();
+        for k in table.keys() {
+            if !keys.contains(k.as_str()) {
+                return Err(self.field(path, k, "SP0002", "unknown key"));
+            }
+        }
+        for field in spec.split_whitespace() {
+            let (k, t) = field.split_once(':').unwrap();
+            if t.ends_with('?') && !table.contains_key(k) {
+                continue;
+            }
+            if !table.contains_key(k) {
+                return Err(self.field(path, k, "SP0012", "missing key"));
+            }
+            if !typed(&v[k], t.trim_end_matches('?')) {
+                return Err(self.field(path, k, "SP0011", &format!("expected {t}")));
+            }
+        }
+        Ok(())
+    }
+}
+fn typed(v: &Value, t: &str) -> bool {
+    match t {
+        "seed" => v.is_string() || v.is_i64() || v.is_u64(),
+        "str" | "string" => v.is_string(),
+        "int" => v.is_i64(),
+        "float" => v.is_number(),
+        "bool" => v.is_boolean(),
+        "array" => v.is_array(),
+        "table" => v.is_object(),
+        _ => false,
+    }
+}
+fn valid_name(s: &str) -> bool {
+    s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_lowercase())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+pub fn project(bytes: &[u8]) -> Result<()> {
+    let d = Doc::parse(bytes)?;
+    d.version("format", "project")?;
+    d.schema("", &d.data, "format:int")
+}
+
+fn path_ok(path: &str) -> bool {
+    let mut file = false;
+    for p in path.split('/') {
+        match p {
+            ".." if !file => continue,
+            "" | "." | ".." => return false,
+            _ if p.contains(['\\', ':', '\0']) => return false,
+            _ => file = true,
+        }
+    }
+    file
+}
+fn rows(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+fn strings(v: &Value) -> bool {
+    !rows(v).is_empty()
+        && rows(v)
+            .iter()
+            .all(|x| x.as_str().is_some_and(|s| !s.is_empty()))
+}
+fn unique(v: &Value) -> bool {
+    strings(v)
+        && rows(v)
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<BTreeSet<_>>()
+            .len()
+            == rows(v).len()
+}
+pub struct Manifest {
+    data: Value,
+    raw: Vec<u8>,
+}
+impl Manifest {
+    pub fn bytes(&self) -> &[u8] {
+        &self.raw
+    }
+}
+pub fn manifest(bytes: &[u8], stem: &str) -> Result<Manifest> {
+    let d = Doc::parse(bytes)?;
+    let m = &d.data;
+    d.version("format", "simulator manifest")?;
+    d.version("protocol", "simulator")?;
+    d.schema("",m,"format:int protocol:int name:str version:str command:array simulator:table judging:table units:table measures:array checks:array? timeouts:table")?;
+    if !valid_name(stem) || m["name"] != stem {
+        return Err(d.err("name", "SP0013", "must match simulator stem"));
+    }
+    for (i, arg) in rows(&m["command"]).iter().enumerate() {
+        if arg.as_str().is_some_and(|s| s.contains('\0')) {
+            return Err(d.err(&format!("command.{i}"), "SP0048", "NUL in command"));
+        }
+    }
+    if !strings(&m["command"]) {
+        return Err(d.err("command", "SP0014", "expected command strings"));
+    }
+    for section in ["simulator", "judging"] {
+        d.schema(section, &m[section], "files:array")?;
+        let mut seen = BTreeSet::new();
+        for (i, v) in rows(&m[section]["files"]).iter().enumerate() {
+            if !v.as_str().is_some_and(path_ok) {
+                return Err(d.err(&format!("{section}.files.{i}"), "SP0015", "invalid path"));
+            }
+            if !seen.insert(v.as_str().unwrap()) {
+                return Err(d.err(&format!("{section}.files.{i}"), "SP0016", "duplicate path"));
+            }
+        }
+    }
+    d.schema(
+        "timeouts",
+        &m["timeouts"],
+        "start_ms:int case_ms:int call_ms:int",
+    )?;
+    for (k, v) in m["timeouts"].as_object().unwrap() {
+        if v.as_i64().unwrap() <= 0 {
+            return Err(d.err(
+                &format!("timeouts.{k}"),
+                "SP0017",
+                "expected positive timeout",
+            ));
+        }
+    }
+    d.schema("units", &m["units"], "tags:table")?;
+    for (k, v) in m["units"]["tags"].as_object().unwrap() {
+        if k.len() > 255 {
+            return Err(d.field("units.tags", k, "SP0018", "name too long"));
+        }
+        for (i, x) in rows(v).iter().enumerate() {
+            if x.as_str().is_some_and(|n| n.len() > 255) {
+                let mut loc = d.location("units.tags");
+                loc.extend([Part::Key(k.clone()), Part::Index(i)]);
+                return Err(d.at(loc, "SP0018", "name too long"));
+            }
+        }
+        if !unique(v) {
+            return Err(d.field("units.tags", k, "SP0019", "expected distinct tag values"));
+        }
+    }
+    for section in ["measures", "checks"] {
+        let mut names = BTreeSet::new();
+        for (i, r) in rows(&m[section]).iter().enumerate() {
+            let p = format!("{section}.{i}");
+            if section == "checks" {
+                d.schema(&p, r, "name:str params:table")?;
+                for (key, t) in r["params"].as_object().unwrap() {
+                    if key.len() > 255 {
+                        return Err(d.field(
+                            &format!("{p}.params"),
+                            key,
+                            "SP0018",
+                            "name too long",
+                        ));
+                    }
+                    if matches!(key.as_str(), "check" | "measure") {
+                        return Err(d.field(
+                            &format!("{p}.params"),
+                            key,
+                            "SP0020",
+                            "reserved parameter",
+                        ));
+                    }
+                    if !matches!(
+                        t.as_str(),
+                        Some("int" | "str" | "string" | "float" | "bool")
+                    ) {
+                        return Err(d.field(
+                            &format!("{p}.params"),
+                            key,
+                            "SP0021",
+                            "unknown parameter type",
+                        ));
+                    }
+                }
+            } else {
+                d.schema(&p, r, "name:str kind:str scope:str?")?;
+                match r["kind"].as_str() {
+                    Some("records") if matches!(r["scope"].as_str(), Some("all" | "niche")) => (),
+                    Some("output") if r["scope"].is_null() => (),
+                    Some("output") => {
+                        return Err(d.err(
+                            &format!("{p}.scope"),
+                            "SP0022",
+                            "output takes no scope",
+                        ));
+                    }
+                    Some("records") => {
+                        return Err(d.err(
+                            &format!("{p}.scope"),
+                            "SP0023",
+                            "invalid default scope",
+                        ));
+                    }
+                    _ => return Err(d.err(&format!("{p}.kind"), "SP0024", "invalid measure kind")),
+                }
+            }
+            let name = r["name"].as_str().unwrap();
+            if name.len() > 255 {
+                return Err(d.err(&format!("{p}.name"), "SP0018", "name too long"));
+            }
+            if name.is_empty() {
+                return Err(d.err(&format!("{p}.name"), "SP0025", "empty declaration"));
+            }
+            if !names.insert(name) {
+                return Err(d.err(&format!("{p}.name"), "SP0026", "duplicate declaration"));
+            }
+        }
+    }
+    Ok(Manifest {
+        data: d.data,
+        raw: bytes.to_vec(),
+    })
+}
+pub struct Setup(Doc, u64);
+fn seed(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| {
+        let s = v.as_str()?;
+        s.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| s.parse().ok())
+            .flatten()
+    })
+}
+pub fn setup(bytes: &[u8]) -> Result<Setup> {
+    let d = Doc::parse(bytes)?;
+    let s = &d.data;
+    d.schema(
+        "",
+        s,
+        "habitat:table seed:table thrive:table breed:table niches:table? run:table fossil:table",
+    )?;
+    for (k, spec) in [
+        (
+            "habitat",
+            "name:str input:str simulate:str matches_per_season:int? cases_per_season:int?",
+        ),
+        ("seed", "name:str genes:array"),
+        (
+            "thrive",
+            "must:array less:array? more:array? population:int baseline:str",
+        ),
+        (
+            "breed",
+            "parents_top_pct:int mutate_pct:int mix_from_parents:int",
+        ),
+        ("run", "project_seed:seed seasons:int mode:str"),
+        ("fossil", "every:str"),
+    ] {
+        d.schema(k, &s[k], spec)?;
+    }
+    if !s["niches"].is_null() {
+        d.schema("niches", &s["niches"], "by:str")?
+    }
+    for (section, key) in [
+        ("habitat", "name"),
+        ("habitat", "input"),
+        ("seed", "name"),
+        ("niches", "by"),
+    ] {
+        if s[section][key].as_str().is_some_and(|v| v.len() > 255) {
+            return Err(d.field(section, key, "SP0018", "name too long"));
+        }
+    }
+    let h = &s["habitat"];
+    if !valid_name(h["simulate"].as_str().unwrap()) {
+        return Err(d.err("habitat.simulate", "SP0027", "invalid simulator name"));
+    }
+    if h["matches_per_season"].is_null() && h["cases_per_season"].is_null() {
+        return Err(d.err("habitat", "SP0028", "missing season count"));
+    }
+    if !h["matches_per_season"].is_null() && !h["cases_per_season"].is_null() {
+        return Err(d.err(
+            "habitat.cases_per_season",
+            "SP0029",
+            "use exactly one season count",
+        ));
+    }
+    for (section, k, min, max) in [
+        (
+            "habitat",
+            if h["cases_per_season"].is_null() {
+                "matches_per_season"
+            } else {
+                "cases_per_season"
+            },
+            1,
+            i64::MAX,
+        ),
+        ("run", "seasons", 1, 1 << 32),
+        ("thrive", "population", 3, 1 << 32),
+        ("breed", "parents_top_pct", 1, 100),
+        ("breed", "mutate_pct", 0, 100),
+        ("breed", "mix_from_parents", 2, 2),
+    ] {
+        if !(min..=max).contains(&s[section][k].as_i64().unwrap()) {
+            return Err(d.err(&format!("{section}.{k}"), "SP0030", "out of range"));
+        }
+    }
+    for (section, k, v) in [("run", "mode", "fast"), ("fossil", "every", "patch")] {
+        if s[section][k] != v {
+            return Err(d.err(&format!("{section}.{k}"), "SP0031", "unsupported value"));
+        }
+    }
+    let mut names = BTreeSet::new();
+    for (i, g) in rows(&s["seed"]["genes"]).iter().enumerate() {
+        let p = format!("seed.genes.{i}");
+        d.schema(&p, g, "name:str each:str min:int max:int")?;
+        if g["each"].as_str().unwrap().len() > 255 {
+            return Err(d.field(&p, "each", "SP0018", "name too long"));
+        }
+        let name = g["name"].as_str().unwrap();
+        if name.len() > 255 {
+            return Err(d.err(&format!("{p}.name"), "SP0018", "name too long"));
+        }
+        if !names.insert(name) {
+            return Err(d.err(&format!("{p}.name"), "SP0032", "duplicate gene"));
+        }
+        if g["min"].as_i64() >= g["max"].as_i64() {
+            return Err(d.err(&p, "SP0033", "invalid bounds"));
+        }
+    }
+    if names.is_empty() {
+        return Err(d.err("seed.genes", "SP0034", "expected genes"));
+    }
+    if ["less", "more"]
+        .iter()
+        .all(|k| rows(&s["thrive"][k]).is_empty())
+    {
+        return Err(d.err("thrive", "SP0035", "expected less or more"));
+    }
+    let n = seed(&s["run"]["project_seed"])
+        .ok_or_else(|| d.err("run.project_seed", "SP0036", "invalid seed"))?;
+    Ok(Setup(d, n))
+}
+impl Setup {
+    pub fn simulator(&self) -> &str {
+        self.0.data["habitat"]["simulate"].as_str().unwrap()
+    }
+    pub fn baseline(&self) -> &str {
+        self.0.data["thrive"]["baseline"].as_str().unwrap()
+    }
+    pub fn compile(&self, m: &Manifest, baseline: &[u8]) -> Result<Plan> {
+        let d = &self.0;
+        let mut s = d.data.clone();
+        if m.data["name"] != self.simulator() {
+            return Err(d.err("habitat.simulate", "SP0037", "manifest mismatch"));
+        }
+        let h = s["habitat"].as_object_mut().unwrap();
+        if let Some(n) = h.remove("matches_per_season") {
+            h.insert("cases_per_season".into(), n);
+        }
+        s["run"]["project_seed"] = json!(self.1.to_string());
+        let tag = s["niches"]["by"].clone();
+        let mut values = Vec::new();
+        if let Some(k) = tag.as_str() {
+            let tags = &m.data["units"]["tags"][k];
+            if tags.is_null() {
+                return Err(d.err("niches.by", "SP0038", "unknown tag"));
+            }
+            values.extend(rows(tags).iter().map(|x| x.as_str().unwrap()));
+            values.sort();
+        }
+        s["niches"] = json!({"by":tag,"values":values});
+        let t = &mut s["thrive"];
+        t.as_object_mut().unwrap().remove("baseline");
+        for key in ["must", "less", "more"] {
+            if t[key].is_null() {
+                t[key] = json!([])
+            }
+            for (i, r) in t[key].as_array_mut().unwrap().iter_mut().enumerate() {
+                let p = format!("thrive.{key}.{i}");
+                if !r.is_object() {
+                    return Err(d.err(&p, "SP0011", "expected a rule table"));
+                }
+                let selector = if key == "must" && r.get("check").is_some() {
+                    "check"
+                } else {
+                    "measure"
+                };
+                if r.get(selector).is_none() {
+                    return Err(d.err(&p, "SP0012", "missing rule selector"));
+                }
+                if !r[selector].is_string() {
+                    return Err(d.err(&format!("{p}.{selector}"), "SP0011", "expected a name"));
+                }
+                if r[selector].as_str().unwrap().len() > 255 {
+                    return Err(d.field(&p, selector, "SP0018", "name too long"));
+                }
+                if selector == "check" {
+                    let check = rows(&m.data["checks"])
+                        .iter()
+                        .find(|x| x["name"] == r["check"])
+                        .ok_or_else(|| d.err(&format!("{p}.check"), "SP0039", "unknown check"))?;
+                    let params = check["params"].as_object().unwrap();
+                    for (k, v) in params {
+                        if r.get(k).is_none() {
+                            return Err(d.err(&p, "SP0040", "missing check parameter"));
+                        }
+                        if !typed(&r[k], v.as_str().unwrap()) {
+                            return Err(d.field(&p, k, "SP0041", "wrong check parameter type"));
+                        }
+                        if v == "float" {
+                            let x = r[k].as_f64().unwrap();
+                            // RFC 8785 renders these as integer tokens. Check arguments
+                            // carry no type information in the persisted plan.
+                            r[k] = if (9007199254740992.0..1e21).contains(&x.abs()) {
+                                json!(x.to_string())
+                            } else {
+                                json!(x)
+                            };
+                        }
+                    }
+                    for k in r.as_object().unwrap().keys() {
+                        if k != "check" && !params.contains_key(k) {
+                            return Err(d.field(&p, k, "SP0042", "unknown parameter"));
+                        }
+                    }
+                    continue;
+                }
+                let measure = rows(&m.data["measures"])
+                    .iter()
+                    .find(|x| x["name"] == r["measure"])
+                    .ok_or_else(|| d.err(&format!("{p}.measure"), "SP0043", "unknown measure"))?;
+                if key == "must" {
+                    d.schema(&p, r, "measure:str at_least:float? at_most:float?")?;
+                    if r["at_least"].is_null() == r["at_most"].is_null() {
+                        return Err(d.err(&p, "SP0044", "expected exactly one threshold"));
+                    }
+                    for k in ["at_least", "at_most"] {
+                        if let Some(x) = r[k].as_f64() {
+                            r[k] = json!(x)
+                        }
+                    }
+                    r["scope"] = json!("all");
+                } else {
+                    d.schema(&p, r, "measure:str weight:float scale:float? scope:str?")?;
+                    for k in ["weight", "scale"] {
+                        let Some(x) = r[k].as_f64() else { continue };
+                        r[k] = json!(x);
+                        if x <= 0. {
+                            return Err(d.field(&p, k, "SP0045", "expected positive score factor"));
+                        }
+                    }
+                    if measure["kind"] == "output" {
+                        if !r["scope"].is_null() {
+                            return Err(d.err(
+                                &format!("{p}.scope"),
+                                "SP0022",
+                                "output takes no scope",
+                            ));
+                        }
+                        r["scope"] = Value::Null;
+                    } else {
+                        if r["scope"].is_null() {
+                            r["scope"] = measure["scope"].clone();
+                            if tag.is_null() {
+                                r["scope"] = json!("all")
+                            }
+                        }
+                        match r["scope"].as_str() {
+                            Some("all") => (),
+                            Some("niche") if !tag.is_null() => r["tag"] = tag.clone(),
+                            _ => {
+                                return Err(d.err(
+                                    &format!("{p}.scope"),
+                                    "SP0046",
+                                    "invalid scope or missing niches",
+                                ));
+                            }
+                        }
+                    }
+                }
+                r["kind"] = measure["kind"].clone();
+            }
+        }
+        s["format"] = json!(1);
+        s["manifest_hash"] = json!(Sha256::digest(m.bytes()).to_string());
+        s["baseline_hash"] = json!(Sha256::digest(baseline).to_string());
+        encode_large_integers(&mut s);
+        Ok(Plan::read(s.to_string().as_bytes()).expect("validated compiler output"))
+    }
+}
+
+// R-M1-01. Keep adjacent integers distinct across binary64 readers.
+fn encode_large_integers(v: &mut Value) {
+    match v {
+        Value::Object(map) => map.values_mut().for_each(encode_large_integers),
+        Value::Array(list) => list.iter_mut().for_each(encode_large_integers),
+        Value::Number(n) if n.as_i64().is_some_and(|i| i.unsigned_abs() >= (1 << 53)) => {
+            *v = json!(n.to_string())
+        }
+        _ => (),
+    }
+}

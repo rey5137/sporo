@@ -503,6 +503,7 @@ Use D-62 framing for these version 1 tuples, in the field order shown.
 
 | Tag | Fields |
 |---|---|
+| `sporo/plan/v1` | SHA-256 of canonical plan bytes (hash) |
 | `sporo/genome/v1` | count (`u64`), then name, kind (name `int` or `float`) and payload (`u64`) for each gene |
 | `sporo/season/v1` | project seed (`u64`), season number (`u32`) |
 | `sporo/stream/v1` | season seed (hash), purpose (name), niche (name), child number (`u32`) |
