@@ -176,13 +176,14 @@ small: cost per case times cases per season times population sets how many seaso
 Where the simulator runs and how the engine calls it (D-29):
 
 **R-CORE-18** `MVP1` **The owner's process, one protocol.** The simulator is the owner's own program, in any language.
-The engine starts it and speaks a versioned protocol over its standard input and output, in canonical JSON. A message
-carries the tuned numbers once and a batch of (input, seed) cases; the program returns one result per case, in order.
+The engine starts it and speaks a versioned protocol over its standard input and output, in canonical JSON. The tuned
+numbers go once per process in a `load` message, then seeded batches of (input, seed) cases follow; the program
+returns one result per case, in order (D-64).
 Batching changes nothing a case sees: each case is still one call with no state (R-CORE-14, R-CORE-16).
 
-**R-CORE-19** `MVP1` **The simulator's identity.** The setup file's `simulate` names a manifest. The manifest lists
-the simulator files and version. Hash the files, version and settings into the simulator id (SimId). The settings
-include the language, its version and the SDK version reported at handshake. SimId enters every result's key
+**R-CORE-19** `MVP1` **The simulator's identity.** The setup file's `simulate` names a manifest (D-65). The
+manifest lists the simulator files and version. Hash the files, version and settings into the simulator id (SimId). The settings
+include the language, its version and the SDK version reported at handshake (D-66). SimId enters every result's key
 (`engine/21` R-STO-07). Changing a listed file runs the simulations again and reuses the bodies' outputs.
 
 **R-CORE-20** `MVP1` **Checked every season.** Besides the check before the first season (R-CORE-16), each season

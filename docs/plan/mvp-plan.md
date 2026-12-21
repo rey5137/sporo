@@ -56,17 +56,19 @@ Spec: `mvp1/31` (R-M1-01..07, AC-M1-01..38), `delivery/62` §1 and `reference/92
 
 **RFC prerequisites**
 
-- Accept RFC 0002 before MVP1.3 and MVP1.4. Cover protocol v1, setup additions, the single manifest lookup rule,
-  registered checks and measure thresholds, and a paper design of the economy. D-58 precedes MVP1.1.
+- RFC 0002 is accepted (D-64 to D-68), before MVP1.3 and MVP1.4. It covers protocol v1, setup additions, the single
+  manifest lookup rule, registered checks and
+  measure thresholds, and a paper design of the economy. D-58 precedes MVP1.1.
 - Accept RFC 0003 before MVP1.15. Fix the R-IFC-07 example with a content id in place of the date-like id,
-  SimId, MeasureId, the guarantee and the template hash. Distinguish an engine fossil from MVP 0's `format = 1`.
+  record SimId and MeasureId (defined by D-66), the guarantee and the template hash. Distinguish an engine fossil
+  from MVP 0's `format = 1`.
 - Accept a separate RFC for language Level 1 before MVP1.21, once both habitats exist (D-38).
 
 | Slice | Modules | Contents | Done when |
 |---|---|---|---|
 | MVP1.1 | `engine/`, `sporo-core`, CI | Create the workspace and lockfile. Keep MVP 0 jobs. Add Rust fmt, clippy and tests plus SDK checks on Python 3.12 and 3.13 on Linux x86_64 and macOS arm64. Extend the local verification script. Add typed SHA-256, `hash_tuple`, RFC 8785 JSON, string seeds and large integers, and correctly rounded float parsing. Start L-1, L-2 and L-13. Extend the layering test in every slice. | AC-M1-01, AC-M1-03, AC-M1-32 |
 | MVP1.2 | `sporo-core` | Add the gene model and order-independent genome hash. Derive season and stream keys, ChaCha20 words, bounded draws and shuffles per D-58. Pin vectors on both platforms. | AC-M1-01, AC-M1-02 |
-| MVP1.3 | `sporo-plan`, `sporo` | Compile the unchanged MVP 0 TOML. Resolve `simulate` by the one manifest rule. Include manifest bytes in the plan hash. Check the versioned plan IR. Add line numbers, stable codes, `plan show` and `explain`. | AC-M1-11, AC-M1-36 |
+| MVP1.3 | `sporo-plan`, `sporo` | Compile the unchanged MVP 0 TOML. Resolve `simulate` by the one manifest rule. Include manifest bytes in the plan hash. Add `sporo-project.toml` and `habitats/bot_matches.sim.toml`. Check the versioned plan IR. Add line numbers, stable codes, `plan show` and `explain`. | AC-M1-11, AC-M1-36 |
 | MVP1.4 | `sporo-habitat`, `sdk/python/`, `sporo habitat check` | Implement protocol v1 and `ProcessSimulator`. Hash the handshake language, language version and SDK version into SimId settings. Send numbers once, then seeded batches. Re-canonicalize replies. Implement `summarize` and `measure` with unit records and index vectors (D-56). Test good and bad fixtures, measures twice in fresh processes and D-61 timeouts. | AC-M1-04, AC-M1-05, AC-M1-06, AC-M1-31, AC-M1-32, AC-M1-36 |
 | MVP1.5 | `sporo-store-sqlite`, `sporo-store-fs`, `sporo-queue-mem`, `sporo-conformance` | Build the `engine/21` tables, decisions log and hash-only store access. Write blobs before rows, insert if missing and fence stale attempts. Test the ports, expiry and mark and sweep. Persist unit records. | AC-M1-12, AC-M1-13, AC-M1-35, AC-M1-36 |
 | MVP1.6 | `sporo inputs import --split` | Import JSONL with fixed splits and stored seeds. Refuse a case or unit shared between train and promotion. | AC-M1-29 |

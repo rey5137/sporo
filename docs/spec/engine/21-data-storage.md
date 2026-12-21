@@ -58,7 +58,7 @@ A fossil's saved calls are kept at least as long as the fossil is live.
 (INV-2).
 
 **R-STO-07** `MVP1` **Simulator results have their own key.** `result_key` = hash(run output hash, case hash, simulator
-id, simulator settings hash). A score is keyed by its results, so a changed simulator re-scores without re-running a
+id, simulator settings hash; D-66 defines both). A score is keyed by its results, so a changed simulator re-scores without re-running a
 body and can never change a score silently (D-21).
 
 **R-STO-08** `MVP1` **Every promotion test is counted.** A `promotion_tests` row records each test run against a

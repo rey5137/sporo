@@ -443,7 +443,7 @@ available for another attempt.
 **D-56 — Measures and checks are owner code.** Approved 2026-12-21.
 
 Measures run in two steps. `summarize` turns case results into stored unit records. `measure` turns unit records
-into one number. A case names its units. Units carry the tags, and `[niches] by` names a unit tag. Every candidate
+into one number: a records measure does that, and output measures read the candidate's output (D-67). A case names its units. Units carry the tags, and `[niches] by` names a unit tag. Every candidate
 runs all train inputs. The score plan fixes each measure's scope and unit tag. The engine draws the resamples and
 sends index vectors. Measure files hash to a MeasureId, separate from SimId, in the score key and the fossil.
 The vault keeps the resample results so the judge can check the verdict without calling owner code.
@@ -522,6 +522,55 @@ shuffle of at most `2^32 - 1` items, visit `i` from `len - 1` down to 1 and swap
 An empty or single-item shuffle consumes no words.
 
 → R-DET-02, AC-M1-02.
+
+**D-64 — Simulator protocol v1.** Approved 2026-12-21.
+
+The engine and the owner's simulator speak newline-framed RFC 8785 canonical JSON over standard input and output.
+Every message carries a `seq`. The ops, the number rules and the fault table are fixed in RFC 0002 §3 to §5. A batch
+that times out is split and retried within the limit of D-61. Tuned numbers go once per process in `load`, then
+seeded batches follow (R-CORE-18).
+
+→ R-CORE-18, R-IFC-04, R-IFC-09, AC-M1-04, AC-M1-06.
+
+**D-65 — Project root and manifest lookup.** Approved 2026-12-21.
+
+The project root is the nearest directory with a `sporo-project.toml`, searched upward from the setup file after
+resolving symlinks. In v1 the file holds only `format = 1`. `simulate = "<name>"` names
+`<root>/habitats/<name>.sim.toml`, with no search path and no fallback. Other relative paths in a setup file, such as
+`baseline`, resolve against the root. The manifest has format 1 (RFC 0002 §1, §2). A bare `command[0]` resolves on the
+engine's `PATH`; the engine logs the path and hashes the handshake versions. Absolute or manifest-relative programs
+are not required, so no machine path enters a file.
+
+→ R-M1-01, R-CORE-19, R-LANG-04, AC-M1-11.
+
+**D-66 — SimId, MeasureId and settings hash, derivation 1.** Approved 2026-12-21.
+
+SimId hashes the listed simulator files, the version and the settings. The settings hash covers the language, its
+version and the SDK version from the handshake. MeasureId hashes the measure files and stays separate from SimId. Both
+use the D-62 framing (RFC 0002 §2). RFC 0003 records these ids and does not define them.
+
+→ R-CORE-19, R-STO-07, R-M1-02, AC-M1-05.
+
+**D-67 — Measure kinds, scopes and gates.** Approved 2026-12-21.
+
+A measure has a kind, `records` or `output`, and a scope, `all` or `niche` (RFC 0002 §7). A `must` line may compare a
+measure with `at_least` or `at_most`. For one candidate the order is checks, train cases, summary, `must` thresholds
+over scope `all`, then score lines (RFC 0002 §6). A non-finite value at a gate fails it. The judge re-checks every
+gate once on the full promotion records, and a failure is a "no". A non-finite resample counts as gain −∞ and the
+vault stores it as `-inf`. The changed-items measure and check (`changes_from_current_*`, `*_changed_at_most`) are
+owner-coded `output` code, not an engine built-in.
+
+→ R-M1-02, R-LANG-08, R-LANG-09, R-SEA-06, AC-M1-14, AC-M1-15.
+
+**D-68 — Economy fallback design and freeze rule.** Approved 2026-12-21.
+
+The economy habitat is designed on paper in RFC 0002 §10. Its baseline uses closed-form rates plus one time-boxed hand
+pass of at most 20 evaluations, on a tuning set separate from train and promotion. The promotion set size comes from
+the stated power formula, with δ and σ recorded in the freeze commit. One commit adds `habitats/economy/FREEZE.toml`
+with the hashes of every frozen input. No economy run starts unless `HEAD` holds that commit and all hashes match. A
+changed frozen input needs a new freeze commit and spends the old promotion set (D-60).
+
+→ R-M1-06, D-18, AC-M1-38.
 
 ## 2. Questions and how they were settled
 

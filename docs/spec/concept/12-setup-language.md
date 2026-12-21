@@ -121,7 +121,9 @@ table per optional organ, `[fossil]`, plus `[run]` for the project seed, the sea
 error, never ignored (P-2); so is a missing key or a value of the wrong type. In MVP 0 the accepted set is exactly the
 file above, and the error names the table and the key: the standard TOML reader gives no line numbers
 (`docs/code-conventions.md` CC-PY-03). From MVP 1 the error names the line. `matches_per_season` is the number of
-matches in the train set; a file whose number differs from the set on disk is refused.
+matches in the train set; a file whose number differs from the set on disk is refused. `MVP1` The key set adds a
+measure's `scope`, `at_least`, `at_most` and `cases_per_season`, and relative paths such as `baseline` resolve against
+the project root (D-65, D-67).
 
 **R-LANG-05** `MVP0` A gene is `{ name, each, min, max }`: an integer per `each` item, bounds inclusive. In MVP 0 the
 only item kind is `creature`, and the gene names are `cost`, `attack` and `defense` (D-30). A baseline value outside
@@ -130,11 +132,11 @@ in MVP 1.
 
 **R-LANG-08** `MVP0` A `must` line is a named check with its parameters, `{ check = "<name>", ... }`, registered like a
 measure. A sentence is refused: nothing in a setup file is guessed at (D-32). MVP 0 knows one check,
-`cards_changed_at_most` with `value`.
+`cards_changed_at_most` with `value`. `MVP1` A `must` line may instead be `{ measure, at_least | at_most }` (D-67).
 
 **R-LANG-09** `MVP0` A `less` or `more` line is `{ measure, weight }`, with an optional `scale`. `scale` is the size of
 one unit of a measure whose baseline value is zero. It is required when the baseline's value is zero and refused with
-an error naming the line otherwise (D-32, `engine/23` R-SEA-06).
+an error naming the line otherwise, per scope in MVP 1 (D-32, D-67, `engine/23` R-SEA-06).
 
 ## 4. Errors
 

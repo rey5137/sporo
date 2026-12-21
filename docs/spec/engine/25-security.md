@@ -56,7 +56,8 @@ environment variables.
 mark and sweep (`engine/21` R-STO-04, R-STO-05). `Later` Encrypt saved inputs and call logs at rest.
 
 **R-SEC-09** `MVP1` **The owner's simulator is trusted but contained.** It is the owner's code, so it runs outside the
-run sandbox (D-29), but the worker starts it with an empty environment, a fixed working directory and no secrets, and
+run sandbox (D-29), but the worker starts it with an empty environment, a per-role scratch directory as its working directory (`{dir}` is passed in argv) and no
+secrets, and
 it receives only a candidate's canonical output, never candidate code. It never sees which split an input is in; the
 judge starts its own instance for the promotion set (INV-2).
 

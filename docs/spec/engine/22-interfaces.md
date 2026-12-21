@@ -136,7 +136,8 @@ to the old fossil (`engine/25` R-SEC-05).
 ## 6. Format versions
 
 **R-IFC-09** `MVP1` **Every persisted or public format carries its own format version:** the fossil file, the
-approval file, a template's manifest, the compiled plan, an organ's saved state and the stores' layout. A reader
+approval file, a template's manifest, the compiled plan, an organ's saved state, the stores' layout, the simulator manifest, the project file and the simulator protocol
+(D-64, D-65). A reader
 refuses a version it does not know and names it. A fossil file is never rewritten: a later engine still reads and
 replays every fossil format a release has written, and a suite of old fossils proves it (`engine/24` R-DET-12,
 R-DET-13).

@@ -42,7 +42,7 @@ examples/                      cardgame.toml, economy.toml and language Level 1 
 
 ## 3. Engine rules
 
-**R-M1-01** `MVP1` **Plan and protocol.** RFC 0002 fixes one rule for finding the manifest named by `simulate`.
+**R-M1-01** `MVP1` **Plan and protocol.** RFC 0002 fixes one rule for finding the manifest named by `simulate` (D-65).
 Neither the working directory nor the environment selects it. Hash its bytes into the plan. The protocol v1
 handshake reports the language, its version and the SDK version (R-CORE-19). Send seeds as strings. Do the same for
 integers outside the safe range for binary64. Parse floats with correct rounding and re-canonicalize replies before
@@ -50,7 +50,8 @@ comparison or hashing. The Python SDK provides the case loop, canonical output a
 
 **R-M1-02** `MVP1` **Units and measures.** A case names its units. Each unit carries its tags. A match can name
 two decks of different styles. The owner's `summarize` turns case results into stored unit records. The owner's
-`measure` turns a selection of records into one number. Compile its scope and unit tag into the score plan.
+`measure` turns a selection of records into one number. A measure has a scope (`all` or `niche`) and a kind
+(`records` or `output`, D-67). Compile its scope and unit tag into the score plan.
 `[niches] by` selects a unit tag. Hash measure files separately as MeasureId and include it in the score key and
 fossil (D-56). Habitats register named checks, including `increasing` where needed. A `must` line may also compare
 a measure with a threshold. Only the judge scores survivors.
@@ -100,7 +101,7 @@ version from stored data and decisions.
 | **AC-M1-03** | R-ARC-09, R-ARC-05, R-ARC-06, R-CORE-09 | Start with L-1, L-2 and L-13. Extend the layering tests each slice as the crates appear. Plant a violation for each of L-1..L-13 and see its check fail. Use fixtures for later crates. |
 | **AC-M1-04** | R-CORE-14, R-CORE-18, R-SEC-09, R-M1-01 | Send tuned numbers once. Single and batched cases give identical bytes in order. Check the empty environment, fixed directory and re-canonicalized replies. A mismatch, malformed reply, wrong count or timeout raises `InfraError` naming the case. |
 | **AC-M1-05** | R-CORE-19, R-STO-07, R-M1-02 | Changing a listed file, language, language version or SDK version changes SimId and each `result_key`. Reuse body outputs, rerun simulations and score again. Changing only measure code changes MeasureId and the score key while preserving SimId and case results. |
-| **AC-M1-06** | R-CORE-16, R-CORE-21, R-M1-02, D-20 | `habitat check` passes the good fixture and rejects each bad fixture, naming the case. Repeat the pre-season sample and run every named measure twice in fresh processes. Refuse a difference. |
+| **AC-M1-06** | R-CORE-16, R-CORE-21, R-M1-02, D-20 | `habitat check` passes the good fixture and rejects each bad fixture, naming the case. Repeat the pre-season sample and run every named measure twice in fresh processes. Refuse a difference. Check batch order, chunking and that the listed files are the files hashed. |
 | **AC-M1-07** | R-CORE-13, R-CORE-15, R-STO-06 | List `sporo0.sim`, `sporo0.streams` and `sporo0.locm` in SimId. Match `sporo0` on winner and turns. Preserve imported splits, seeds and pinned hashes. Produce one unit record per deck. |
 | **AC-M1-08** | R-DET-06, R-DET-07, R-DET-08, R-IFC-04, R-SEC-02 | Hash sandbox settings into `run_key`. Refuse an extra import. Fuel, guest memory and trap errors fail a gate. Host memory failure is infrastructure failure. Retry an epoch stop at most three times and never score it. |
 | **AC-M1-09** | R-SEC-03, R-SCL-06, D-59 | Reuse in-memory compilations only for matching Wasmtime and CPU settings. Plant a compiled cache file on disk and prove the sandbox never reads or deserializes it. |
