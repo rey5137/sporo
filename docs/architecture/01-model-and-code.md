@@ -177,8 +177,9 @@ highest valid approval points to (D-3).
 
 ### 4.1 The workspace
 
-The engine lives in its own top-level folder (R-REL-01; the folder's name is chosen when MVP 1 is planned). It is one
-Cargo workspace. Crates are grouped in four rings. A crate may depend only on crates in its own ring's allowed list
+The engine lives in one Cargo workspace under `engine/` (R-REL-01). In MVP 1, `sporo` runs a pool of worker
+threads and spawns `sporo-judge-runner` as a separate binary (D-59). The worker binary comes in stage 2.
+Crates are grouped in four rings. A crate may depend only on crates in its own ring's allowed list
 or further in.
 
 ```
@@ -190,7 +191,7 @@ or further in.
                       +---------------------v----------------------------+
   ring 3  adapters    | store-sqlite  store-fs  queue-mem  sandbox       |
   (all the I/O)       | habitat  grow  proposer  signer                  |
-                      | later: store-pg  store-s3  queue-pg  lang        |
+                      | later: store-pg  store-s3  queue-pg              |
                       +---------------------+----------------------------+
                                             | implements ports of
                       +---------------------v----------------------------+
@@ -211,7 +212,7 @@ or further in.
 | Crate | Ring | Holds | May depend on | First MVP |
 |---|---|---|---|---|
 | `sporo-core` | 1 | domain types and typed hashes; canonical JSON and `hash_tuple`; seed and stream derivation; the plan IR; gene model; the season, job and fossil transition functions; the port traits (`MetaStore`, `BlobStore`, `DecisionLog`, `JobQueue`, `Runner`, `Simulator`, `Grower`, `Proposer`, `Signer`); the `Organ`, `Gate`, `Archive` traits; format version types | no workspace crate; a short allowlist of pure libraries | 1 |
-| `sporo-plan` | 2 | the TOML front-end, the checker (manifest, level, baseline), error codes and `explain` texts, `plan show`, `plan wit` | core | 1 |
+| `sporo-plan` | 2 | the TOML front end, the language Level 1 module, the checker (manifest, baseline, learner level from MVP 3), error codes and `explain` texts, `plan show`, `plan wit` | core | 1 |
 | `sporo-organs` | 2 | one module per organ, each behind the `Organ` trait; the static organ registry | core | 1 |
 | `sporo-judge` | 2 | gate evaluation, measure aggregation, normalization, ranking and ties, the paired tests, the promotion ledger logic | core | 1 |
 | `sporo-engine` | 2 | the season driver, the job planner, the breeder's orchestration, the archive, the result checker, the replay driver, the data behind `why`, `diff`, `debug` | core, plan, organs, judge | 1 |
@@ -226,8 +227,8 @@ or further in.
 | `sporo-runtime` | app | verify, load, run, fall back, runtime hooks, call log | core, organs, sandbox | Later |
 | `sporo-conformance` | test | one reusable suite per port (§6) | core | 1 |
 | `sporo` (CLI) | 4 | argument parsing, wiring, report printing | anything | 1 |
-| `sporo-worker` | 4 | the worker loop | core, sandbox, habitat, judge | 1 (a thread), stage 2 (a process) |
-| `sporo-judge-runner` | 4 | the private runner; the only holder of the promotion capability | core, judge, sandbox, habitat, a store reader | 1 (a code path), 2 (a process) |
+| `sporo-worker` | 4 | the worker loop | core, sandbox, habitat, judge | 1 (thread pool), stage 2 (separate process) |
+| `sporo-judge-runner` | 4 | the private runner; the only holder of the promotion capability | core, judge, sandbox, habitat, a store reader | 1 (spawned binary) |
 | `sporo-proposerd`, `sporo-signerd` | 4 | single-purpose processes | core + their one adapter | 2, Later |
 
 Why these lines:

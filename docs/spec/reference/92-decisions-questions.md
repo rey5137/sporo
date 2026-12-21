@@ -248,7 +248,7 @@ written with the first template that has them. The math of `field` and `trail` i
 (Later). → `engine/20` §2.
 
 **D-38 — No grammar is written before the engine works (Q-4).**
-Level 1 of the language is a one-to-one surface of the TOML keys in use after MVP 1's two habitats, and it compiles to
+The syntax of language Level 1 is a one-to-one surface of the TOML keys in use after MVP 1's two habitats, and it compiles to
 the same plan (R-LANG-07). → `concept/12` §5.
 
 **D-39 — A body template aims at a manifest and under 50 lines of code (Q-5).**
@@ -439,6 +439,53 @@ before ranking. Promotion refuses a rejected proposal before bootstrap, writes n
 available for another attempt.
 
 → R-M0-03, R-M0-05, R-M0-12, R-M0-17, AC-M0-07, AC-M0-12, AC-M0-22, INV-3, INV-5.
+
+**D-56 — Measures and checks are owner code.** Approved 2026-12-21.
+
+Measures run in two steps. `summarize` turns case results into stored unit records. `measure` turns unit records
+into one number. A case names its units. Units carry the tags, and `[niches] by` names a unit tag. Every candidate
+runs all train inputs. The score plan fixes each measure's scope and unit tag. The engine draws the resamples and
+sends index vectors. Measure files hash to a MeasureId, separate from SimId, in the score key and the fossil.
+The vault keeps the resample results so the judge can check the verdict without calling owner code.
+
+→ R-CORE-17, R-SEA-05, R-SEA-06, R-M1-02, AC-M1-05, AC-M1-15.
+
+**D-57 — MVP 1 has its own acceptance criteria and forms of the general rules.** Approved 2026-12-21.
+
+They live in `docs/spec/mvp1/31-rust-engine.md`. The slice table stays in `docs/plan/mvp-plan.md` §2.
+
+→ R-RDM-03, `mvp1/31` §§4–5.
+
+**D-58 — Engine seeds and streams.** Approved 2026-12-21.
+
+Derive keys by SHA-256 over a tag and fixed-width fields. Derive the season seed from the project seed and season
+number, then the stream key from season seed, purpose, niche and child number. The purposes are `fresh`, `parents`,
+`mix`, `mutate` and `recheck`. Key raw ChaCha20 with the stream key and a zero nonce. Draw `below(n)` by rejection
+and shuffle by Fisher–Yates from the top down. The check before the first season and the promotion bootstrap have
+separate project-level keys. The bootstrap key also hashes the promotion set and test settings.
+
+→ R-DET-02, R-DET-03, R-CORE-16, R-CORE-20, AC-M1-02.
+
+**D-59 — Thread workers and a separate judge.** Approved 2026-12-21.
+
+MVP 1 uses a thread pool for workers and spawns the judge runner as a binary. The worker process clause applies
+from stage 2 (MVP 2). No compiled machine code is read from disk.
+
+→ R-SEC-02, R-SEC-03, R-SEC-04, R-STO-08, AC-M1-09, AC-M1-19.
+
+**D-60 — Spent promotion sets and closed runs.** Approved 2026-12-21.
+
+Import MVP 0's promotion log. Each tested set is spent. Generate a fresh set for the engine. A test closes the run
+to further seasons, even on a “no”. Only the same test key may repeat the test.
+
+→ R-M0-17, R-STO-08, R-SEA-09, AC-M1-15, AC-M1-30.
+
+**D-61 — A timeout never decides a winner.** Approved 2026-12-21.
+
+Retry a simulator timeout at most three times. If it persists, stop the run and name the case. A timeout never
+removes or scores a candidate.
+
+→ R-CORE-18, R-DET-06, AC-M1-31.
 
 ## 2. Questions and how they were settled
 

@@ -49,7 +49,7 @@ fossil <Name> every <time>          # 5. the trusted winner
 **R-LANG-01** `MVP0` Every setup file names a baseline (P-3). A setup file without one is refused.
 
 **R-LANG-02** `MVP1` A setup file is checked against its body template's manifest (gene names, kinds, ranges, helper
-slots) and against the learner level (`concept/14`). An organ before its level is refused with a short error.
+slots). `MVP3` Also check the learner level (`concept/14`). Refuse an organ before its level with a short error.
 
 ## 2. Picking organs
 
@@ -149,4 +149,4 @@ the language changes no stored result (P-5).
 ## 5. Open
 
 The full grammar of the language is not written yet. It is designed after the engine works, from the TOML keys
-people actually use: Level 1 is a one-to-one surface of those keys (D-38).
+people actually use. The forms in language Level 1 map one-to-one to those keys (D-38).

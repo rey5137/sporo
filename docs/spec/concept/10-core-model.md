@@ -180,9 +180,10 @@ The engine starts it and speaks a versioned protocol over its standard input and
 carries the tuned numbers once and a batch of (input, seed) cases; the program returns one result per case, in order.
 Batching changes nothing a case sees: each case is still one call with no state (R-CORE-14, R-CORE-16).
 
-**R-CORE-19** `MVP1` **The simulator's identity.** The setup file lists the files that make up the simulator and its
-version. Their hash is the simulator id, which enters every result's key (`engine/21` R-STO-07). Changing any listed
-file re-runs the simulations, never the bodies.
+**R-CORE-19** `MVP1` **The simulator's identity.** The setup file's `simulate` names a manifest. The manifest lists
+the simulator files and version. Hash the files, version and settings into the simulator id (SimId). The settings
+include the language, its version and the SDK version reported at handshake. SimId enters every result's key
+(`engine/21` R-STO-07). Changing a listed file runs the simulations again and reuses the bodies' outputs.
 
 **R-CORE-20** `MVP1` **Checked every season.** Besides the check before the first season (R-CORE-16), each season
 re-runs a fixed share of its cases, chosen from the season's streams, in a fresh process. A differing result stops the

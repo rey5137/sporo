@@ -68,6 +68,7 @@ what it is for in its first five lines, so you can route without reading the bod
 | One process to many machines, the job queue, fenced finishing | `engine/26` |
 | AI budgets, caching, async AI children | `engine/27` |
 | MVP 0: the Python test, its folder layout, setup file, steps and acceptance criteria | `mvp0/30` |
+| MVP 1: the Rust engine, layout, reduced rules and acceptance criteria | `mvp1/31` |
 | Tests, determinism checks, CI gates | `delivery/60` |
 | Repo layout, branches, commits, progress from git, RFCs, license | `delivery/61` |
 | The MVP order, what each MVP includes and excludes, exit criteria | `delivery/62` |
@@ -77,6 +78,9 @@ what it is for in its first five lines, so you can route without reading the bod
 
 **Building MVP 0** needs only: this file, `mvp0/30`, `concept/12` §3, `engine/24`, `engine/23` R-SEA-06 and R-SEA-09,
 `delivery/60` and `delivery/61`. The rest of the tree describes later MVPs.
+
+**Building MVP 1** starts with `mvp1/31` and `docs/plan/mvp-plan.md` §2. Follow the slice's acceptance rows to
+the rules they name. See `reference/92` D-56..D-61 for the engine decisions.
 
 ### Identifier scheme
 
@@ -91,14 +95,14 @@ what it is for in its first five lines, so you can route without reading the bod
 | `CC-*` | code convention | `docs/code-conventions.md` |
 
 Areas: `CORE` 10 · `ORG` 11 · `LANG` 12 · `LRN` 14 · `ARC` 20 · `STO` 21 · `IFC` 22 · `SEA` 23 · `DET` 24 · `SEC` 25 ·
-`SCL` 26 · `AI` 27 · `M0` 30 · `QA` 60 · `REL` 61 · `RDM` 62.
+`SCL` 26 · `AI` 27 · `M0` 30 · `M1` 31 · `QA` 60 · `REL` 61 · `RDM` 62.
 
 ### Status tags
 
 Every rule carries the MVP that builds it: `MVP0` · `MVP1` · `MVP2` · `MVP3` · `Later` (do not build, do not
 contradict). A rule tagged with a later MVP than the one in progress is design intent, not work. A rule tagged `MVP0`
-that names a part built later is built in MVP 0 only in the form `mvp0/30` §5 gives. `AC-*` rows for MVP 1
-and later are written when that MVP is planned (`delivery/62` R-RDM-03).
+that names a part built later is built in MVP 0 only in the form `mvp0/30` §5 gives. For MVP 1 see `mvp1/31` §5.
+Each MVP gets its `AC-*` rows when it is planned (`delivery/62` R-RDM-03).
 
 ---
 
@@ -136,7 +140,7 @@ These hold in every MVP. A change that breaks one is a design decision with an R
 
 | Area | MVP 0 | MVP 1 | MVP 2 | MVP 3 | Later |
 |---|---|---|---|---|---|
-| Setup file | TOML | TOML; Level 1 of the language | — | Level 2 | full grammar |
+| Setup file | TOML | TOML and language Level 1 | — | Level 2 | full grammar |
 | Body | Python `plan(input, senses)` | WASM component, typed WIT, fixed body templates | code gene (Rust only) | — | Python candidates |
 | Organs | `thrive`, `breed`, `niches` (pyribs) | `seed`/`grow`, `thrive`, `population`, `breed`, the `niches` archive (D-19) | `pain` | `temperature`, `sleep` | the `niches` runtime hook (D-27), `energy`, `metabolism`, `trail`, `field`, `herd`, `immune` |
 | Judge | gates, normalized scores, baseline, promotion test | gates, sandbox limits, scorecards, promotion test | promotion test in the private runner | — | — |
@@ -165,6 +169,7 @@ Not in any MVP: live self-change. Every live change waits for the owner's yes.
 | Deploy and signer, runtime | `engine/22`, `engine/25` | Later (with a real user) |
 | Command line tool | `engine/20` | MVP 0 (`sporo0`), MVP 1 |
 | MVP 0 package `sporo0` | `mvp0/30` | MVP 0 |
+| Rust workspace, SDK and habitats | `mvp1/31` | MVP 1 |
 
 ## 6. Architecture decisions (summary)
 
@@ -188,6 +193,12 @@ Not in any MVP: live self-change. Every live change waits for the owner's yes.
 | First user | game designers who can code; other audiences in the order of §0 | D-16, P-8 |
 | Number tuning | MVP 1 ships a ready body template, so a balance problem needs a simulator and no template | D-17, `engine/20` §2 |
 | Second habitat | MVP 1's second test habitat is a game economy | D-18, `delivery/62` |
+| Measures | summarize all train results by unit, select units by tag and measure them with a separate MeasureId | D-56, `mvp1/31` |
+| MVP 1 rules | the engine's acceptance criteria and reduced rules live together | D-57, `mvp1/31` |
+| Engine streams | tagged SHA-256 keys, ChaCha20, separate project keys for the first check and the bootstrap | D-58, `engine/24` |
+| Workers | a thread pool and a spawned judge runner, with no compiled machine code read from disk | D-59, `engine/25` |
+| Promotion history | import spent sets from MVP 0 and close tested runs to more seasons | D-60, `mvp1/31` |
+| Simulator timeouts | retry at most three times, then stop the run and name the case | D-61, `mvp1/31` |
 | Niches in MVP 1 | the niche archive is built in MVP 1; the runtime hook waits for the runtime | D-19, D-27, `concept/11` |
 | Binding checks | the habitat determinism check (R-CORE-16) and the audience order (R-RDM-05) are rules, not guidance | D-20 |
 | The simulator | the owner's own process in any language, one protocol over stdin/stdout, checked every season | D-29, `concept/10` R-CORE-18..21 |
@@ -236,6 +247,8 @@ docs/spec/
     27-ai-cost.md                 budgets, cache, async AI children
   mvp0/
     30-python-test.md             MVP 0: layout, setup file, steps, MVP 0 forms, acceptance criteria
+  mvp1/
+    31-rust-engine.md             MVP 1: layout, engine rules, MVP 1 forms, acceptance criteria
   delivery/
     60-testing.md                 test rules, determinism checks, CI gates
     61-repo-release-governance.md repo layout, branches, commits, progress from git, RFCs, license

@@ -28,9 +28,9 @@ arrives, and that joined season is recorded so replay still works (`engine/27`).
 job runs. A failed build is saved with its log, and that child is out.
 
 **R-SEA-05** `MVP1` **Test in stages.** One job takes one child through all stages on one worker. Stage A runs 5 quick
-smoke inputs. Stage B runs all train inputs of the niche (sharded only when there are very many). Stage C runs every
-confirmed pain test on all saved inputs. A failed gate stops the job, so bad children cost little. (Stage C from
-MVP 2.)
+smoke inputs. Stage B runs every candidate on all train inputs (sharded only when there are very many). A case
+names its units. Niches select the resulting unit records by tag for scoring (D-56). From MVP 2, stage C runs every
+confirmed pain test on all saved inputs. A failed gate stops the job.
 
 **R-SEA-06** `MVP0` **Score and keep.** Gates first (INV-3). The judge turns the survivors' outputs into the `thrive`
 numbers; each line is divided by the baseline's value before its weight is applied, so minutes and orders add up

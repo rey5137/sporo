@@ -29,9 +29,9 @@ container shares the host kernel (D-8). No network, a read-only file system, har
 prebuilt, vendored libraries; proc macros and build scripts are allowed only inside that set. A Python build runs the
 module's imports, so it is treated as running untrusted code.
 
-**R-SEC-02** `MVP1` **Run sandbox.** Wasmtime with the fixed import set (`engine/24` R-DET-08), fuel and memory limits,
-in a separate worker process with no network and no database password. Workers send results over a pipe to the
-scheduler, which checks them.
+**R-SEC-02** `MVP1` **Run sandbox.** Wasmtime with the fixed import set (`engine/24` R-DET-08), fuel and memory limits.
+Workers have no network or database password. The scheduler checks their results. MVP 1 uses a pool of worker
+threads (D-59). From stage 2 (`MVP2`), each worker runs in a separate process and sends results over a pipe.
 
 **R-SEC-03** `MVP1` Compiled machine code is never loaded from a place others can write, because Wasmtime's
 `Module::deserialize` is unsafe with bad bytes.
@@ -52,8 +52,8 @@ cannot tell when it is live.
 **R-SEC-07** `MVP2` **Secrets.** The AI key lives only in the proposer process. Build and run sandboxes get no
 environment variables.
 
-**R-SEC-08** `MVP1` **Privacy.** Saved inputs and call logs are redacted, encrypted at rest, and deleted after their end
-date by the cleanup rules (`engine/21` R-STO-04, R-STO-05).
+**R-SEC-08** `MVP1` **Privacy.** Redact saved inputs and call logs. Record `expires_at` and delete expired data by
+mark and sweep (`engine/21` R-STO-04, R-STO-05). `Later` Encrypt saved inputs and call logs at rest.
 
 **R-SEC-09** `MVP1` **The owner's simulator is trusted but contained.** It is the owner's code, so it runs outside the
 run sandbox (D-29), but the worker starts it with an empty environment, a fixed working directory and no secrets, and
