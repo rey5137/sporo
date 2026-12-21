@@ -67,9 +67,9 @@ def hash_inputs(raw: tuple[bytes, bytes]) -> str:
 
 
 def _seed(value: str) -> int:
-    if not isinstance(value, str) or not value.isdecimal() or int(value) >= 2**64:
+    if not isinstance(value, str) or not value.isdecimal() or (seed := int(value)) >= 2**64:
         raise ValueError("invalid unsigned seed")
-    return int(value)
+    return seed
 
 
 def _integer(value: object) -> int:

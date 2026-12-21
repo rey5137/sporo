@@ -26,9 +26,10 @@ def why(record: fossil.Fossil) -> str:
             value = getattr(card, name)
             base = getattr(baseline[i], name)
             sources = [getattr(parent[i], name) for parent in parents]
-            if value == base and all(source == value for source in sources):
+            differs_from_parents = any(source != value for source in sources)
+            if value == base and not differs_from_parents:
                 continue
-            changed += any(source != value for source in sources)
+            changed += differs_from_parents
             original += value != base
             columns = "".join(f" parent{j}={source}" for j, source in enumerate(sources, 1))
             lines.append(f"genes[{i}].{name}{columns} fossil={value} baseline={base}")

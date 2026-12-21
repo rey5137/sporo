@@ -47,14 +47,13 @@ def main(argv: list[str] | None = None) -> int:
         path = save_archive(result)
         logged = promote_logged(result, args.workers)
         test = logged.result
-        if test.verdict == "pass":
-            published = fossil.publish(fossil.from_run(result, logged.row))
+        published = fossil.publish(fossil.from_run(result, logged.row)) if test.verdict == "pass" else None
     except (ValueError, OSError) as error:
         parser.error(str(error))
     winner = result.proposal.evaluation
     print(f"Proposal {winner.digest.hex()}  train score {winner.overall.value.hex()}")
     print(path)
-    if test.verdict == "pass":
+    if published is not None:
         print(f"Promotion passed. Result recorded in fossils/promotion_tests.toml. Fossil: {published}")
     else:
         print(f"Promotion failed ({test.verdict}). Result recorded in fossils/promotion_tests.toml. No fossil written.")
