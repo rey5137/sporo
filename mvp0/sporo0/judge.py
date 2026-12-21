@@ -10,8 +10,8 @@ from tempfile import TemporaryDirectory
 import tomli_w
 
 from . import sim
-from .body import plan
-from .config import Setup, Thrive, Values, load_baseline, read_guarded_bytes, train_safe_path
+from .body import PlanError, plan
+from .config import Setup, Thrive, Values, add_weight, load_baseline, read_guarded_bytes, train_safe_path
 from .inputs import STYLES, Inputs, load_train
 from .streams import Stream, genome_hash, promotion_key
 
@@ -158,8 +158,8 @@ def score(thrive: Thrive, result: Result, baseline: Result, style: str | None = 
             n = value / base if base else 1.0 + value / line.scale
             normalized.append(n)
             gain = 1.0 - n if direction == "less" else n - 1.0
+            weight = add_weight(weight, line.weight, direction, index)
             total += line.weight * gain
-            weight += line.weight
     if weight <= 0.0:
         raise ValueError("thrive requires positive total weight")
     return Score(tuple(normalized), total / weight)
@@ -220,13 +220,16 @@ class Baseline:
     result: Result
 
     def evaluate(self, genes: Genes, workers: int | None = None) -> Result | None:
-        """Drop failures before planning or playing a single match (INV-3)."""
+        """Check must lines before planning and drop planning failures before play (INV-3)."""
         if _failed_gate(self.thrive, genes, self.genes):
             return None
         if genes == self.genes:
             return self.result
-        changes = changes_from_current_cards(genes, self.genes)
-        return _aggregate(self.inputs, _play(self.inputs, genes, workers), changes)
+        try:
+            records = _play(self.inputs, genes, workers)
+        except PlanError:
+            return None
+        return _aggregate(self.inputs, records, changes_from_current_cards(genes, self.genes))
 
     def score(self, result: Result, style: str | None = None) -> Score:
         return score(self.thrive, result, self.result, style)
@@ -304,7 +307,15 @@ def _decode(raw: bytes, identity: dict, inputs: Inputs) -> Result:
 def prepare_baseline(
     inputs: Inputs, thrive: Thrive, genes: Genes, identity: dict, raw: bytes | None, workers: int | None
 ) -> Baseline:
-    result = _aggregate(inputs, _play(inputs, genes, workers), 0) if raw is None else _decode(raw, identity, inputs)
+    try:
+        if raw is None:
+            result = _aggregate(inputs, _play(inputs, genes, workers), 0)
+        else:
+            # Cached matches do not exempt the baseline from the planning gate.
+            plan(sim.PUBLISHED, genes)
+            result = _decode(raw, identity, inputs)
+    except PlanError as error:
+        raise ValueError(f"baseline failed planning gate: {error}") from error
     baseline = Baseline(inputs, thrive, genes, result)
     baseline.score(result)
     return baseline

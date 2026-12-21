@@ -201,17 +201,23 @@ def load_baseline(path: Path, genes: tuple[Gene, ...]) -> tuple[Values, ...]:
 
 
 def _parse_baseline(data: dict, genes: tuple[Gene, ...]) -> tuple[Values, ...]:
-    ids = [str(c.id) for c in load_cards() if c.kind == "creature"]
+    published = tuple(c for c in load_cards() if c.kind == "creature")
+    ids = {str(c.id) for c in published}
     creatures = data.get("creatures")
-    if set(data) != {"creatures"} or not isinstance(creatures, dict) or set(creatures) != set(ids):
+    if set(data) != {"creatures"} or not isinstance(creatures, dict) or set(creatures) != ids:
         raise ValueError("thrive.baseline expected exactly the published creature ids in [creatures]")
     result = []
-    for number in ids:
+    for card in published:
+        number = str(card.id)
         location = f"thrive.baseline.creatures.{number}"
         values = _record(Values, creatures[number], location)
         for gene in genes:
             if not gene.min <= getattr(values, gene.name) <= gene.max:
                 raise ValueError(f"{location}.{gene.name} outside {gene.min}..{gene.max}")
+        for name in ("cost", "attack", "defense"):
+            expected = getattr(card, name)
+            if getattr(values, name) != expected:
+                raise ValueError(f"{location}.{name} expected published value {expected}")
         result.append(values)
     return tuple(result)
 
@@ -231,9 +237,21 @@ def _check_genes(genes: tuple[Gene, ...]) -> None:
             raise ValueError(f"{location}.min must be less than max for mutation")
 
 
+def add_weight(total: float, weight: int, direction: str, index: int) -> float:
+    """Accumulate in scoring order and name the first overflowing line (D-54)."""
+    try:
+        total += float(weight)
+    except OverflowError as error:
+        raise ValueError(f"thrive.{direction}[{index}].weight too large for float") from error
+    if not -float("inf") < total < float("inf"):
+        raise ValueError(f"thrive.{direction}[{index}].weight makes total weight nonfinite")
+    return total
+
+
 def _check_measures(thrive: Thrive) -> None:
     if not thrive.less and not thrive.more:
         raise ValueError("thrive needs at least one less or more line")
+    weight = 0.0
     for direction, lines in (("less", thrive.less), ("more", thrive.more)):
         for index, line in enumerate(lines):
             location = f"thrive.{direction}[{index}]"
@@ -241,6 +259,7 @@ def _check_measures(thrive: Thrive) -> None:
                 raise ValueError(f"{location}.measure unknown measure {line.measure}")
             if line.weight <= 0:
                 raise ValueError(f"{location}.weight must be positive")
+            weight = add_weight(weight, line.weight, direction, index)
             # Only the distance measure needs match results to tell whether its baseline is zero.
             if line.measure == "changes_from_current_cards" and line.scale is None:
                 raise ValueError(f"{location}.scale required for {line.measure}")

@@ -72,7 +72,7 @@ def _evaluate(run: Candidate, inputs: Inputs, workers: int | None) -> judge.Prom
         baseline = _baseline(inputs, run.thrive, run.baseline, workers)
         candidate = baseline.evaluate(run.genes, workers)
         if candidate is None:
-            raise ValueError("promotion proposal failed a must check")
+            raise ValueError("promotion proposal failed a must check or planning gate")
     except judge.UndefinedScore:
         return judge.PromotionResult("undefined", None, None)
     return judge.bootstrap(inputs, run.thrive, baseline.result, candidate, run.identity.project_seed)

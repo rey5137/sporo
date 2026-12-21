@@ -15,8 +15,9 @@ import pytest
 import tomli_w
 
 from sporo0 import cli, judge, search, sim
+from sporo0.body import PlanError
 from sporo0.config import Values, load_setup
-from sporo0.inputs import STYLES, Deck, Inputs, load_train
+from sporo0.inputs import STYLES, Deck, Inputs, Pairing, load_train
 from sporo0.judge import Baseline, Record, Score
 from sporo0.streams import genome_hash, season_seed
 
@@ -213,6 +214,44 @@ def test_search_rejections_consume_slots(setup, baseline, monkeypatch):
     assert births.call_count == 2 * 2 * 3 * 3
     assert [e.birth.kind for e in result[1]] == ["baseline"] * 3
     judge._play.assert_not_called()
+
+
+def test_search_plan_error_consumes_slot(setup, monkeypatch):
+    """AC-M0-07, D-55: reject child one once across niches and still archive child two."""
+    genes = judge.baseline_genes(setup)
+    rejected = (Values(2, 2, 1), *genes[1:])
+    valid = tuple(replace(g, cost=g.cost + 1) for g in genes[:4]) + genes[4:]
+    decks = tuple(Deck(i, style, ()) for i, style in enumerate(STYLES))
+    pairs = tuple(Pairing(a, b, 0, i) for i, (a, b) in enumerate(((0, 1), (0, 2), (1, 2), (1, 2))))
+    inputs = Inputs("train", 1, decks, pairs)
+    play = Mock(return_value=[(0, 1), (0, 1), (0, 1), (1, 1)])
+    monkeypatch.setattr(sim, "play_matches", play)
+    base = judge.prepare_baseline(inputs, setup.thrive, genes, judge.cache_identity(inputs, genes), None, 1)
+    monkeypatch.setattr(search, "train_baseline", Mock(return_value=base))
+    plan = judge.plan
+
+    def selective(cards, genes):
+        if genes == rejected:
+            raise PlanError("cannot plan child one")
+        return plan(cards, genes)
+
+    planner = Mock(side_effect=selective)
+    monkeypatch.setattr(judge, "plan", planner)
+    archives = []
+    for _ in range(2):
+        mutate = Mock(side_effect=[rejected, valid] * len(STYLES))
+        monkeypatch.setattr(search, "_mutate", mutate)
+        planner.reset_mock()
+        play.reset_mock()
+        result = search.run_search(Path("examples/cardgame.toml"), 1, 1, 3)
+        assert mutate.call_count == 2 * len(STYLES)
+        assert planner.call_args_list == [call(sim.PUBLISHED, rejected), call(sim.PUBLISHED, valid)]
+        play.assert_called_once()
+        assert [(e.birth.niche, e.birth.child_no, e.evaluation.genes) for e in result.elites] == [
+            (style, number, genome) for style in STYLES for number, genome in ((0, genes), (2, valid))
+        ]
+        archives.append(search._archive_bytes(result))
+    assert archives[0] == archives[1]
 
 
 def test_search_shared_memo(setup, baseline, monkeypatch):

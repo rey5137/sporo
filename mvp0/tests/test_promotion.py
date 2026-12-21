@@ -16,7 +16,8 @@ from unittest.mock import Mock
 import pytest
 import tomli_w
 
-from sporo0 import cli, fossil, judge, promotion, search
+from sporo0 import cli, fossil, judge, promotion, search, sim
+from sporo0.body import PlanError
 from sporo0.config import load_setup
 from sporo0.generate import generate
 from sporo0.inputs import STYLES, Deck, Inputs, Pairing
@@ -239,6 +240,33 @@ def test_promotion_refusal(attempt, monkeypatch, capsys):
     assert not evaluate.called
 
 
+def test_promotion_plan_error_leaves_set_available(attempt, monkeypatch):
+    """AC-M0-07, AC-M0-22, D-55: a planning refusal precedes bootstrap and consumes no attempt."""
+    run, inputs = attempt
+    plan = judge.plan
+
+    def refuse(cards, genes):
+        if genes == run.proposal.evaluation.genes:
+            raise PlanError("cannot plan proposal")
+        return plan(cards, genes)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(judge, "plan", refuse)
+        bootstrap = Mock(side_effect=AssertionError("unexpected bootstrap"))
+        patch.setattr(judge, "bootstrap", bootstrap)
+        for _ in range(2):
+            with pytest.raises(ValueError, match="promotion proposal failed .*planning gate"):
+                promotion.promote(run, 1)
+            assert not LOG.exists()
+        bootstrap.assert_not_called()
+    result = promotion.promote(run, 1)
+    before = LOG.read_bytes()
+    (row,) = tomllib.loads(before.decode())["tests"]
+    assert row["promotion_hash"] == inputs.set_hash and row["verdict"] == result.verdict
+    assert promotion.promote(run, 1) == result
+    assert LOG.read_bytes() == before
+
+
 def test_promotion_recomputed_scores(attempt, monkeypatch):
     """AC-M0-22: compare both recomputed scores, including when the verdict is unchanged."""
     run, inputs = attempt
@@ -360,6 +388,31 @@ def test_promotion_process_replay(workspace, passing):
             directory.rename("cold-one-worker")
             LOG.rename("cold-one-worker.toml")
     assert results[0] == results[1] == results[2]
+
+
+def test_promotion_real_pass_worker_bytes(workspace, monkeypatch):
+    """AC-M0-17: real baseline and proposal matches through independent cold publication."""
+    train = _install_train(monkeypatch)
+    # One deck per style. Seed 12 gives wins (12, 13, 5) before and (10, 14, 6) after.
+    inputs = _install_promotion(monkeypatch, train, seed=12)
+    matches = Mock(wraps=sim.play_matches)
+    monkeypatch.setattr(sim, "play_matches", matches)
+    results = []
+    for workers in (1, 4):
+        matches.reset_mock()
+        assert cli.main([*ARGS[:-1], str(workers)]) == 0
+        assert [(len(c.args[1]), c.args[2]) for c in matches.call_args_list] == [(30, workers)] * 2
+        (path,) = LOG.parent.glob("sporo0-*.toml")
+        (row,) = tomllib.loads(LOG.read_text())["tests"]
+        assert row["verdict"] == "pass" and row["promotion_hash"] == inputs.set_hash
+        (cache_file,) = Path("data/promotion/baseline").glob("*.toml")
+        (archive,) = Path("runs").glob("*/archive.toml")
+        results.append((path.name, path.read_bytes(), LOG.read_bytes(), cache_file.read_bytes(), archive.read_bytes()))
+        if workers == 1:
+            archive.rename("first-archive.toml")
+            LOG.parent.rename("first-fossils")
+            cache_file.parent.rename("first-baseline")
+    assert results[0] == results[1]
 
 
 @pytest.mark.parametrize("overflow", [False, True], ids=["zero-denominator", "nonfinite-index"])
@@ -507,6 +560,33 @@ def passed(attempt, monkeypatch):
     assert cli.main(ARGS) == 0
     assert (LOG.read_bytes(), path.read_bytes()) == before
     return run, inputs, path
+
+
+def test_fossil_replay_plan_error(workspace, monkeypatch):
+    """AC-M0-07, AC-M0-12: stop the golden replay before ranking or promotion."""
+    real_play = judge._play
+    _install_train(monkeypatch)
+    baseline_play = judge._play
+    path = ROOT / "tests/fixtures/fossil-v1.toml"
+    before = path.read_bytes()
+    record = fossil.read(path)
+
+    def play(inputs, genes, workers):
+        if genes == record.genes:
+            return real_play(inputs, genes, workers)
+        return baseline_play(inputs, genes, workers)
+
+    planner = Mock(side_effect=PlanError("cannot plan fossil"))
+    monkeypatch.setattr(judge, "_play", play)
+    monkeypatch.setattr(judge, "plan", planner)
+    monkeypatch.setattr(search, "_scored", Mock(side_effect=AssertionError("unexpected ranking")))
+    monkeypatch.setattr(promotion, "replay", Mock(side_effect=AssertionError("unexpected promotion")))
+    for workers in (1, 4):
+        planner.reset_mock()
+        with pytest.raises(ValueError, match="fossil failed .*planning gate"):
+            fossil.replay(path, workers=workers)
+        planner.assert_called_once_with(sim.PUBLISHED, record.genes)
+        assert not LOG.exists() and path.read_bytes() == before
 
 
 def test_fossil_replay(passed, monkeypatch):
