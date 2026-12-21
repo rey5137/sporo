@@ -95,6 +95,7 @@ form is `mvp0/30` R-M0-08.
 
 ```toml
 [fossil]
+format = 1                       # layout version (RFC 0001); the engine's own sequence is set in MVP 1
 id = "route-2026-12-20-a3f9"
 plan = "sha256:9c1e..."
 genome = "sha256:51b0..."
@@ -138,4 +139,4 @@ to the old fossil (`engine/25` R-SEC-05).
 approval file, a template's manifest, the compiled plan, an organ's saved state and the stores' layout. A reader
 refuses a version it does not know and names it. A fossil file is never rewritten: a later engine still reads and
 replays every fossil format a release has written, and a suite of old fossils proves it (`engine/24` R-DET-12,
-R-DET-13). The MVP 0 fossil (`mvp0/30` R-M0-08) records the `sporo0` version instead.
+R-DET-13).

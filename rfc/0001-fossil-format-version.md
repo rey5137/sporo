@@ -1,6 +1,6 @@
 # RFC 0001 — A format version in every fossil file
 
-- **Status:** draft
+- **Status:** accepted (2026-12-21, by the maintainer)
 - **Affects:** the fossil file (`docs/spec/engine/22-interfaces.md` §4, R-IFC-07, R-IFC-09; `docs/spec/mvp0/30-python-test.md`
   R-M0-08), AC-M0-12
 - **Discussion:** to be opened
