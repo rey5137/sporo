@@ -1,0 +1,1111 @@
+use super::*;
+/// AC-M1-12, AC-M1-35
+#[test]
+fn unit_records_round_trip_by_hash() {
+    sporo_conformance::units(|| Sqlite::memory().unwrap());
+}
+
+/// AC-M1-12, AC-M1-13
+#[test]
+fn blob_before_row_first_write_expiry_and_sweep() {
+    sporo_conformance::metadata(|| Sqlite::memory().unwrap());
+}
+
+/// AC-M1-36
+#[test]
+fn layout_round_trip_and_unknown_version() {
+    let factory = || Sqlite::memory().unwrap();
+
+    let store = Sqlite::connect(factory().0).unwrap();
+    assert_eq!(store.layout(), Ok(Layout::V1));
+    store.0.execute("UPDATE layout SET version=42", []).unwrap();
+    assert!(matches!(
+        Sqlite::connect(store.0),
+        Err(Error::UnknownLayout(42))
+    ));
+}
+
+/// AC-M1-36
+#[test]
+fn ambiguous_layout() {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch("CREATE TABLE layout(version INTEGER); INSERT INTO layout VALUES(1),(42);")
+        .unwrap();
+    assert!(Sqlite::connect(c).is_err());
+}
+
+use sporo_conformance::Memory;
+use sporo_core::hash::*;
+
+/// AC-M1-13
+#[test]
+fn live_call_retention() {
+    sporo_conformance::retention(|| Sqlite::memory().unwrap());
+}
+
+/// AC-M1-12
+#[test]
+fn required_fields_and_immutable_projections() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"k");
+    let run = Fact::Run {
+        run_key: RunKey(h),
+        fuel: 12,
+        result_kind: "ok".into(),
+    };
+    m.save(&mut b, &run, b"out", &[], None, 0).unwrap();
+    let result = result(b"out", b.put(b"k").unwrap());
+    m.save(&mut b, &result, b"result", &[run.key()], None, 0)
+        .unwrap();
+    let ok: bool =
+        m.0.query_row(
+            "SELECT run_key=?1 AND output_hash=?2 AND fuel=12 AND result_kind='ok'
+         AND case_hash=?1 AND simulator_id=?1 AND settings_hash=?1 AND result_hash=?3
+         FROM runs CROSS JOIN results",
+            params![
+                h.to_string(),
+                Sha256::digest(b"out").to_string(),
+                Sha256::digest(b"result").to_string()
+            ],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(ok);
+    for sql in [
+        "UPDATE facts SET blob_hash='bad'",
+        "UPDATE results SET result_hash='bad'",
+        "INSERT OR REPLACE INTO runs SELECT fact,run_key,output_hash,500,result_kind FROM runs",
+        "UPDATE runs SET fuel=1",
+        "DELETE FROM results",
+        "INSERT INTO layout VALUES(2,42)",
+    ] {
+        assert_eq!(
+            m.0.execute(sql, []).unwrap_err().sqlite_error_code(),
+            Some(rusqlite::ErrorCode::ConstraintViolation)
+        );
+    }
+}
+
+/// AC-M1-12
+#[test]
+fn immutable_summary_sources() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let a = ResultKey(Sha256::digest(b"a"));
+    let z = ResultKey(Sha256::digest(b"z"));
+    for set in [vec![a], vec![z], vec![a, z], vec![z, a]] {
+        m.save_units(&mut b, b"[]", &set, 0).unwrap();
+    }
+    assert_eq!(
+        m.0.query_row("SELECT count(*) FROM unit_sources", [], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        3
+    );
+}
+
+struct InterruptedRemoval {
+    inner: Memory,
+    after_unlink: bool,
+}
+impl BlobStore for InterruptedRemoval {
+    fn put(&mut self, d: &[u8]) -> Result<Sha256> {
+        self.inner.put(d)
+    }
+    fn get(&self, h: Sha256) -> Result<Vec<u8>> {
+        self.inner.get(h)
+    }
+    fn list(&self) -> Result<Vec<Sha256>> {
+        self.inner.list()
+    }
+    fn remove(&mut self, h: Sha256) -> Result<()> {
+        if self.after_unlink {
+            self.inner.remove(h)?;
+        }
+        Err(Error::Backend("interrupted collection".into()))
+    }
+}
+
+/// AC-M1-13, AC-M1-36
+#[test]
+fn publication_during_sweep_and_restart() {
+    let path = std::env::temp_dir().join(format!("sporo-gc-{}.sqlite", std::process::id()));
+    let mut m = Sqlite::open(&path).unwrap();
+    let mut inner = Memory::default();
+    let h = Sha256::digest(b"id");
+    sporo_conformance::candidate(&mut m, &mut inner, h, b"root");
+    let root = m
+        .save(
+            &mut inner,
+            &Fact::Fossil {
+                fossil_id: h,
+                cand_id: h,
+                engine_signature: "s".into(),
+            },
+            b"root",
+            &[],
+            None,
+            0,
+        )
+        .unwrap();
+    let orphan = inner.put(b"orphan").unwrap();
+    m.collect(&mut inner, 0, 3).unwrap();
+    drop(m);
+    let mut collector = Sqlite::open(&path).unwrap();
+    let publisher = Sqlite::open(&path).unwrap();
+    PUBLICATION.with(|slot| slot.replace(Some((publisher, root))));
+    let mut b = inner;
+    collector.collect(&mut b, 4, 3).unwrap();
+    assert_eq!(b.get(orphan), Err(Error::Missing));
+    assert_eq!(
+        b.get(collector.read(root, 4).unwrap().blob).unwrap(),
+        b"root"
+    );
+    collector
+        .status(&b, root, Status::Proposed, Status::Retired, 4)
+        .unwrap();
+    collector.collect(&mut b, 5, 3).unwrap();
+    assert!(collector.read(root, 5).is_ok());
+    collector.collect(&mut b, 8, 3).unwrap();
+    assert_eq!(collector.read(root, 8), Err(Error::Missing));
+    drop(collector);
+    PUBLICATION.with(|slot| assert!(slot.borrow().is_none()));
+    std::fs::remove_file(path).unwrap();
+}
+
+/// AC-M1-12. Equal worker coordinates use the decision hash as the final tie-break.
+#[test]
+fn logical_replay_order() {
+    let mut m = Sqlite::memory().unwrap();
+    let h = Sha256([0; 32]);
+    for (id, job, attempt, seq) in [
+        (5, 2, 1, 0),
+        (4, 1, 2, 0),
+        (3, 1, 1, 1),
+        (2, 1, 1, 0),
+        (1, 1, 1, 0),
+    ] {
+        m.append(&Decision {
+            id: Sha256([id; 32]),
+            season: h,
+            job: JobKey(Sha256([job; 32])),
+            attempt,
+            seq,
+            kind: "retry".into(),
+            result: h,
+        })
+        .unwrap();
+    }
+    assert_eq!(
+        m.decisions(h)
+            .unwrap()
+            .iter()
+            .map(|d| d.id.0[0])
+            .collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5]
+    );
+}
+
+/// AC-M1-13. Immediate collection must recheck even without an orphan marker.
+#[test]
+fn publication_after_snapshot() {
+    let path = std::env::temp_dir().join(format!("sporo-publish-{}.sqlite", std::process::id()));
+    let mut writer = Sqlite::open(&path).unwrap();
+    let mut collector = Sqlite::open(&path).unwrap();
+    let mut inner = Memory::default();
+    let h = Sha256::digest(b"id");
+    sporo_conformance::candidate(&mut writer, &mut inner, h, b"bundle");
+    let root = writer
+        .save(
+            &mut inner,
+            &Fact::Fossil {
+                fossil_id: h,
+                cand_id: h,
+                engine_signature: "s".into(),
+            },
+            b"bundle",
+            &[],
+            None,
+            0,
+        )
+        .unwrap();
+    PUBLICATION.with(|slot| slot.replace(Some((writer, root))));
+    let mut b = inner;
+    collector.collect(&mut b, 0, 0).unwrap();
+    assert_eq!(
+        b.get(collector.read(root, 0).unwrap().blob).unwrap(),
+        b"bundle"
+    );
+    drop(collector);
+    PUBLICATION.with(|slot| assert!(slot.borrow().is_none()));
+    std::fs::remove_file(path).unwrap();
+}
+
+fn run(h: Sha256) -> Fact {
+    Fact::Run {
+        run_key: RunKey(h),
+        fuel: 12,
+        result_kind: "ok".into(),
+    }
+}
+
+/// AC-M1-12
+#[test]
+fn interrupted_removal() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let k = m
+        .save(&mut b, &run(Sha256::digest(b"x")), b"x", &[], None, 0)
+        .unwrap();
+    let mut b = InterruptedRemoval {
+        inner: b,
+        after_unlink: true,
+    };
+    assert!(m.collect(&mut b, 0, 0).is_err());
+    assert_eq!(m.read(k, 1), Err(Error::Missing));
+    assert_eq!(b.get(k.1), Err(Error::Missing));
+    m.collect(&mut b, 1, 0).unwrap();
+}
+
+/// AC-M1-13
+#[test]
+fn collected_dependency() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"x");
+    let k = m.save(&mut b, &run(h), b"x", &[], None, 0).unwrap();
+    m.collect(&mut b, 0, 3).unwrap();
+    let case_hash = b.put(b"case").unwrap();
+    let simulator_id = SimId(b.put(b"simulator").unwrap());
+    let settings_hash = SettingsHash(b.put(b"settings").unwrap());
+    use Field::Hash;
+    let r = Fact::Result {
+        result_key: ResultKey(
+            hash_tuple(
+                "sporo/result/v1",
+                &[
+                    Hash(Sha256::digest(b"x")),
+                    Hash(case_hash),
+                    Hash(simulator_id.0),
+                    Hash(settings_hash.0),
+                ],
+            )
+            .unwrap(),
+        ),
+        case_hash,
+        simulator_id,
+        settings_hash,
+    };
+    m.save(&mut b, &r, b"result", &[k], None, 0).unwrap();
+    sporo_conformance::candidate(&mut m, &mut b, h, b"f");
+    let root = m
+        .save(
+            &mut b,
+            &Fact::Fossil {
+                fossil_id: h,
+                cand_id: h,
+                engine_signature: "s".into(),
+            },
+            b"f",
+            &[k, r.key()],
+            None,
+            0,
+        )
+        .unwrap();
+    m.collect(&mut b, 3, 3).unwrap();
+    assert_eq!(
+        m.status(&b, root, Status::Saved, Status::Proposed, 3),
+        Err(Error::Missing)
+    );
+}
+
+/// AC-M1-13
+#[test]
+fn expired_grace() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"x");
+    m.save(
+        &mut b,
+        &Fact::Input {
+            input_hash: InputHash(h),
+            origin: "real".into(),
+            day: "1".into(),
+            niche: "n".into(),
+            split: Split::Train,
+        },
+        b"x",
+        &[],
+        Some(5),
+        0,
+    )
+    .unwrap();
+    let k = m
+        .save(
+            &mut b,
+            &Fact::Pain {
+                pain_id: h,
+                input_hash: InputHash(h),
+            },
+            b"private details",
+            &[],
+            Some(5),
+            0,
+        )
+        .unwrap();
+    m.status(&b, k, Status::Saved, Status::Confirmed, 0)
+        .unwrap();
+    m.collect(&mut b, 5, 3).unwrap();
+    m.save(&mut b, &run(h), b"x", &[], None, 5).unwrap();
+    m.collect(&mut b, 8, 3).unwrap();
+    assert_eq!(
+        b.get(Sha256::digest(b"private details")),
+        Err(Error::Missing)
+    );
+    assert_eq!(m.read(k, 8), Err(Error::Expired(h)));
+    let (details, payload): (String, Vec<u8>) =
+        m.0.query_row(
+            "SELECT details_hash,payload FROM pains JOIN facts ON facts.id=pains.fact",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(details, Sha256::digest(b"private details").to_string());
+    let reference = Fact::Pain {
+        pain_id: h,
+        input_hash: InputHash(h),
+    };
+    assert_eq!(payload, serde_json::to_vec(&reference).unwrap());
+}
+
+/// AC-M1-13
+#[test]
+fn collectible_details() {
+    let m = Sqlite::memory().unwrap();
+    for column in ["author", "content"] {
+        assert!(m.0.prepare(&format!("SELECT {column} FROM pains")).is_err());
+    }
+}
+
+/// AC-M1-13
+#[test]
+fn season_edges() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"x");
+    sporo_conformance::candidate(&mut m, &mut b, h, b"candidate");
+    let candidate = m.read(Key(Kind::Candidate, h), 0).unwrap();
+    assert!(candidate.links.contains(&Key(Kind::Season, h)));
+
+    // A returning elite can have a different season from its original candidate.
+    let season = Sha256::digest(b"next");
+    b.put(b"x").unwrap();
+    let plan = Fact::Plan {
+        plan_hash: PlanHash(season),
+        body_plan_hash: BodyPlanHash(h),
+        score_plan_hash: ScorePlanHash(h),
+        sporo_version: "1".into(),
+    };
+    let round = Fact::Season {
+        season_id: season,
+        season_no: 2,
+        seed: "2".into(),
+        plan_hash: PlanHash(season),
+        inputset_hash: InputSetHash(h),
+        senses_hash: SensesHash(Sha256::digest(b"season")),
+        organ_state_hash: StateHash(Sha256::digest(b"season")),
+    };
+    let elite = Fact::Elite {
+        elite_id: h,
+        niche: "n".into(),
+        season,
+        rank: 1,
+        cand_id: h,
+    };
+    m.save(&mut b, &plan, b"plan", &[], None, 0).unwrap();
+    m.save(&mut b, &round, b"season", &[], None, 0).unwrap();
+    m.save(&mut b, &elite, b"elite", &[], None, 0).unwrap();
+    assert!(m.read(elite.key(), 0).unwrap().links.contains(&round.key()));
+    m.status(&b, elite.key(), Status::Saved, Status::Current, 0)
+        .unwrap();
+    m.collect(&mut b, 0, 0).unwrap();
+    for (f, bytes) in [(round, &b"season"[..]), (plan, b"plan")] {
+        assert_eq!(b.get(m.read(f.key(), 0).unwrap().blob).unwrap(), bytes);
+    }
+}
+
+/// AC-M1-12
+#[test]
+fn result_provenance() {
+    for order in [[b"a", b"b"], [b"b", b"a"]] {
+        let mut m = Sqlite::memory().unwrap();
+        let mut b = Memory::default();
+        let result = result(b"same output", b.put(b"context").unwrap());
+        for data in order {
+            let r = m
+                .save(
+                    &mut b,
+                    &run(Sha256::digest(data)),
+                    b"same output",
+                    &[],
+                    None,
+                    0,
+                )
+                .unwrap();
+            m.save(&mut b, &result, b"x", &[r], None, 0).unwrap();
+        }
+        let mut expected = [b"a", b"b"].map(|d| Sha256::digest(d).to_string());
+        expected.sort();
+        let mut stmt =
+            m.0.prepare("SELECT run_key FROM result_runs ORDER BY run_key")
+                .unwrap();
+        let history = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(history, expected);
+        assert!(m.read(result.key(), 0).unwrap().links.is_empty());
+    }
+}
+
+thread_local! {
+    static PUBLICATION: std::cell::RefCell<Option<(Sqlite, Key)>> = const { std::cell::RefCell::new(None) };
+}
+pub(super) fn after_snapshot(b: &dyn BlobStore, now: i64) {
+    PUBLICATION.with(|slot| {
+        if let Some((mut writer, key)) = slot.take() {
+            writer
+                .status(b, key, Status::Saved, Status::Proposed, now)
+                .unwrap();
+        }
+    });
+}
+
+/// AC-M1-13
+#[test]
+fn retry_after_marker() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = InterruptedRemoval {
+        inner: Memory::default(),
+        after_unlink: false,
+    };
+    let h = b.put(b"x").unwrap();
+    m.collect(&mut b, 0, 3).unwrap();
+    assert!(m.collect(&mut b, 3, 3).is_err());
+    m.collect(&mut b.inner, 4, 3).unwrap();
+    assert_eq!(b.get(h), Err(Error::Missing));
+}
+
+/// AC-M1-13. A new copy must not inherit the timer left by an interrupted unlink.
+#[test]
+fn restored_run_gets_a_new_grace_period() {
+    let path = std::env::temp_dir().join(format!("sporo-restore-{}.db", std::process::id()));
+    let mut m = Sqlite::open(&path).unwrap();
+    let mut b = InterruptedRemoval {
+        inner: Memory::default(),
+        after_unlink: true,
+    };
+    let r = run(Sha256::digest(b"run"));
+    m.save(&mut b, &r, b"out", &[], None, 0).unwrap();
+    m.collect(&mut b, 0, 3).unwrap();
+    assert!(m.collect(&mut b, 3, 3).is_err());
+    drop(m);
+    let mut m = Sqlite::open(&path).unwrap();
+    m.save(&mut b.inner, &r, b"out", &[], None, 4).unwrap();
+    m.collect(&mut b.inner, 4, 3).unwrap();
+    assert_eq!(m.read(r.key(), 4).unwrap().fact, r);
+    m.collect(&mut b.inner, 7, 3).unwrap();
+    assert_eq!(m.read(r.key(), 7), Err(Error::Missing));
+    drop(m);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// AC-M1-13. Inserting the same collected root cannot bypass publication checks.
+#[test]
+fn restored_root_requires_its_dependencies() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"input");
+    let input = Fact::Input {
+        input_hash: InputHash(h),
+        origin: "real".into(),
+        day: "1".into(),
+        niche: "n".into(),
+        split: Split::Train,
+    };
+    let pain = Fact::Pain {
+        pain_id: h,
+        input_hash: InputHash(h),
+    };
+    m.save(&mut b, &input, b"input", &[], Some(5), 0).unwrap();
+    m.save(&mut b, &pain, b"details", &[], Some(5), 0).unwrap();
+    m.status(&b, pain.key(), Status::Saved, Status::Confirmed, 0)
+        .unwrap();
+    m.collect(&mut b, 5, 0).unwrap();
+    assert_eq!(
+        m.save(&mut b, &pain, b"details", &[], Some(5), 5),
+        Err(Error::Missing)
+    );
+    assert_eq!(m.read(pain.key(), 6), Err(Error::Expired(h)));
+}
+
+fn season(h: Sha256, senses: Sha256, state: Sha256) -> Fact {
+    Fact::Season {
+        season_id: h,
+        season_no: 1,
+        seed: "1".into(),
+        plan_hash: PlanHash(h),
+        inputset_hash: InputSetHash(h),
+        senses_hash: SensesHash(senses),
+        organ_state_hash: StateHash(state),
+    }
+}
+
+/// AC-M1-12, AC-M1-13
+#[test]
+fn pinned_season_retains_verified_blobs() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"plan");
+    let plan = Fact::Plan {
+        plan_hash: PlanHash(h),
+        body_plan_hash: BodyPlanHash(h),
+        score_plan_hash: ScorePlanHash(h),
+        sporo_version: "1".into(),
+    };
+    m.save(&mut b, &plan, b"plan", &[], None, 0).unwrap();
+    let s = season(h, Sha256::digest(b"senses"), Sha256::digest(b"state"));
+    assert_eq!(
+        m.save(&mut b, &s, b"season", &[], None, 0),
+        Err(Error::Missing)
+    );
+    let senses = b.put(b"senses").unwrap();
+    assert_eq!(
+        m.save(&mut b, &s, b"season", &[], None, 0),
+        Err(Error::Missing)
+    );
+    let state = b.put(b"state").unwrap();
+    let k = m.save(&mut b, &s, b"season", &[], None, 0).unwrap();
+    m.status(&b, k, Status::Saved, Status::Pinned, 0).unwrap();
+    m.collect(&mut b, 0, 0).unwrap();
+    assert_eq!(b.get(senses).unwrap(), b"senses");
+    assert_eq!(b.get(state).unwrap(), b"state");
+    m.status(&b, k, Status::Pinned, Status::Retired, 1).unwrap();
+    m.collect(&mut b, 1, 0).unwrap();
+    assert_eq!(b.get(senses), Err(Error::Missing));
+    assert_eq!(b.get(state), Err(Error::Missing));
+}
+
+/// AC-M1-12, AC-M1-13
+#[test]
+fn restored_result_verifies_new_producer_and_preserves_history() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"result");
+    let r = result(b"output", h);
+    let a = m
+        .save(&mut b, &run(Sha256::digest(b"a")), b"output", &[], None, 0)
+        .unwrap();
+    m.save(&mut b, &r, b"result", &[a], None, 0).unwrap();
+    m.collect(&mut b, 0, 0).unwrap();
+    let producer = run(Sha256::digest(b"b"));
+    let current = producer.key();
+    assert_eq!(
+        m.save(&mut b, &r, b"result", &[current], None, 0),
+        Err(Error::Missing)
+    );
+    sporo_conformance::candidate(&mut m, &mut b, h, b"bundle");
+    let fossil = Fact::Fossil {
+        fossil_id: h,
+        cand_id: h,
+        engine_signature: "s".into(),
+    };
+    let root = m
+        .save(&mut b, &fossil, b"bundle", &[r.key()], None, 0)
+        .unwrap();
+    assert_eq!(
+        m.status(&b, root, Status::Saved, Status::Proposed, 0),
+        Err(Error::Missing)
+    );
+    m.save(&mut b, &producer, b"output", &[], None, 0).unwrap();
+    m.save(&mut b, &r, b"result", &[current], None, 0).unwrap();
+    m.status(&b, root, Status::Saved, Status::Proposed, 0)
+        .unwrap();
+    m.collect(&mut b, 1, 0).unwrap();
+    assert!(m.read(r.key(), 1).unwrap().links.is_empty());
+    assert_eq!(m.read(a, 1), Err(Error::Missing));
+    assert_eq!(m.read(current, 1), Err(Error::Missing));
+    let n: i64 =
+        m.0.query_row("SELECT count(*) FROM result_runs", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(n, 2);
+}
+
+/// AC-M1-12
+#[test]
+fn default_connection_cannot_replace_immutable_rows() {
+    let path = std::env::temp_dir().join(format!("sporo-replace-{}.db", std::process::id()));
+    let mut m = Sqlite::open(&path).unwrap();
+    let mut b = Memory::default();
+    m.save(&mut b, &run(Sha256::digest(b"r")), b"out", &[], None, 0)
+        .unwrap();
+    let other = Connection::open(&path).unwrap();
+    let attempts = [
+        "INSERT OR REPLACE INTO runs SELECT fact,run_key,output_hash,500,result_kind FROM runs",
+        "INSERT OR REPLACE INTO facts(kind,digest,blob_hash,payload,status)
+         SELECT kind,digest,blob_hash,payload,1 FROM facts",
+    ]
+    .map(|sql| other.execute(sql, []));
+    drop(other);
+    drop(m);
+    std::fs::remove_file(path).unwrap();
+    for result in attempts {
+        assert_eq!(
+            result.unwrap_err().sqlite_error_code(),
+            Some(rusqlite::ErrorCode::ConstraintViolation)
+        );
+    }
+}
+
+/// AC-M1-13
+#[test]
+fn reject_expiring_fossil() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"f");
+    let f = Fact::Fossil {
+        fossil_id: h,
+        cand_id: h,
+        engine_signature: "s".into(),
+    };
+    assert_eq!(
+        m.save(&mut b, &f, b"f", &[], Some(5), 0),
+        Err(Error::Corrupt)
+    );
+    assert_eq!(m.read(f.key(), 5), Err(Error::Missing));
+}
+
+/// AC-M1-35
+#[test]
+fn candidate_parents_reject_paths_and_keep_ancestry() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"parent");
+    sporo_conformance::candidate(&mut m, &mut b, h, b"parent");
+    let mut child = m.read(Key(Kind::Candidate, h), 0).unwrap().fact;
+    let mut bad = serde_json::to_value(&child).unwrap();
+    bad["Candidate"]["parent_ids"] = serde_json::json!("../latest");
+    assert!(serde_json::from_value::<Fact>(bad.clone()).is_err());
+    bad["Candidate"]["parent_ids"] = serde_json::json!(["../latest"]);
+    assert!(serde_json::from_value::<Fact>(bad).is_err());
+    let id = Sha256::digest(b"child");
+    if let Fact::Candidate {
+        cand_id,
+        parent_ids,
+        ..
+    } = &mut child
+    {
+        *cand_id = id;
+        *parent_ids = vec![h];
+    }
+    let k = m.save(&mut b, &child, b"child", &[], None, 0).unwrap();
+    assert!(
+        m.read(k, 0)
+            .unwrap()
+            .links
+            .contains(&Key(Kind::Candidate, h))
+    );
+    let fossil = Fact::Fossil {
+        fossil_id: id,
+        cand_id: id,
+        engine_signature: "s".into(),
+    };
+    let root = m.save(&mut b, &fossil, b"f", &[], None, 0).unwrap();
+    m.status(&b, root, Status::Saved, Status::Proposed, 0)
+        .unwrap();
+    m.collect(&mut b, 0, 0).unwrap();
+    assert!(m.read(Key(Kind::Candidate, h), 0).is_ok());
+}
+
+/// AC-M1-12, R-STO-06
+#[test]
+fn input_split_is_closed() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"x");
+    m.save(&mut b, &run(h), b"x", &[], None, 0).unwrap();
+    assert!(serde_json::from_str::<Split>(r#""trian""#).is_err());
+    for (split, data) in [
+        (Split::Train, &b"train"[..]),
+        (Split::Promotion, b"promotion"),
+    ] {
+        let input = Fact::Input {
+            input_hash: InputHash(Sha256::digest(data)),
+            origin: "real".into(),
+            day: "1".into(),
+            niche: "n".into(),
+            split,
+        };
+        let key = m.save(&mut b, &input, data, &[], Some(5), 0).unwrap();
+        assert_eq!(m.read(key, 0).unwrap().fact, input);
+    }
+    let sql = "INSERT INTO inputs VALUES(1,'h','real','1','n','trian')";
+    assert_eq!(
+        m.0.execute(sql, []).unwrap_err().sqlite_error_code(),
+        Some(rusqlite::ErrorCode::ConstraintViolation)
+    );
+}
+
+fn result(output: &[u8], context: Sha256) -> Fact {
+    use Field::Hash;
+    let key = hash_tuple(
+        "sporo/result/v1",
+        &[
+            Hash(Sha256::digest(output)),
+            Hash(context),
+            Hash(context),
+            Hash(context),
+        ],
+    )
+    .unwrap();
+    Fact::Result {
+        result_key: ResultKey(key),
+        case_hash: context,
+        simulator_id: SimId(context),
+        settings_hash: SettingsHash(context),
+    }
+}
+
+fn fossil(m: &mut Sqlite, b: &mut Memory, links: &[Key]) -> Key {
+    let h = Sha256::digest(b"bundle");
+    sporo_conformance::candidate(m, b, h, b"bundle");
+    m.save(
+        b,
+        &Fact::Fossil {
+            fossil_id: h,
+            cand_id: h,
+            engine_signature: "s".into(),
+        },
+        b"bundle",
+        links,
+        None,
+        0,
+    )
+    .unwrap()
+}
+
+fn saved_call(m: &mut Sqlite, b: &mut Memory) -> (Key, Fact) {
+    let input_hash = save_input(m, b, 99);
+    m.collect(b, 0, 3).unwrap();
+    call_fixture(m, b, input_hash)
+}
+
+fn save_input(m: &mut Sqlite, b: &mut Memory, expiry: i64) -> InputHash {
+    let input = b.put(b"input").unwrap();
+    let input_hash = InputHash(input);
+    m.save(
+        b,
+        &Fact::Input {
+            input_hash,
+            origin: "real".into(),
+            day: "1".into(),
+            niche: "n".into(),
+            split: Split::Train,
+        },
+        b"input",
+        &[],
+        Some(expiry),
+        0,
+    )
+    .unwrap();
+    input_hash
+}
+
+fn call_fixture(m: &mut Sqlite, b: &mut Memory, input_hash: InputHash) -> (Key, Fact) {
+    let root = fossil(m, b, &[]);
+    (
+        root,
+        Fact::Call {
+            call_id: Sha256::digest(b"call"),
+            input_hash,
+            senses_hash: SensesHash(b.put(b"senses").unwrap()),
+            fossil_id: root.1,
+        },
+    )
+}
+
+fn assert_blob_reference(m: &Sqlite, key: Key, hash: Sha256) {
+    let found: bool = m.0.query_row(
+        "SELECT EXISTS(SELECT 1 FROM blob_references JOIN facts ON fact=id WHERE kind=? AND digest=? AND hash=?)",
+        params![key.0 as u8,key.1.to_string(),hash.to_string()],|r|r.get(0),
+    ).unwrap();
+    assert!(found);
+}
+
+/// AC-M1-13
+#[test]
+fn regression_pinned_input_set() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"manifest");
+    let plan_hash = Sha256::digest(b"plan");
+    let plan = Fact::Plan {
+        plan_hash: PlanHash(plan_hash),
+        body_plan_hash: BodyPlanHash(plan_hash),
+        score_plan_hash: ScorePlanHash(plan_hash),
+        sporo_version: "1".into(),
+    };
+    m.save(&mut b, &plan, b"plan", &[], None, 0).unwrap();
+    let state = b.put(b"state").unwrap();
+    let mut frozen = season(plan_hash, state, state);
+    if let Fact::Season { inputset_hash, .. } = &mut frozen {
+        *inputset_hash = InputSetHash(h);
+    }
+    assert_eq!(
+        m.save(&mut b, &frozen, b"season", &[], None, 0),
+        Err(Error::Missing)
+    );
+    assert_eq!(m.read(frozen.key(), 0), Err(Error::Missing));
+    b.put(b"manifest").unwrap();
+    let key = m.save(&mut b, &frozen, b"season", &[], None, 0).unwrap();
+    assert_blob_reference(&m, key, h);
+    m.status(&b, key, Status::Saved, Status::Pinned, 0).unwrap();
+    m.collect(&mut b, 0, 0).unwrap();
+    assert_eq!(b.get(h).unwrap(), b"manifest");
+}
+
+/// AC-M1-13
+#[test]
+fn regression_live_senses() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let (root, call) = saved_call(&mut m, &mut b);
+    m.status(&b, root, Status::Saved, Status::Live, 0).unwrap();
+    let senses = Sha256::digest(b"senses");
+    b.remove(senses).unwrap();
+    assert_eq!(
+        m.save(&mut b, &call, b"call", &[], Some(99), 0),
+        Err(Error::Missing)
+    );
+    assert_eq!(m.read(call.key(), 0), Err(Error::Missing));
+    b.put(b"senses").unwrap();
+    m.save(&mut b, &call, b"call", &[], Some(99), 0).unwrap();
+    m.collect(&mut b, 0, 0).unwrap();
+    assert!(m.read(call.key(), 0).is_ok());
+    assert_blob_reference(&m, call.key(), senses);
+    assert_eq!(b.get(Sha256::digest(b"senses")).unwrap(), b"senses");
+}
+
+/// AC-M1-12, AC-M1-13
+#[test]
+fn regression_surviving_result() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let a = m
+        .save(&mut b, &run(Sha256::digest(b"a")), b"same", &[], None, 0)
+        .unwrap();
+    m.collect(&mut b, 0, 3).unwrap();
+    let r = result(b"same", b.put(b"context").unwrap());
+    m.save(&mut b, &r, b"result", &[a], None, 0).unwrap();
+    m.collect(&mut b, 3, 3).unwrap();
+    assert_eq!(m.read(a, 3), Err(Error::Missing));
+    assert!(m.read(r.key(), 3).is_ok());
+    let other = m
+        .save(&mut b, &run(Sha256::digest(b"b")), b"same", &[], None, 3)
+        .unwrap();
+    m.save(&mut b, &r, b"result", &[other], None, 3).unwrap();
+    let root = fossil(&mut m, &mut b, &[r.key()]);
+    m.status(&b, root, Status::Saved, Status::Proposed, 3)
+        .unwrap();
+    m.collect(&mut b, 4, 0).unwrap();
+    assert_eq!(m.read(other, 4), Err(Error::Missing));
+    assert!(m.read(r.key(), 4).is_ok());
+}
+
+/// AC-M1-12, AC-M1-13
+#[test]
+fn regression_restored_units() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    for data in [b"a", b"b"] {
+        let producer = m
+            .save(&mut b, &run(Sha256::digest(data)), data, &[], None, 0)
+            .unwrap();
+        let r = result(data, b.put(b"context").unwrap());
+        m.save(&mut b, &r, data, &[producer], None, 0).unwrap();
+        let table = m
+            .save_units(&mut b, b"[]", &[ResultKey(r.key().1)], 0)
+            .unwrap();
+        if data == b"b" {
+            let root = fossil(&mut m, &mut b, &[table]);
+            m.status(&b, root, Status::Saved, Status::Proposed, 0)
+                .unwrap();
+        }
+        m.collect(&mut b, 0, 0).unwrap();
+        assert_eq!(m.read(r.key(), 0), Err(Error::Missing));
+        assert_eq!(m.read(table, 0).is_ok(), data == b"b");
+    }
+}
+
+/// AC-M1-13
+#[test]
+fn regression_recreated_output() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = InterruptedRemoval {
+        inner: Memory::default(),
+        after_unlink: true,
+    };
+    m.save(&mut b, &run(Sha256::digest(b"a")), b"out", &[], None, 0)
+        .unwrap();
+    m.collect(&mut b, 0, 3).unwrap();
+    assert!(m.collect(&mut b, 3, 3).is_err());
+    assert_eq!(b.get(Sha256::digest(b"out")), Err(Error::Missing));
+    let k = m
+        .save(&mut b, &run(Sha256::digest(b"b")), b"out", &[], None, 4)
+        .unwrap();
+    m.collect(&mut b.inner, 4, 3).unwrap();
+    assert_eq!(b.get(m.read(k, 4).unwrap().blob).unwrap(), b"out");
+    m.collect(&mut b.inner, 7, 3).unwrap();
+    assert_eq!(m.read(k, 7), Err(Error::Missing));
+}
+
+/// AC-M1-12
+#[test]
+fn regression_mismatched_output() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let x = m
+        .save(&mut b, &run(Sha256::digest(b"a")), b"x", &[], None, 0)
+        .unwrap();
+    let y = m
+        .save(&mut b, &run(Sha256::digest(b"b")), b"y", &[], None, 0)
+        .unwrap();
+    let r = result(b"x", b.put(b"context").unwrap());
+    assert_eq!(
+        m.save(&mut b, &r, b"result", &[x, y], None, 0),
+        Err(Error::Corrupt)
+    );
+    assert_eq!(m.read(r.key(), 0), Err(Error::Missing));
+    m.save(&mut b, &r, b"result", &[x], None, 0).unwrap();
+    assert_eq!(
+        m.save(&mut b, &r, b"result", &[y], None, 0),
+        Err(Error::Corrupt)
+    );
+}
+
+/// AC-M1-13
+#[test]
+fn regression_implicit_call_activation() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let (root, call) = saved_call(&mut m, &mut b);
+    m.save(&mut b, &call, b"call", &[], Some(99), 0).unwrap();
+    m.collect(&mut b, 3, 3).unwrap();
+    assert_eq!(b.get(Sha256::digest(b"input")), Err(Error::Missing));
+    assert_eq!(
+        m.status(&b, root, Status::Saved, Status::Live, 3),
+        Err(Error::Missing)
+    );
+    assert_eq!(m.read(root, 3).unwrap().status, Status::Saved);
+}
+
+/// AC-M1-13
+#[test]
+fn regression_late_call_missing_input() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let (root, call) = saved_call(&mut m, &mut b);
+    m.status(&b, root, Status::Saved, Status::Live, 0).unwrap();
+    m.collect(&mut b, 3, 3).unwrap();
+    assert_eq!(
+        m.save(&mut b, &call, b"call", &[], Some(99), 3),
+        Err(Error::Missing)
+    );
+    assert_eq!(m.read(call.key(), 3), Err(Error::Missing));
+}
+
+/// AC-M1-12. Repeating the same result write only needs the immutable output hash.
+#[test]
+fn publication_retry_after_producer_collection() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let a = m
+        .save(&mut b, &run(Sha256::digest(b"a")), b"out", &[], None, 0)
+        .unwrap();
+    m.collect(&mut b, 0, 3).unwrap();
+    let r = result(b"out", b.put(b"context").unwrap());
+    m.save(&mut b, &r, b"result", &[a], None, 0).unwrap();
+    m.collect(&mut b, 3, 3).unwrap();
+    assert_eq!(m.read(a, 3), Err(Error::Missing));
+    assert_eq!(b.get(Sha256::digest(b"out")), Err(Error::Missing));
+    let saved = m.read(r.key(), 3).unwrap();
+    assert_eq!(m.save(&mut b, &r, b"result", &[a], None, 3), Ok(r.key()));
+    assert_eq!(m.read(r.key(), 3).unwrap(), saved);
+    assert_eq!(m.read(a, 3), Err(Error::Missing));
+    let wrong = result(b"other", Sha256::digest(b"context"));
+    assert_eq!(
+        m.save(&mut b, &wrong, b"result", &[a], None, 3),
+        Err(Error::Corrupt)
+    );
+}
+
+/// AC-M1-13. Grace delays unlinking, never expiry.
+#[test]
+fn publication_live_call_rejects_expired_input_during_grace() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let input = save_input(&mut m, &mut b, 5);
+    let (root, call) = call_fixture(&mut m, &mut b, input);
+    m.status(&b, root, Status::Saved, Status::Live, 0).unwrap();
+    m.collect(&mut b, 6, 3).unwrap();
+    assert_eq!(
+        m.read(Key(Kind::Input, input.0), 6),
+        Err(Error::Expired(input.0))
+    );
+    assert!(b.get(input.0).is_ok());
+    assert_eq!(
+        m.save(&mut b, &call, b"call", &[], Some(99), 6),
+        Err(Error::Expired(input.0))
+    );
+    assert_eq!(m.read(call.key(), 6), Err(Error::Missing));
+    m.collect(&mut b, 9, 3).unwrap();
+    assert_eq!(b.get(input.0), Err(Error::Missing));
+}
+
+/// AC-M1-12, AC-M1-13. A saved call exposes its output, senses and input when the fossil goes live.
+#[test]
+fn publication_checks_all_call_blobs_before_activation() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let (root, call) = saved_call(&mut m, &mut b);
+    m.save(&mut b, &call, b"call", &[], Some(99), 0).unwrap();
+    for data in [b"senses".as_slice(), b"call", b"input", b"bundle"] {
+        b.remove(Sha256::digest(data)).unwrap();
+        assert_eq!(
+            m.status(&b, root, Status::Saved, Status::Live, 0),
+            Err(Error::Missing)
+        );
+        assert_eq!(m.read(root, 0).unwrap().status, Status::Saved);
+        b.put(data).unwrap();
+    }
+    m.status(&b, root, Status::Saved, Status::Live, 0).unwrap();
+}
+
+/// AC-M1-13. Publication uses the caller's time even before the first sweep.
+#[test]
+fn publication_at_input_deadline_before_collection() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let input = save_input(&mut m, &mut b, 5);
+    let (root, call) = call_fixture(&mut m, &mut b, input);
+    m.save(&mut b, &call, b"call", &[], Some(99), 4).unwrap();
+    m.status(&b, root, Status::Saved, Status::Proposed, 4)
+        .unwrap();
+    assert_eq!(
+        m.status(&b, root, Status::Proposed, Status::Live, 5),
+        Err(Error::Expired(input.0))
+    );
+    assert_eq!(m.read(root, 5).unwrap().status, Status::Proposed);
+}

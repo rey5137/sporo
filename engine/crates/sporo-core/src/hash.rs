@@ -10,7 +10,9 @@ use std::fmt;
 /// let genome = GenomeHash(Sha256::digest(b"genes"));
 /// let input: InputHash = genome;
 /// ```
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct Sha256(pub [u8; 32]);
 
 impl Sha256 {
@@ -30,7 +32,7 @@ impl fmt::Display for Sha256 {
 
 macro_rules! identities {
     ($($id:ident),+ $(,)?) => {$(
-        #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize)]
         pub struct $id(pub Sha256);
     )+};
 }
@@ -58,6 +60,25 @@ identities!(
     JobKey,
     BundleHash,
 );
+
+impl ResultKey {
+    /// R-STO-07. The simulator and the store must agree on the tuple framing.
+    pub fn derive(output: Sha256, case: Sha256, simulator: SimId, settings: SettingsHash) -> Self {
+        use Field::Hash;
+        Self(
+            hash_tuple(
+                "sporo/result/v1",
+                &[
+                    Hash(output),
+                    Hash(case),
+                    Hash(simulator.0),
+                    Hash(settings.0),
+                ],
+            )
+            .expect("fixed result tuple"),
+        )
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub enum Field<'a> {

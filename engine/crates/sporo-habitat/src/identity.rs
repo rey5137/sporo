@@ -19,18 +19,7 @@ pub struct Ids {
 }
 impl Ids {
     pub fn result_key(&self, output: Sha256, case: Sha256) -> ResultKey {
-        ResultKey(
-            hash_tuple(
-                "sporo/result/v1",
-                &[
-                    Hash(output),
-                    Hash(case),
-                    Hash(self.sim.0),
-                    Hash(self.settings.0),
-                ],
-            )
-            .unwrap(),
-        )
+        ResultKey::derive(output, case, self.sim, self.settings)
     }
 }
 

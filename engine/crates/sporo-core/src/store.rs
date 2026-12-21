@@ -1,0 +1,574 @@
+//! Hash-addressed ports and cleanup (R-STO-01..07, R-SCL-01..02, R-IFC-09).
+use crate::hash::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Missing,
+    Corrupt,
+    Expired(Sha256),
+    InvalidTransition,
+    UnknownLayout(i64),
+    Backend(String),
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, PartialEq, Eq)]
+#[repr(i64)]
+pub enum Layout {
+    V1 = 1,
+}
+impl TryFrom<i64> for Layout {
+    type Error = Error;
+    fn try_from(v: i64) -> Result<Self> {
+        match v {
+            1 => Ok(Self::V1),
+            _ => Err(Error::UnknownLayout(v)),
+        }
+    }
+}
+
+pub trait BlobStore {
+    fn put(&mut self, data: &[u8]) -> Result<Sha256>;
+    fn get(&self, key: Sha256) -> Result<Vec<u8>>;
+    fn list(&self) -> Result<Vec<Sha256>>;
+    fn remove(&mut self, key: Sha256) -> Result<()>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum Kind {
+    Run,
+    Result,
+    Units,
+    Input,
+    Call,
+    Pain,
+    Fossil,
+    Elite,
+    Season,
+    Candidate,
+    AiCall,
+    Build,
+    Plan,
+    Genome,
+    Score,
+}
+impl Kind {
+    pub const ALL: &[Self] = &[
+        Self::Run,
+        Self::Result,
+        Self::Units,
+        Self::Input,
+        Self::Call,
+        Self::Pain,
+        Self::Fossil,
+        Self::Elite,
+        Self::Season,
+        Self::Candidate,
+        Self::AiCall,
+        Self::Build,
+        Self::Plan,
+        Self::Genome,
+        Self::Score,
+    ];
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Key(pub Kind, pub Sha256);
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Split {
+    Train,
+    Promotion,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Fact {
+    Run {
+        run_key: RunKey,
+        fuel: i64,
+        result_kind: String,
+    },
+    /// Supply producing runs as links so equal results share one payload.
+    Result {
+        result_key: ResultKey,
+        case_hash: Sha256,
+        simulator_id: SimId,
+        settings_hash: SettingsHash,
+    },
+    Units {
+        table_hash: Sha256,
+    },
+    Input {
+        input_hash: InputHash,
+        origin: String,
+        day: String,
+        niche: String,
+        split: Split,
+    },
+    Call {
+        call_id: Sha256,
+        input_hash: InputHash,
+        senses_hash: SensesHash,
+        fossil_id: Sha256,
+    },
+    /// Author, content and check specification belong in the expiring blob.
+    Pain {
+        pain_id: Sha256,
+        input_hash: InputHash,
+    },
+    Fossil {
+        fossil_id: Sha256,
+        cand_id: Sha256,
+        engine_signature: String,
+    },
+    Elite {
+        elite_id: Sha256,
+        niche: String,
+        season: Sha256,
+        rank: i64,
+        cand_id: Sha256,
+    },
+    Season {
+        season_id: Sha256,
+        season_no: i64,
+        seed: String,
+        plan_hash: PlanHash,
+        inputset_hash: InputSetHash,
+        senses_hash: SensesHash,
+        organ_state_hash: StateHash,
+    },
+    Candidate {
+        cand_id: Sha256,
+        genome_hash: GenomeHash,
+        body_hash: BodyHash,
+        season: Sha256,
+        niche: String,
+        parent_ids: Vec<Sha256>,
+    },
+    AiCall {
+        call_id: Sha256,
+        prompt_hash: PromptHash,
+        sample_no: i64,
+        model: String,
+        params: String,
+        tokens: i64,
+        cost: i64,
+    },
+    Build {
+        build_key: BuildKey,
+        toolchain_id: String,
+        body_hash: BodyHash,
+    },
+    Plan {
+        plan_hash: PlanHash,
+        body_plan_hash: BodyPlanHash,
+        score_plan_hash: ScorePlanHash,
+        sporo_version: String,
+    },
+    Genome {
+        genome_hash: GenomeHash,
+        body_plan_hash: BodyPlanHash,
+        genes: String,
+    },
+    Score {
+        score_key: ScoreKey,
+        run_set_hash: Sha256,
+        judge_version: String,
+        score_plan_hash: ScorePlanHash,
+        gates: String,
+        vector: String,
+    },
+}
+/// Direct dependencies, excluding the fact's own key and the row's primary blob.
+/// Producers and summary sources describe history, not payload references.
+pub fn references(fact: &Fact) -> (Vec<Sha256>, Vec<Key>) {
+    use Fact::*;
+    match fact {
+        Run { .. } | Input { .. } | Units { .. } => (vec![], vec![]),
+        Result {
+            case_hash,
+            simulator_id,
+            settings_hash,
+            ..
+        } => (vec![*case_hash, simulator_id.0, settings_hash.0], vec![]),
+        Call {
+            input_hash,
+            senses_hash,
+            fossil_id,
+            ..
+        } => (
+            vec![senses_hash.0],
+            vec![
+                Key(Kind::Input, input_hash.0),
+                Key(Kind::Fossil, *fossil_id),
+            ],
+        ),
+        Pain { input_hash, .. } => (vec![], vec![Key(Kind::Input, input_hash.0)]),
+        Fossil { cand_id, .. } => (vec![], vec![Key(Kind::Candidate, *cand_id)]),
+        Elite {
+            season, cand_id, ..
+        } => (
+            vec![],
+            vec![Key(Kind::Season, *season), Key(Kind::Candidate, *cand_id)],
+        ),
+        Season {
+            plan_hash,
+            inputset_hash,
+            senses_hash,
+            organ_state_hash,
+            ..
+        } => (
+            vec![inputset_hash.0, senses_hash.0, organ_state_hash.0],
+            vec![Key(Kind::Plan, plan_hash.0)],
+        ),
+        Candidate {
+            genome_hash,
+            body_hash,
+            season,
+            parent_ids,
+            ..
+        } => {
+            let mut facts = vec![Key(Kind::Genome, genome_hash.0), Key(Kind::Season, *season)];
+            facts.extend(parent_ids.iter().map(|&p| Key(Kind::Candidate, p)));
+            (vec![body_hash.0], facts)
+        }
+        AiCall { prompt_hash, .. } => (vec![prompt_hash.0], vec![]),
+        Build { body_hash, .. } => (vec![body_hash.0], vec![]),
+        Plan {
+            body_plan_hash,
+            score_plan_hash,
+            ..
+        } => (vec![body_plan_hash.0, score_plan_hash.0], vec![]),
+        Genome { body_plan_hash, .. } => (vec![body_plan_hash.0], vec![]),
+        Score {
+            run_set_hash,
+            score_plan_hash,
+            ..
+        } => (vec![*run_set_hash, score_plan_hash.0], vec![]),
+    }
+}
+
+impl Fact {
+    pub fn key(&self) -> Key {
+        match self {
+            Self::Run { run_key, .. } => Key(Kind::Run, run_key.0),
+            Self::Result { result_key, .. } => Key(Kind::Result, result_key.0),
+            Self::Units { table_hash, .. } => Key(Kind::Units, *table_hash),
+            Self::Input { input_hash, .. } => Key(Kind::Input, input_hash.0),
+            Self::Call { call_id, .. } => Key(Kind::Call, *call_id),
+            Self::Pain { pain_id, .. } => Key(Kind::Pain, *pain_id),
+            Self::Fossil { fossil_id, .. } => Key(Kind::Fossil, *fossil_id),
+            Self::Elite { elite_id, .. } => Key(Kind::Elite, *elite_id),
+            Self::Season { season_id, .. } => Key(Kind::Season, *season_id),
+            Self::Candidate { cand_id, .. } => Key(Kind::Candidate, *cand_id),
+            Self::AiCall { call_id, .. } => Key(Kind::AiCall, *call_id),
+            Self::Build { build_key, .. } => Key(Kind::Build, build_key.0),
+            Self::Plan { plan_hash, .. } => Key(Kind::Plan, plan_hash.0),
+            Self::Genome { genome_hash, .. } => Key(Kind::Genome, genome_hash.0),
+            Self::Score { score_key, .. } => Key(Kind::Score, score_key.0),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Saved,
+    Live,
+    Proposed,
+    Confirmed,
+    Current,
+    Pinned,
+    Retired,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub fact: Fact,
+    pub kind: Kind,
+    pub blob: Sha256,
+    /// Required links, including those derived from the payload.
+    pub links: Vec<Key>,
+    pub status: Status,
+    pub expires_at: Option<i64>,
+}
+impl Row {
+    fn blobs(&self) -> impl Iterator<Item = Sha256> {
+        std::iter::once(self.blob).chain(references(&self.fact).0)
+    }
+
+    pub fn root(&self) -> bool {
+        matches!(
+            (self.kind, self.status),
+            (Kind::Fossil, Status::Live | Status::Proposed)
+                | (Kind::Pain, Status::Confirmed)
+                | (Kind::Elite, Status::Current)
+                | (Kind::Season, Status::Pinned)
+        )
+    }
+}
+pub trait MetaStore {
+    fn layout(&self) -> Result<Layout>;
+    fn insert(
+        &mut self,
+        b: &dyn BlobStore,
+        fact: &Fact,
+        blob: Sha256,
+        links: &[Key],
+        expiry: Option<i64>,
+        now: i64,
+    ) -> Result<()>;
+    fn read(&self, key: Key, now: i64) -> Result<Row>;
+    fn status(
+        &mut self,
+        b: &dyn BlobStore,
+        key: Key,
+        expected: Status,
+        next: Status,
+        now: i64,
+    ) -> Result<()>;
+    fn keys(&self) -> Result<Vec<Key>>;
+    fn collect(&mut self, b: &mut dyn BlobStore, now: i64, grace: u64) -> Result<()>;
+    fn save(
+        &mut self,
+        b: &mut dyn BlobStore,
+        fact: &Fact,
+        data: &[u8],
+        links: &[Key],
+        expiry: Option<i64>,
+        now: i64,
+    ) -> Result<Key> {
+        let blob = b.put(data)?;
+        self.insert(b, fact, blob, links, expiry, now)?;
+        Ok(fact.key())
+    }
+    fn load_units(&self, b: &dyn BlobStore, table: Sha256, now: i64) -> Result<Vec<u8>> {
+        let row = self.read(Key(Kind::Units, table), now)?;
+        if row.blob != table {
+            return Err(Error::Corrupt);
+        }
+        b.get(row.blob)
+    }
+    fn save_units(
+        &mut self,
+        b: &mut dyn BlobStore,
+        rows: &[u8],
+        results: &[ResultKey],
+        now: i64,
+    ) -> Result<Key> {
+        let links = results
+            .iter()
+            .map(|r| Key(Kind::Result, r.0))
+            .collect::<Vec<_>>();
+        self.save(
+            b,
+            &Fact::Units {
+                table_hash: Sha256::digest(rows),
+            },
+            rows,
+            &links,
+            None,
+            now,
+        )
+    }
+}
+
+fn live_owner(rows: &BTreeMap<Key, Row>, row: &Row) -> Option<Key> {
+    if row.kind != Kind::Call {
+        return None;
+    }
+    references(&row.fact)
+        .1
+        .into_iter()
+        .find(|k| k.0 == Kind::Fossil && rows.get(k).is_some_and(|f| f.status == Status::Live))
+}
+
+/// Publication also exposes the saved calls of a newly live fossil (R-STO-05).
+/// Return every blob the adapter must verify before committing.
+pub fn validate_publication(
+    rows: &BTreeMap<Key, Row>,
+    key: Key,
+    now: i64,
+) -> Result<BTreeSet<Sha256>> {
+    let row = rows.get(&key).ok_or(Error::Missing)?;
+    if !row.root() && live_owner(rows, row).is_none() {
+        return Ok(BTreeSet::new());
+    }
+    let mut todo = vec![key];
+    if key.0 == Kind::Fossil && row.status == Status::Live {
+        todo.extend(
+            rows.iter()
+                .filter_map(|(&k, r)| (live_owner(rows, r) == Some(key)).then_some(k)),
+        );
+    }
+    let mut seen = BTreeSet::new();
+    while let Some(k) = todo.pop() {
+        if seen.insert(k) {
+            todo.extend(&rows.get(&k).ok_or(Error::Missing)?.links);
+        }
+    }
+    if let Some(k) = seen.intersection(&expired(rows, now)).next() {
+        return Err(Error::Expired(k.1));
+    }
+    Ok(seen.into_iter().flat_map(|k| rows[&k].blobs()).collect())
+}
+
+/// R-STO-05. A live fossil protects its saved calls even past their nominal deadline.
+pub fn expired(rows: &BTreeMap<Key, Row>, now: i64) -> BTreeSet<Key> {
+    rows.iter()
+        .filter_map(|(&k, r)| {
+            (r.expires_at.is_some_and(|end| now >= end) && live_owner(rows, r).is_none())
+                .then_some(k)
+        })
+        .collect()
+}
+pub fn reachable(rows: &BTreeMap<Key, Row>, now: i64) -> BTreeSet<Sha256> {
+    let dead = expired(rows, now);
+    let mut stack: Vec<_> = rows
+        .iter()
+        .filter_map(|(&k, r)| (r.root() || live_owner(rows, r).is_some()).then_some(k))
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut keep = BTreeSet::new();
+    while let Some(k) = stack.pop() {
+        if !dead.contains(&k)
+            && seen.insert(k)
+            && let Some(r) = rows.get(&k)
+        {
+            keep.extend(r.blobs());
+            stack.extend(&r.links)
+        }
+    }
+    keep
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decision {
+    pub id: Sha256,
+    pub season: Sha256,
+    pub job: JobKey,
+    pub attempt: u64,
+    pub seq: u32,
+    pub kind: String,
+    pub result: Sha256,
+}
+pub trait DecisionLog {
+    fn append(&mut self, d: &Decision) -> Result<()>;
+    fn decisions(&self, season: Sha256) -> Result<Vec<Decision>>;
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transition {
+    pub job: Job,
+    pub obligation: Option<Decision>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Queued,
+    Claimed(i64),
+    Done(Sha256),
+    GateFailure,
+    Failed,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Job {
+    pub attempt: u64,
+    pub state: State,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Action {
+    Claim(i64),
+    Finish(Sha256),
+    CandidateFault,
+    InfraError,
+    Expire,
+}
+impl Job {
+    pub const NEW: Self = Self {
+        attempt: 0,
+        state: State::Queued,
+    };
+    pub fn transition(
+        mut self,
+        key: JobKey,
+        season: Sha256,
+        attempt: u64,
+        now: i64,
+        action: Action,
+    ) -> Result<Transition> {
+        if self.attempt != attempt {
+            return Err(Error::InvalidTransition);
+        }
+        self.state = match (self.state, action) {
+            (State::Queued, Action::Claim(until)) if until > now => {
+                self.attempt = self
+                    .attempt
+                    .checked_add(1)
+                    .ok_or(Error::InvalidTransition)?;
+                State::Claimed(until)
+            }
+            (State::Claimed(end), Action::Expire) if now >= end => State::Queued,
+            (State::Claimed(end), _) if now >= end => return Err(Error::InvalidTransition),
+            (State::Claimed(_), Action::Finish(hash)) => State::Done(hash),
+            (State::Claimed(_), Action::CandidateFault) => State::GateFailure,
+            (State::Claimed(_), Action::InfraError) if attempt < 3 => State::Queued,
+            (State::Claimed(_), Action::InfraError) => State::Failed,
+            _ => return Err(Error::InvalidTransition),
+        };
+        let obligation = if matches!(action, Action::InfraError) {
+            let kind = if self.state == State::Failed {
+                "infra failed"
+            } else {
+                "infra retry"
+            };
+            let id = hash_tuple(
+                "decision",
+                &[
+                    Field::Hash(season),
+                    Field::Hash(key.0),
+                    Field::U64(attempt),
+                    Field::U32(0),
+                ],
+            )
+            .map_err(|_| Error::Corrupt)?;
+            Some(Decision {
+                id,
+                season,
+                job: key,
+                attempt,
+                seq: 0,
+                kind: kind.into(),
+                result: Sha256::digest(kind.as_bytes()),
+            })
+        } else {
+            None
+        };
+        Ok(Transition {
+            job: self,
+            obligation,
+        })
+    }
+}
+pub trait JobQueue {
+    fn enqueue(&mut self, season: Sha256, key: JobKey) -> Result<Job>;
+    fn apply(
+        &mut self,
+        season: Sha256,
+        key: JobKey,
+        attempt: u64,
+        now: i64,
+        action: Action,
+    ) -> Result<Transition>;
+}
+
+pub fn reference(s: &str) -> Result<Sha256> {
+    if s.len() != 64
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(Error::Corrupt);
+    }
+    let mut bytes = [0; 32];
+    for (i, b) in bytes.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).map_err(|_| Error::Corrupt)?;
+    }
+    Ok(Sha256(bytes))
+}

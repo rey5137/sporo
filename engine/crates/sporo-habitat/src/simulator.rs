@@ -29,6 +29,10 @@ impl Table {
     pub fn rows(&self) -> &[Value] {
         &self.rows
     }
+    /// D-56. The same bytes used for the protocol table digest.
+    pub fn canonical_rows(&self) -> Result<Vec<u8>> {
+        canonical(&json!(self.rows))
+    }
     fn load(&self) -> Value {
         json!({"op":"table","rows":self.rows,"table":self.hash})
     }
@@ -387,4 +391,17 @@ impl<'a> ProcessSimulator<'a> {
             Ok(v)
         })
     }
+}
+
+/// AC-M1-12, D-56
+#[test]
+fn summarize_preserves_unit_tags_and_records() {
+    let table = Table {
+        rows: vec![json!({"unit":"u","tags":{"map":"a"},"record":{"wins":2}})],
+        hash: String::new(),
+    };
+    assert_eq!(
+        table.canonical_rows().unwrap(),
+        br#"[{"record":{"wins":2},"tags":{"map":"a"},"unit":"u"}]"#
+    );
 }

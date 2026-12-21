@@ -5,4 +5,5 @@ pub mod genome;
 pub mod hash;
 pub mod json;
 pub mod plan;
+pub mod store;
 pub mod streams;

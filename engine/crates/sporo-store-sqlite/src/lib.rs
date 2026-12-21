@@ -1,0 +1,464 @@
+//! SQLite metadata and decision history (R-STO-01..07, R-IFC-09).
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior::Immediate, params};
+use sporo_core::{
+    hash::{JobKey, ResultKey, Sha256},
+    store::*,
+};
+use std::{collections::BTreeMap, path::Path};
+mod facts;
+#[cfg(test)]
+mod tests;
+
+pub struct Sqlite(Connection);
+fn db(e: rusqlite::Error) -> Error {
+    Error::Backend(e.to_string())
+}
+fn version(c: &Connection) -> Result<Layout> {
+    let mut stmt = c.prepare("SELECT version FROM layout").map_err(db)?;
+    let mut rows = stmt.query([]).map_err(db)?;
+    let v: i64 = rows
+        .next()
+        .map_err(db)?
+        .ok_or(Error::Corrupt)?
+        .get(0)
+        .map_err(db)?;
+    if rows.next().map_err(db)?.is_some() {
+        return Err(Error::Corrupt);
+    }
+    Layout::try_from(v)
+}
+impl Sqlite {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::connect(Connection::open(path).map_err(db)?)
+    }
+    pub fn memory() -> Result<Self> {
+        Self::connect(Connection::open_in_memory().map_err(db)?)
+    }
+    fn connect(mut c: Connection) -> Result<Self> {
+        let tx = c.transaction_with_behavior(Immediate).map_err(db)?;
+        let empty: bool = tx
+            .query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
+        if empty {
+            tx.execute_batch(include_str!("layout.sql")).map_err(db)?;
+            tx.execute("INSERT INTO layout VALUES(1,?)", [Layout::V1 as i64])
+                .map_err(db)?;
+            let mut stmt = tx
+                .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+                .map_err(db)?;
+            for table in stmt.query_map([], |r| r.get::<_, String>(0)).map_err(db)? {
+                let t = table.map_err(db)?;
+                if matches!(t.as_str(), "layout" | "orphans") {
+                    continue;
+                }
+                // REPLACE can bypass DELETE triggers on other connections. Guard every
+                // unique key in addition to rowid (also the INTEGER PRIMARY KEY).
+                let extra = match t.as_str() {
+                    "facts" => "OR (kind=NEW.kind AND digest=NEW.digest)",
+                    "edges" => "OR (source=NEW.source AND kind=NEW.kind AND digest=NEW.digest)",
+                    "blob_references" => "OR (fact=NEW.fact AND hash=NEW.hash)",
+                    "result_runs" => "OR (fact=NEW.fact AND run_key=NEW.run_key)",
+                    "unit_sources" => "OR (fact=NEW.fact AND result_set=NEW.result_set)",
+                    "decisions" => "OR id=NEW.id",
+                    "jobs" => "OR job_key=NEW.job_key",
+                    "devices" => "OR device_key=NEW.device_key",
+                    _ => "",
+                };
+                tx.execute_batch(&format!(
+                    "CREATE TRIGGER guard_{t}_insert BEFORE INSERT ON {t}
+                     WHEN EXISTS(SELECT 1 FROM {t} WHERE rowid=NEW.rowid {extra})
+                     BEGIN SELECT RAISE(ABORT,'immutable fact'); END;"
+                ))
+                .map_err(db)?;
+                for action in ["UPDATE", "DELETE"] {
+                    if action == "UPDATE" && t == "facts" {
+                        continue;
+                    }
+                    tx.execute_batch(&format!(
+                        "CREATE TRIGGER guard_{t}_{action} BEFORE {action} ON {t}
+                         BEGIN SELECT RAISE(ABORT,'immutable fact'); END;"
+                    ))
+                    .map_err(db)?;
+                }
+            }
+        }
+        version(&tx)?;
+        tx.commit().map_err(db)?;
+        Ok(Self(c))
+    }
+}
+
+fn kind(i: usize) -> Result<Kind> {
+    Kind::ALL.get(i).copied().ok_or(Error::Corrupt)
+}
+fn snapshot(c: &Connection) -> Result<BTreeMap<Key, Row>> {
+    use Status::*;
+    let mut out = BTreeMap::new();
+    let mut stmt = c
+        .prepare(
+            "SELECT f.kind,f.digest,blob_hash,status,expires_at,e.kind,e.digest,f.payload
+         FROM facts f LEFT JOIN edges e ON e.source=f.id
+         WHERE collected=0 ORDER BY f.kind,f.digest,e.kind,e.digest",
+        )
+        .map_err(db)?;
+    let mut rows = stmt.query([]).map_err(db)?;
+    while let Some(r) = rows.next().map_err(db)? {
+        let hash = |i: usize| reference(&r.get::<_, String>(i).map_err(db)?);
+        let k = kind(r.get(0).map_err(db)?)?;
+        let status = *[Saved, Live, Proposed, Confirmed, Current, Pinned, Retired]
+            .get(r.get::<_, usize>(3).map_err(db)?)
+            .ok_or(Error::Corrupt)?;
+        let row = out.entry(Key(k, hash(1)?)).or_insert(Row {
+            fact: serde_json::from_slice(&r.get::<_, Vec<u8>>(7).map_err(db)?)
+                .map_err(|_| Error::Corrupt)?,
+            kind: k,
+            blob: hash(2)?,
+            status,
+            expires_at: r.get(4).map_err(db)?,
+            links: vec![],
+        });
+        if let Some(target) = r.get::<_, Option<usize>>(5).map_err(db)? {
+            row.links.push(Key(kind(target)?, hash(6)?))
+        }
+    }
+    Ok(out)
+}
+fn record_sources(c: &Connection, id: i64, fact: &Fact, links: &[Key]) -> Result<()> {
+    match fact {
+        Fact::Result {
+            result_key,
+            case_hash,
+            simulator_id,
+            settings_hash,
+        } => {
+            if links.is_empty() {
+                return Err(Error::Corrupt);
+            }
+            for Key(kind, run) in links {
+                if *kind != Kind::Run {
+                    return Err(Error::Corrupt);
+                }
+                let output: String = c
+                    .query_row(
+                        "SELECT output_hash FROM runs WHERE run_key=?",
+                        [run.to_string()],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(db)?
+                    .ok_or(Error::Missing)?;
+                let expected = ResultKey::derive(
+                    reference(&output)?,
+                    *case_hash,
+                    *simulator_id,
+                    *settings_hash,
+                );
+                if expected != *result_key {
+                    return Err(Error::Corrupt);
+                }
+                c.execute(
+                    "INSERT INTO result_runs SELECT ?1,?2 WHERE NOT EXISTS
+                     (SELECT 1 FROM result_runs WHERE fact=?1 AND run_key=?2)",
+                    params![id, run.to_string()],
+                )
+                .map_err(db)?;
+            }
+        }
+        Fact::Units { .. } => {
+            if links.iter().any(|link| link.0 != Kind::Result) {
+                return Err(Error::Corrupt);
+            }
+            let mut set: Vec<_> = links.iter().map(|key| key.1.to_string()).collect();
+            set.sort();
+            set.dedup();
+            c.execute(
+                "INSERT INTO unit_sources SELECT ?1,?2 WHERE NOT EXISTS
+                 (SELECT 1 FROM unit_sources WHERE fact=?1 AND result_set=?2)",
+                params![id, set.join(",")],
+            )
+            .map_err(db)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+// Verify under the writer lock before exposing a root or one of its live calls.
+fn check_publication(c: &Connection, b: &dyn BlobStore, key: Key, now: i64) -> Result<()> {
+    let rows = snapshot(c)?;
+    for hash in validate_publication(&rows, key, now)? {
+        b.get(hash)?;
+        c.execute("DELETE FROM orphans WHERE blob_hash=?", [hash.to_string()])
+            .map_err(db)?;
+    }
+    Ok(())
+}
+
+impl MetaStore for Sqlite {
+    fn layout(&self) -> Result<Layout> {
+        version(&self.0)
+    }
+    fn insert(
+        &mut self,
+        b: &dyn BlobStore,
+        fact: &Fact,
+        blob: Sha256,
+        links: &[Key],
+        expiry: Option<i64>,
+        now: i64,
+    ) -> Result<()> {
+        let Key(k, h) = fact.key();
+        if matches!(k, Kind::Input | Kind::Pain | Kind::Call) != expiry.is_some() {
+            return Err(Error::Corrupt);
+        }
+        if matches!(k, Kind::Units | Kind::Input) && h != blob {
+            return Err(Error::Corrupt);
+        }
+        let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        let (mut blobs, mut dependencies) = references(fact);
+        blobs.push(blob);
+        blobs.sort();
+        blobs.dedup();
+        for &hash in &blobs {
+            b.get(hash)?;
+        }
+        let old: Option<(i64, String, bool, Vec<u8>)> = tx
+            .query_row(
+                "SELECT id,blob_hash,collected,payload FROM facts WHERE kind=? AND digest=?",
+                params![k as u8, h.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .map_err(db)?;
+        let payload = serde_json::to_vec(fact).map_err(|_| Error::Corrupt)?;
+        let restoring = old.as_ref().is_some_and(|row| row.2);
+        let id = if let Some((id, original, collected, saved)) = old {
+            if collected {
+                if original != blob.to_string() || saved != payload {
+                    return Err(Error::Corrupt);
+                }
+                tx.execute("UPDATE facts SET collected=0 WHERE id=?", [id])
+                    .map_err(db)?;
+            } else if saved != payload && k == Kind::Result {
+                // A new producer must match the original result tuple too.
+                return Err(Error::Corrupt);
+            }
+            id
+        } else {
+            tx.execute(
+                "INSERT INTO facts(kind,digest,blob_hash,status,expires_at,payload) VALUES(?,?,?,0,?,?)",
+                params![k as u8, h.to_string(), blob.to_string(), expiry, payload],
+            ).map_err(db)?;
+            let id = tx.last_insert_rowid();
+            facts::project(&tx, id, blob, fact)?;
+            for hash in blobs {
+                tx.execute(
+                    "INSERT INTO blob_references VALUES(?,?)",
+                    params![id, hash.to_string()],
+                )
+                .map_err(db)?;
+            }
+            if !matches!(k, Kind::Result | Kind::Units) {
+                dependencies.extend(links);
+            }
+            dependencies.sort();
+            dependencies.dedup();
+            for Key(target, digest) in dependencies {
+                tx.execute(
+                    "INSERT INTO edges VALUES(?,?,?)",
+                    params![id, target as u8, digest.to_string()],
+                )
+                .map_err(db)?;
+            }
+            id
+        };
+        record_sources(&tx, id, fact, links)?;
+        // An interrupted unlink can leave a timer from a different fact sharing these bytes.
+        tx.execute("DELETE FROM orphans WHERE blob_hash IN (SELECT hash FROM blob_references WHERE fact=?)",
+            [id]).map_err(db)?;
+        // Only restored roots and calls of live fossils can be protected on insert.
+        if restoring || k == Kind::Call {
+            check_publication(&tx, b, fact.key(), now)?;
+        }
+        tx.commit().map_err(db)
+    }
+    fn read(&self, key: Key, now: i64) -> Result<Row> {
+        let rows = snapshot(&self.0)?;
+        if let Some(row) = rows.get(&key) {
+            if expired(&rows, now).contains(&key) {
+                return Err(Error::Expired(key.1));
+            }
+            return Ok(row.clone());
+        }
+        let past_deadline: bool = self
+            .0
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM facts WHERE kind=? AND digest=? AND expires_at<=?)",
+                params![key.0 as u8, key.1.to_string(), now],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
+        Err(if past_deadline {
+            Error::Expired(key.1)
+        } else {
+            Error::Missing
+        })
+    }
+    fn keys(&self) -> Result<Vec<Key>> {
+        Ok(snapshot(&self.0)?.into_keys().collect())
+    }
+    fn status(
+        &mut self,
+        b: &dyn BlobStore,
+        key: Key,
+        expected: Status,
+        next: Status,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        if tx
+            .execute(
+                "UPDATE facts SET status=? WHERE kind=? AND digest=? AND status=? AND collected=0",
+                params![next as u8, key.0 as u8, key.1.to_string(), expected as u8],
+            )
+            .map_err(db)?
+            != 1
+        {
+            return Err(Error::InvalidTransition);
+        }
+        check_publication(&tx, b, key, now)?;
+        tx.commit().map_err(db)
+    }
+    fn collect(&mut self, b: &mut dyn BlobStore, now: i64, grace: u64) -> Result<()> {
+        let mut keys = b.list()?;
+        keys.sort();
+        let mark = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        let initial = reachable(&snapshot(&mark)?, now);
+        // A crash after unlink can leave only the orphan timer behind.
+        {
+            let mut stmt = mark
+                .prepare("SELECT blob_hash FROM orphans ORDER BY blob_hash")
+                .map_err(db)?;
+            let timers = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(db)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(db)?;
+            for key in timers {
+                let h = reference(&key)?;
+                if initial.contains(&h)
+                    || (keys.binary_search(&h).is_err() && b.get(h) == Err(Error::Missing))
+                {
+                    mark.execute("DELETE FROM orphans WHERE blob_hash=?", [key])
+                        .map_err(db)?;
+                }
+            }
+        }
+        mark.commit().map_err(db)?;
+        #[cfg(test)]
+        tests::after_snapshot(b, now);
+        for h in keys {
+            if initial.contains(&h) {
+                continue;
+            }
+            // R-STO-04. Publication takes the same writer lock, including its blob check.
+            let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+            let key = h.to_string();
+            if reachable(&snapshot(&tx)?, now).contains(&h) {
+                tx.execute("DELETE FROM orphans WHERE blob_hash=?", [key])
+                    .map_err(db)?;
+            } else {
+                tx.execute(
+                    "INSERT OR IGNORE INTO orphans VALUES(?,?)",
+                    params![key, now],
+                )
+                .map_err(db)?;
+                let since: i64 = tx
+                    .query_row(
+                        "SELECT first_seen FROM orphans WHERE blob_hash=?",
+                        [&key],
+                        |r| r.get(0),
+                    )
+                    .map_err(db)?;
+                if now >= since && now.abs_diff(since) >= grace {
+                    // A shared dependency may be swept before the primary blob.
+                    tx.execute(
+                        "UPDATE facts SET collected=1 WHERE id IN
+                        (SELECT fact FROM blob_references WHERE hash=?)",
+                        [&key],
+                    )
+                    .map_err(db)?;
+                    // Commit the tombstone before unlink. A surviving file is retried on the next scan.
+                    tx.commit().map_err(db)?;
+                    let guard = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+                    let restored: bool = guard
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM blob_references JOIN facts ON id=fact
+                             WHERE hash=? AND collected=0)",
+                            [&key],
+                            |r| r.get(0),
+                        )
+                        .map_err(db)?;
+                    if !restored && !reachable(&snapshot(&guard)?, now).contains(&h) {
+                        b.remove(h)?;
+                    }
+                    guard
+                        .execute("DELETE FROM orphans WHERE blob_hash=?", [key])
+                        .map_err(db)?;
+                    guard.commit().map_err(db)?;
+                    continue;
+                }
+            }
+            tx.commit().map_err(db)?;
+        }
+        Ok(())
+    }
+}
+impl DecisionLog for Sqlite {
+    fn append(&mut self, d: &Decision) -> Result<()> {
+        self.0
+            .execute(
+                "INSERT INTO decisions SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS
+                 (SELECT 1 FROM decisions WHERE id=?1)",
+                params![
+                    d.id.to_string(),
+                    d.season.to_string(),
+                    d.job.0.to_string(),
+                    d.attempt,
+                    d.seq,
+                    d.kind,
+                    d.result.to_string()
+                ],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+    fn decisions(&self, season: Sha256) -> Result<Vec<Decision>> {
+        let mut stmt = self
+            .0
+            .prepare(
+                "SELECT id,job_key,attempt,seq,kind,result FROM decisions
+             WHERE season=? ORDER BY job_key,attempt,seq,id",
+            )
+            .map_err(db)?;
+        let mut rows = stmt.query([season.to_string()]).map_err(db)?;
+        let mut out = vec![];
+        while let Some(r) = rows.next().map_err(db)? {
+            let hash = |i: usize| reference(&r.get::<_, String>(i).map_err(db)?);
+            out.push(Decision {
+                id: hash(0)?,
+                season,
+                job: JobKey(hash(1)?),
+                attempt: r.get(2).map_err(db)?,
+                seq: r.get(3).map_err(db)?,
+                kind: r.get(4).map_err(db)?,
+                result: hash(5)?,
+            });
+        }
+        Ok(out)
+    }
+}

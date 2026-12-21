@@ -119,6 +119,7 @@ fn core_has_only_pure_external_dependencies() {
     let mut metadata: Value = serde_json::from_slice(&result.stdout).unwrap();
     check_dependencies(&metadata).unwrap();
     check_plan(&metadata).unwrap();
+    check_adapters(&metadata);
     let habitat = metadata["packages"]
         .as_array()
         .unwrap()
@@ -699,4 +700,150 @@ fn unchanged_examples() {
             fs::read(root.join(LEGACY_DIR).join(path)).unwrap()
         );
     }
+}
+
+fn driver(target: &str) -> bool {
+    matches!(
+        target,
+        "rusqlite"
+            | "libsqlite3-sys"
+            | "sqlx"
+            | "postgres"
+            | "tokio-postgres"
+            | "object_store"
+            | "aws-sdk-s3"
+            | "diesel"
+    )
+}
+fn check_adapters(metadata: &Value) {
+    let packages = metadata["packages"].as_array().unwrap();
+    let names: BTreeMap<_, _> = packages
+        .iter()
+        .map(|p| (p["id"].as_str().unwrap(), p["name"].as_str().unwrap()))
+        .collect();
+    let graph: BTreeMap<_, _> = metadata["resolve"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|n| (n["id"].as_str().unwrap(), n))
+        .collect();
+    let members = metadata["workspace_members"].as_array().unwrap();
+    for package in metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| members.contains(&p["id"]))
+    {
+        let name = package["name"].as_str().unwrap();
+        let store = matches!(name, "sporo-store-sqlite" | "sporo-store-fs");
+        if !store && !graph.is_empty() {
+            let mut stack = vec![package["id"].as_str().unwrap()];
+            let mut seen = BTreeSet::new();
+            while let Some(id) = stack.pop() {
+                if !seen.insert(id)
+                    || (members.iter().any(|m| m == id)
+                        && matches!(names[id], "sporo-store-sqlite" | "sporo-store-fs"))
+                {
+                    continue;
+                }
+                assert!(!driver(names[id]), "L-6: {name} links {}", names[id]);
+                for edge in graph[id]["deps"].as_array().unwrap() {
+                    if edge["dep_kinds"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|k| k["kind"].is_null())
+                    {
+                        stack.push(edge["pkg"].as_str().unwrap());
+                    }
+                }
+            }
+        }
+        for dep in package["dependencies"].as_array().unwrap() {
+            let target = dep["name"].as_str().unwrap();
+            if !store {
+                assert!(!driver(target), "L-6: {name} links {target}");
+            }
+            if (store || matches!(name, "sporo-queue-mem" | "sporo-conformance"))
+                && dep["source"].is_null()
+            {
+                let conformance_test = name == "sporo-conformance"
+                    && matches!(
+                        target,
+                        "sporo-store-sqlite" | "sporo-store-fs" | "sporo-queue-mem"
+                    );
+                assert!(
+                    target == "sporo-core"
+                        || (dep["kind"] == "dev"
+                            && (conformance_test || target == "sporo-conformance")),
+                    "L-4: {name} links {target}"
+                );
+            }
+        }
+    }
+}
+
+/// AC-M1-03, L-6
+#[test]
+#[should_panic(expected = "L-6")]
+fn reject_queue_database_driver() {
+    check_adapters(&json!({
+        "workspace_members": ["q"],
+        "packages": [{"id":"q", "name":"sporo-queue-mem", "dependencies":[{"name":"rusqlite"}]}]
+    }));
+}
+
+fn indirect_driver(caller: &str, via: &str, members: &[&str]) -> Value {
+    json!({
+        "workspace_members": members,
+        "packages": [
+            {"id":"caller", "name":caller, "dependencies":[]},
+            {"id":"via", "name":via, "dependencies":[]},
+            {"id":"db", "name":"rusqlite"}
+        ],
+        "resolve": {"nodes":[
+            {"id":"caller","deps":[{"pkg":"via","dep_kinds":[{"kind":null}]}]},
+            {"id":"via","deps":[{"pkg":"db","dep_kinds":[{"kind":null}]}]},
+            {"id":"db","deps":[]}
+        ]}
+    })
+}
+
+/// AC-M1-03, L-6
+#[test]
+#[should_panic(expected = "L-6")]
+fn reject_indirect_driver() {
+    check_adapters(&indirect_driver(
+        "sporo-queue-mem",
+        "r2d2_sqlite",
+        &["caller"],
+    ));
+}
+
+/// AC-M1-03, L-6
+#[test]
+fn cli_composes_store() {
+    check_adapters(&indirect_driver(
+        "sporo",
+        "sporo-store-sqlite",
+        &["caller", "via"],
+    ));
+}
+
+/// AC-M1-03, L-6. An external package with a familiar name is still an ordinary dependency.
+#[test]
+#[should_panic(expected = "L-6")]
+fn reject_external_store_lookalike() {
+    check_adapters(&indirect_driver("sporo", "sporo-store-sqlite", &["caller"]));
+}
+
+/// AC-M1-03, L-4
+#[test]
+#[should_panic(expected = "L-4")]
+fn reject_adapter_test_dependency() {
+    check_adapters(&json!({
+        "workspace_members":["s"],
+        "packages":[{"id":"s","name":"sporo-store-sqlite",
+            "dependencies":[{"name":"sporo-queue-mem","kind":"dev","source":null}]}]
+    }));
 }
