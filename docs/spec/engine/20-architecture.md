@@ -67,7 +67,7 @@ data; no compiler runs, so a child costs almost nothing.
 sandbox (`engine/25` R-SEC-01) into one helper slot. Builds are cached by the hash of source, compiler and flags.
 
 **R-ARC-04** `MVP1` **The template records the trace.** The template, not the candidate, records which rules ran. Each
-rule gets a stable id from the hash of its gene path, so ids survive mutation; helper code shows as one step. The
+rule gets a stable id from the hash of its gene path (D-71), so ids survive mutation; helper code shows as one step. The
 trace drives `sporo why` and `metabolism`, so a candidate must not be able to fake it.
 
 The honest cost: for each new kind of problem someone writes the template once. Sporo ships example templates, but

@@ -50,6 +50,7 @@ fn ac_m1_09_no_native_code_loading() {
 fn cache_disabled(tree: &str) -> bool {
     tree.contains("wasmtime feature \"runtime\"")
         && tree.contains("wasmtime feature \"cranelift\"")
+        && tree.contains("wasmtime feature \"component-model\"")
         && !tree.contains("wasmtime feature \"cache\"")
 }
 

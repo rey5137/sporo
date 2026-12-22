@@ -1,0 +1,20 @@
+[workspace]
+members = ["componentize"]
+
+[package]
+name = "number-tuning"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sporo-body-sdk = { path = "../../engine/crates/sporo-body-sdk" }
+
+[profile.release]
+panic = "abort"
+lto = true
+strip = "debuginfo"
+opt-level = "s"

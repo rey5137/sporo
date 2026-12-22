@@ -84,3 +84,28 @@ fn genome_rejects_duplicate_and_oversized_names() {
         Err(GenomeError::Tuple(TupleError::NameTooLong))
     );
 }
+
+#[test]
+fn choice_and_body_vectors() {
+    use sporo_core::hash::{BodyHash, TemplateHash, rule_id};
+    let v: serde_json::Value = serde_json::from_str(include_str!("vectors/body.json")).unwrap();
+    let path = "creatures.10.color";
+    let derive = || {
+        let genome = Genome::new([(path, GeneValue::Choice(2))]).unwrap().hash();
+        let template =
+            TemplateHash::derive(Sha256::digest(b"manifest"), Sha256::digest(b"component"));
+        assert_eq!(v["template"], template.0.to_string());
+        let body = BodyHash::derive(template, Sha256::digest(b"baseline"), genome);
+        (genome.0, rule_id(path).unwrap(), body.0)
+    };
+    let ids = derive();
+    assert_eq!(ids, derive());
+    assert_eq!(v["choice"], ids.0.to_string());
+    assert_eq!(v["rule"], ids.1.to_string());
+    assert_eq!(v["body"], ids.2.to_string());
+    assert_ne!(ids.1, rule_id("creatures.1.color").unwrap());
+    assert_ne!(
+        ids.0,
+        Genome::new([(path, GeneValue::Int(2))]).unwrap().hash().0
+    );
+}

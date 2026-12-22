@@ -1,0 +1,10 @@
+package sporo:body@0.1.0;
+
+world number-tuning {
+    import trace: func(path: string);
+    variant value { int(s64), choice(u32) }
+    record gene { path: string, setting: value }
+    record field { name: string, setting: value }
+    record item { table: string, id: string, fields: list<field> }
+    export tune: func(baseline: list<item>, genes: list<gene>) -> result<list<item>, string>;
+}

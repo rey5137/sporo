@@ -1,0 +1,411 @@
+//! Parameter-road validation and typed conversion (D-22, D-71).
+use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
+use sporo_core::{
+    genome::{GeneValue, Genome},
+    hash::{BodyHash, Sha256, TemplateHash},
+    json::{canonical_json, parse},
+    plan::{Plan, valid_name},
+};
+use sporo_core::{plan::gene_path, wire::canonical};
+use sporo_sandbox::{Field, Gene, Item, Outcome, Sandbox, SandboxSettings, Template, Value};
+use std::{collections::BTreeMap, fs, path::Path};
+
+type Result<T> = std::result::Result<T, String>;
+fn message(e: impl ToString) -> String {
+    e.to_string()
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    format: u32,
+    name: String,
+    world: String,
+    sha256: String,
+    toolchain: String,
+    wasmtime: String,
+    tables: BTreeMap<String, String>,
+    rules: BTreeMap<String, Rule>,
+}
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+enum Rule {
+    Integer { min: i64, max: i64 },
+    Choice { from: Vec<String> },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum GrowError {
+    InvalidInput(String),
+    FailedGate(String),
+    Infrastructure(String),
+}
+
+impl std::fmt::Display for GrowError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidInput(e) => f.write_str(e),
+            Self::FailedGate(e) => write!(f, "failed gate: {e}"),
+            Self::Infrastructure(e) => write!(f, "infrastructure error: {e}"),
+        }
+    }
+}
+impl std::error::Error for GrowError {}
+
+impl Manifest {
+    fn apply(
+        &self,
+        baseline: &Json,
+        items: &[Item],
+        genes: &[Gene],
+        output: Vec<Item>,
+    ) -> std::result::Result<Json, GrowError> {
+        use GrowError::FailedGate;
+        let mut tuned = baseline.clone();
+        let settings: BTreeMap<_, _> = genes
+            .iter()
+            .map(|g| (g.path.as_str(), &g.setting))
+            .collect();
+        if items.len() != output.len() {
+            return Err(FailedGate("item count changed".into()));
+        }
+        for (before, item) in items.iter().zip(output) {
+            if before.table != item.table
+                || before.id != item.id
+                || before.fields.len() != item.fields.len()
+            {
+                return Err(FailedGate("item shape changed".into()));
+            }
+            for (old, field) in before.fields.iter().zip(item.fields) {
+                if old.name != field.name {
+                    return Err(FailedGate("field name changed".into()));
+                }
+                let path = format!("{}.{}.{}", item.table, item.id, field.name);
+                let expected = settings.get(path.as_str()).copied().unwrap_or(&old.setting);
+                let value = match (expected, field.setting) {
+                    (Value::Int(a), Value::Int(b)) if *a == b => Json::from(b),
+                    (Value::Choice(a), Value::Choice(b)) if *a == b => {
+                        let Some(Rule::Choice { from }) = self.rules.get(&field.name) else {
+                            return Err(FailedGate(path));
+                        };
+                        Json::from(from.get(b as usize).ok_or(FailedGate(path))?.clone())
+                    }
+                    _ => return Err(FailedGate(format!("unexpected value for {path}"))),
+                };
+                tuned[&item.table][&item.id][&field.name] = value;
+            }
+        }
+        Ok(tuned)
+    }
+
+    pub fn read(text: &str) -> Result<Self> {
+        let raw: toml::Table = toml::from_str(text).map_err(message)?;
+        let format = raw.get("format").ok_or("missing template format")?;
+        if format.as_integer() != Some(1) {
+            return Err(format!("unknown template format {format}"));
+        }
+        let m: Self = raw.try_into().map_err(message)?;
+        if m.name != "number-tuning"
+            || m.world != "sporo:body/number-tuning@0.1.0"
+            || m.toolchain != "1.100.1"
+            || m.wasmtime != format!("={}", SandboxSettings::VERSION)
+            || m.sha256.len() != 64
+            || !m
+                .sha256
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            || m.tables.is_empty()
+            || m.tables
+                .iter()
+                .any(|(k, v)| !valid_name(k) || !valid_name(v))
+            || m.rules.is_empty()
+            || m.rules.iter().any(|(name, r)| {
+                !valid_name(name)
+                    || match r {
+                        Rule::Integer { min, max } => min > max,
+                        Rule::Choice { from } => {
+                            from.is_empty()
+                                || from.iter().collect::<std::collections::BTreeSet<_>>().len()
+                                    != from.len()
+                        }
+                    }
+            })
+        {
+            return Err("invalid template manifest or pins".into());
+        }
+        Ok(m)
+    }
+
+    fn check(&self, name: &str, v: GeneValue) -> Result<Value> {
+        match (self.rules.get(name), v) {
+            (Some(Rule::Integer { min, max }), GeneValue::Int(n)) if (min..=max).contains(&&n) => {
+                Ok(Value::Int(n))
+            }
+            (Some(Rule::Choice { from }), GeneValue::Choice(i)) if (i as usize) < from.len() => {
+                Ok(Value::Choice(i))
+            }
+            _ => Err(format!("unknown gene or invalid value {name}")),
+        }
+    }
+
+    // BTreeMap traversal fixes table, item and field order to UTF-8 bytes.
+    fn items(&self, baseline: &Json) -> Result<Vec<Item>> {
+        let tables: BTreeMap<String, BTreeMap<String, BTreeMap<String, Json>>> =
+            serde_json::from_value(baseline.clone()).map_err(message)?;
+        let mut items = Vec::new();
+        for (table, rows) in tables {
+            if !self.tables.values().any(|v| v == &table) {
+                return Err(format!("unknown table {table}"));
+            }
+            for (id, row) in rows {
+                let mut fields = Vec::new();
+                for (name, v) in row {
+                    let path = gene_path(&table, &id, &name)?;
+                    let setting = if let Some(n) = v.as_i64() {
+                        Value::Int(n)
+                    } else if let Some(Rule::Choice { from }) = self.rules.get(&name) {
+                        let index = from.iter().position(|x| v == *x).ok_or(path)?;
+                        Value::Choice(u32::try_from(index).map_err(message)?)
+                    } else {
+                        return Err(path);
+                    };
+                    fields.push(Field { name, setting });
+                }
+                items.push(Item {
+                    table: table.clone(),
+                    id,
+                    fields,
+                });
+            }
+        }
+        Ok(items)
+    }
+
+    pub fn baseline_genome(&self, plan: &Plan, baseline: &Json) -> Result<Genome> {
+        let items = self.items(baseline)?;
+        let mut entries = Vec::new();
+        for (each, name, range) in plan.gene_bounds() {
+            let table = self
+                .tables
+                .get(each)
+                .ok_or_else(|| format!("unknown kind {each}"))?;
+            if !items.iter().any(|i| i.table == *table) {
+                return Err(format!("missing baseline items for {table}"));
+            }
+            for item in items.iter().filter(|i| i.table == *table) {
+                let path = gene_path(table, &item.id, name)?;
+                let n = baseline[table][&item.id][name]
+                    .as_i64()
+                    .filter(|n| range.contains(n))
+                    .ok_or_else(|| path.clone())?;
+                self.check(name, GeneValue::Int(n))?;
+                entries.push((path, GeneValue::Int(n)));
+            }
+        }
+        Genome::new(entries).map_err(|e| format!("{e:?}"))
+    }
+
+    fn genes(&self, baseline: &Json, genome: &Genome) -> Result<Vec<Gene>> {
+        genome
+            .genes()
+            .iter()
+            .map(|(path, &v)| {
+                let mut parts = path.split('.');
+                let (Some(table), Some(id), Some(name), None) =
+                    (parts.next(), parts.next(), parts.next(), parts.next())
+                else {
+                    return Err(path.clone());
+                };
+                gene_path(table, id, name)?;
+                let old = &baseline[table][id][name];
+                if !matches!(v,GeneValue::Int(_) if old.is_i64())
+                    && !matches!(v,GeneValue::Choice(_) if old.is_string())
+                {
+                    return Err(path.clone());
+                }
+                Ok(Gene {
+                    path: path.clone(),
+                    setting: self.check(name, v)?,
+                })
+            })
+            .collect()
+    }
+}
+
+pub struct Grow {
+    manifest: Manifest,
+    template: Template,
+    hash: TemplateHash,
+}
+#[derive(Debug, PartialEq)]
+pub struct Body {
+    pub hash: BodyHash,
+    pub tuned: Vec<u8>,
+    pub trace: Vec<Sha256>,
+}
+impl Grow {
+    pub fn load(dir: &Path, sandbox: &mut Sandbox) -> Result<Self> {
+        let manifest =
+            Manifest::read(&fs::read_to_string(dir.join("template.toml")).map_err(message)?)?;
+        let bytes = fs::read(dir.join("number-tuning.wasm")).map_err(message)?;
+        let wasm = Sha256::digest(&bytes);
+        if wasm.to_string() != manifest.sha256 {
+            return Err("template sha256 mismatch".into());
+        }
+        let mut document = serde_json::to_value(&manifest).map_err(message)?;
+        sporo_core::wire::encode_large_integers(&mut document);
+        let hash = TemplateHash::derive(Sha256::digest(&canonical(&document)?), wasm);
+        let template = sandbox.template(&bytes).map_err(message)?;
+        Ok(Self {
+            manifest,
+            template,
+            hash,
+        })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+    pub fn grow(
+        &self,
+        plan: &Plan,
+        baseline: &Json,
+        genome: &Genome,
+    ) -> std::result::Result<Body, GrowError> {
+        let parent = self
+            .manifest
+            .baseline_genome(plan, baseline)
+            .map_err(GrowError::InvalidInput)?;
+        if !parent.genes().keys().eq(genome.genes().keys()) {
+            return Err(GrowError::InvalidInput(
+                "genome differs from plan paths".into(),
+            ));
+        }
+        for (path, value) in genome.genes() {
+            let name = path.rsplit('.').next().unwrap();
+            if !plan
+                .gene_bounds()
+                .any(|(_, n, r)| n == name && matches!(value,GeneValue::Int(v) if r.contains(v)))
+            {
+                return Err(GrowError::InvalidInput(format!(
+                    "outside plan bounds: {path}"
+                )));
+            }
+        }
+        self.execute(baseline, genome)
+    }
+    fn execute(&self, baseline: &Json, genome: &Genome) -> std::result::Result<Body, GrowError> {
+        let items = self
+            .manifest
+            .items(baseline)
+            .map_err(GrowError::InvalidInput)?;
+        let genes = self
+            .manifest
+            .genes(baseline, genome)
+            .map_err(GrowError::InvalidInput)?;
+        let (output, trace) = match self.template.tune(&items, &genes).outcome {
+            Outcome::Ok((result, trace)) => (result.map_err(GrowError::FailedGate)?, trace),
+            Outcome::InfraError(e) => return Err(GrowError::Infrastructure(e.to_string())),
+            other => return Err(GrowError::FailedGate(format!("{other:?}"))),
+        };
+        let mut tuned = self.manifest.apply(baseline, &items, &genes, output)?;
+        let mut original = baseline.clone();
+        sporo_core::wire::encode_large_integers(&mut original);
+        sporo_core::wire::encode_large_integers(&mut tuned);
+        Ok(Body {
+            hash: BodyHash::derive(
+                self.hash,
+                Sha256::digest(&canonical(&original).map_err(GrowError::InvalidInput)?),
+                genome.hash(),
+            ),
+            tuned: canonical(&tuned).map_err(GrowError::InvalidInput)?,
+            trace,
+        })
+    }
+}
+
+fn code_lines(source: &str) -> Result<usize> {
+    use proc_macro2::{TokenStream, TokenTree};
+    use std::collections::BTreeSet;
+    fn count(stream: TokenStream, lines: &mut BTreeSet<usize>) {
+        for token in stream {
+            if let TokenTree::Group(group) = token {
+                lines.insert(group.span_open().start().line);
+                lines.insert(group.span_close().start().line);
+                count(group.stream(), lines);
+            } else {
+                let span = token.span();
+                if !span
+                    .source_text()
+                    .is_some_and(|s| s.starts_with("//") || s.starts_with("/*"))
+                {
+                    lines.extend(span.start().line..=span.end().line);
+                }
+            }
+        }
+    }
+    let mut lines = BTreeSet::new();
+    count(
+        source.parse().map_err(|_| "SP0065 invalid Rust source")?,
+        &mut lines,
+    );
+    let n = lines.len();
+    if !(1..50).contains(&n) {
+        return Err(format!("SP0065 template has {n} code lines"));
+    }
+    Ok(n)
+}
+
+pub fn test_template(dir: &Path) -> Result<usize> {
+    let mut sandbox =
+        Sandbox::new(SandboxSettings::new(10_000_000, 64)).map_err(|e| format!("SP0064 {e}"))?;
+    let grow = Grow::load(dir, &mut sandbox).map_err(|e| format!("SP0064 {e}"))?;
+    let n = code_lines(
+        &fs::read_to_string(dir.join("src/lib.rs")).map_err(|e| format!("SP0065 {e}"))?,
+    )?;
+    fixtures(&grow).map_err(|e| format!("SP0065 {e}"))?;
+    if sandbox.component_compiles() != 1 {
+        return Err("SP0065 expected one compile".into());
+    }
+    Ok(n)
+}
+
+fn fixtures(grow: &Grow) -> Result<()> {
+    use serde_json::json;
+    use sporo_core::hash::rule_id;
+    let (choice, from) = grow
+        .manifest
+        .rules
+        .iter()
+        .find_map(|(name, r)| match r {
+            Rule::Choice { from } if from.len() >= 2 => Some((name, from)),
+            _ => None,
+        })
+        .ok_or("missing choice fixture")?;
+    let item = json!({"attack":2,(choice):from[0]});
+    let baseline = json!({"creatures":{"1":item,"10":item}});
+    for (name, value, expected) in [
+        ("attack", GeneValue::Int(3), json!(3)),
+        (choice.as_str(), GeneValue::Choice(1), json!(from[1])),
+    ] {
+        let path = format!("creatures.1.{name}");
+        let genome = Genome::new([(path.clone(), value)]).map_err(|e| format!("{e:?}"))?;
+        let mut wanted = baseline.clone();
+        wanted["creatures"]["1"][name] = expected;
+        let body = grow.execute(&baseline, &genome).map_err(message)?;
+        let bytes = serde_json::to_vec(&wanted).map_err(message)?;
+        let canonical = canonical_json(&parse(&bytes).map_err(|e| format!("{e:?}"))?)
+            .map_err(|e| format!("{e:?}"))?;
+        if body != grow.execute(&baseline, &genome).map_err(message)?
+            || body.tuned != canonical
+            || body.trace != [rule_id(&path).map_err(|e| format!("{e:?}"))?]
+        {
+            return Err(format!("fixture mismatch {path}"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

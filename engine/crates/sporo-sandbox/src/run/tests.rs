@@ -159,17 +159,17 @@ fn ac_m1_08_same_input_same_output_and_fuel() {
 /// AC-M1-09. A near match in any one field must force a fresh compilation.
 #[test]
 fn ac_m1_09_exact_cache_key() {
-    use crate::{BodyHash, CacheKey, SettingsHash, Sha256};
+    use crate::{CacheKey, SettingsHash, Sha256, WasmHash};
     let mut sandbox = Sandbox::new(SETTINGS).unwrap();
     let bytes = wat::parse_str(ECHO).unwrap();
     let checked = sandbox.check(&bytes).unwrap();
     assert_eq!(checked.settings(), SETTINGS);
-    assert_eq!(checked.body_hash(), BodyHash(Sha256::digest(&bytes)));
+    assert_eq!(checked.wasm_hash(), WasmHash(Sha256::digest(&bytes)));
     let (key, module) = sandbox.modules.pop_first().unwrap();
     assert_eq!(
         key,
         CacheKey {
-            body: checked.body_hash(),
+            body: checked.wasm_hash(),
             version: SandboxSettings::VERSION,
             settings: SETTINGS.hash(),
             machine: sandbox.machine,
@@ -177,7 +177,7 @@ fn ac_m1_09_exact_cache_key() {
     );
     for other in [
         CacheKey {
-            body: BodyHash(Sha256::digest(b"other")),
+            body: WasmHash(Sha256::digest(b"other")),
             ..key
         },
         CacheKey {
@@ -396,4 +396,91 @@ fn ac_m1_08_interrupt_timing_is_unobservable() {
     let early = interrupt(Stage::Instantiate);
     assert_eq!(early, (Trap::Interrupt, 3, None));
     assert_eq!(early, interrupt(Stage::Call));
+}
+
+/// AC-M1-10. Even an unused import cannot extend the trace sink.
+#[test]
+fn only_trace_is_allowed() {
+    let mut sandbox = Sandbox::new(SETTINGS).unwrap();
+    for extra in ["read", "reset", "edit"] {
+        let bytes = wat::parse_str(format!(
+            r#"(component
+            (import "trace" (func (param "path" string)))
+            (import "{extra}" (func)))"#
+        ))
+        .unwrap();
+        let error = sandbox.template(&bytes).err().unwrap();
+        assert!(
+            error.to_string().contains("expected only trace import"),
+            "{error}"
+        );
+    }
+    let bytes =
+        wat::parse_str(r#"(component (import "trace" (func (param "path" string))))"#).unwrap();
+    let error = sandbox.template(&bytes).err().unwrap();
+    assert!(
+        error.to_string().contains("no export `tune` found"),
+        "{error:#}"
+    );
+}
+
+fn trace_state() -> super::State {
+    super::State {
+        limits: super::Limits {
+            initial_limit: None,
+            table_remaining: 0,
+            fail_allocation: false,
+        },
+        trace: vec![],
+        remaining: ["a".into(), "b".into()].into(),
+    }
+}
+#[test]
+fn fabricated_trace() {
+    use super::NumberTuningImports;
+    assert!(trace_state().trace("other".into()).is_err());
+}
+#[test]
+fn repeated_trace() {
+    use super::NumberTuningImports;
+    let mut state = trace_state();
+    state.trace("a".into()).unwrap();
+    assert!(state.trace("a".into()).is_err());
+}
+#[test]
+fn excess_is_guest_failure() {
+    use super::NumberTuningImports;
+    let mut state = trace_state();
+    state.trace("a".into()).unwrap();
+    state.trace("b".into()).unwrap();
+    assert!(matches!(
+        Outcome::<()>::classify(state.trace("b".into()).unwrap_err()),
+        Outcome::Trap(_)
+    ));
+}
+
+#[test]
+fn component_table_count_is_a_guest_limit() {
+    let mut bytes =
+        include_bytes!("../../../../../templates/number-tuning/number-tuning.wasm").to_vec();
+    // Append an extra core module and its instantiation after the three shipped modules.
+    let extra = wat::parse_str(format!(
+        "(component (core module) (core module) (core module) (core module {}) (core instance (instantiate 3)))",
+        "(table 0 funcref)".repeat(10001)
+    ))
+    .unwrap();
+    assert_eq!(&extra[8..10], &[1, 8]);
+    bytes.extend_from_slice(&extra[38..]);
+    let mut sandbox = Sandbox::new(SandboxSettings::new(10000000, 64)).unwrap();
+    let template = sandbox.template(&bytes).unwrap();
+    let run = template.tune(&[], &[]);
+    assert!(matches!(run.outcome, Outcome::OutOfMemory), "{run:?}");
+}
+#[test]
+fn incomplete_trace() {
+    assert!(matches!(trace_state().finish(Ok(vec![])), Outcome::Trap(_)));
+    assert!(matches!(
+        trace_state().finish(Err("gate".into())),
+        Outcome::Ok((Err(_), _))
+    ));
 }

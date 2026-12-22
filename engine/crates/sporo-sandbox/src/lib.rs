@@ -6,10 +6,14 @@
 //! All tables share one element budget across creation and growth.
 
 mod run;
+pub use run::{Field, Gene, Item, Template, Tuned, Value};
 
 pub use run::{Outcome, Run};
 pub use sporo_core::hash::SandboxSettings;
-use sporo_core::hash::{BodyHash, SettingsHash, Sha256};
+use sporo_core::hash::{SettingsHash, Sha256};
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct WasmHash(pub Sha256);
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use wasmtime::{
@@ -59,7 +63,7 @@ fn config(settings: SandboxSettings) -> Config {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct CacheKey {
-    body: BodyHash,
+    body: WasmHash,
     version: &'static str,
     settings: SettingsHash,
     machine: u64,
@@ -69,6 +73,8 @@ pub struct Sandbox {
     engine: Engine,
     settings: SandboxSettings,
     machine: u64,
+    components: BTreeMap<CacheKey, run::Template>,
+    component_compiles: usize,
     modules: BTreeMap<CacheKey, Module>,
     #[cfg(test)]
     compilations: usize,
@@ -78,11 +84,11 @@ pub struct Sandbox {
 pub struct CheckedModule {
     module: Module,
     settings: SandboxSettings,
-    body: BodyHash,
+    body: WasmHash,
 }
 
 impl CheckedModule {
-    pub fn body_hash(&self) -> BodyHash {
+    pub fn wasm_hash(&self) -> WasmHash {
         self.body
     }
 
@@ -101,6 +107,8 @@ impl Sandbox {
             engine,
             settings,
             machine: hasher.finish(),
+            components: BTreeMap::new(),
+            component_compiles: 0,
             modules: BTreeMap::new(),
             #[cfg(test)]
             compilations: 0,
@@ -114,7 +122,7 @@ impl Sandbox {
     }
 
     pub fn check(&mut self, wasm: &[u8]) -> Result<CheckedModule, CheckError> {
-        let body = BodyHash(Sha256::digest(wasm));
+        let body = WasmHash(Sha256::digest(wasm));
         let key = CacheKey {
             body,
             version: SandboxSettings::VERSION,

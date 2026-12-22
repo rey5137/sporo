@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/sporo-grow",
     "crates/sporo-store-sqlite",
     "crates/sporo-conformance",
     "crates/sporo-queue-mem",
@@ -23,4 +24,4 @@ unsafe_code = "forbid"
 all = "deny"
 
 [workspace.dependencies]
-wasmtime = { version = "=52.0.0", default-features = false, features = ["cranelift", "runtime", "std"] }
+wasmtime = { version = "=52.0.0", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }

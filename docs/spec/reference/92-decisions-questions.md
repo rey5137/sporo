@@ -110,7 +110,14 @@ simulator can never change silently, which hiding it inside the input set's hash
 `docs/architecture` ARCH-4.
 
 **D-22 — On the parameter road, genes are passed when the template is started (PQ-B).**
-`body_hash` = hash(template hash, genome hash). One compiled template is cached and reused, so a child costs almost
+`body_hash` = `sporo/body/v1` over (template hash, baseline value hash, genome hash).
+The template hash is `sporo/template/v1` over the SHA-256 of the manifest's RFC 8785 bytes and the SHA-256 of
+the `.wasm`, binding choice lists, table names and ranges. The baseline value hash is the SHA-256 of the RFC 8785
+bytes of the parsed baseline document, never its raw bytes.
+Before hashing the baseline document and template manifest, encode integers of magnitude 2^53 or more as strings (R-M1-01).
+Applying template output to the baseline on the host
+belongs to derivation v1. No key built on `body_hash` carries the plan hash.
+One compiled template is cached and reused, so a child costs almost
 nothing (R-ARC-02); writing genes into each WASM file would defeat the compile cache. The fossil names the template
 and the genome; the code road (MVP 2) still makes its own WASM file.
 
@@ -505,7 +512,10 @@ Use D-62 framing for these version 1 tuples, in the field order shown.
 |---|---|
 | `sporo/plan/v1` | SHA-256 of canonical plan bytes (hash) |
 | `sporo/input/v1` | raw RFC 8785 bytes of one input row without `split` (D-70, no length prefix) |
-| `sporo/genome/v1` | count (`u64`), then name, kind (name `int` or `float`) and payload (`u64`) for each gene |
+| `sporo/rule/v1` | gene path (name) |
+| `sporo/template/v1` | SHA-256 of canonical manifest bytes (hash), SHA-256 of the .wasm (hash) |
+| `sporo/body/v1` | template hash (hash), baseline value hash (hash), genome hash (hash) |
+| `sporo/genome/v1` | count (`u64`), then name, kind (name `int`, `float` or `choice`) and payload (`u64`) for each gene |
 | `sporo/season/v1` | project seed (`u64`), season number (`u32`) |
 | `sporo/stream/v1` | season seed (hash), purpose (name), niche (name), child number (`u32`) |
 | `sporo/precheck/v1` | project seed (`u64`) |
@@ -514,8 +524,8 @@ Use D-62 framing for these version 1 tuples, in the field order shown.
 | `sporo/sandbox/v1` | runtime and exact version (names), fuel counting, NaN canonicalization, relaxed SIMD, copy-on-write memory initialization, epoch interruption (each 0 or 1 as `u64`), fuel limit, fixed memory limit in 64 KiB pages and aggregate table element limit (each `u64`) |
 | `sporo/run/v1` | body, input, senses and sandbox settings (hashes), runtime version (name) |
 
-Sort genes by UTF-8 name bytes and reject duplicate names. The payload holds the two's-complement bits of an `i64`
-or the exact IEEE-754 bits of a finite `f64`, including the sign of zero.
+Sort genes by UTF-8 name bytes and reject duplicate names. The payload holds the two's-complement bits of an `i64`,
+a zero-extended `u32` choice index or the exact IEEE-754 bits of a finite `f64`, including the sign of zero.
 
 Use the purpose names in D-58. The 32-byte key feeds raw ChaCha20 (RFC 8439 §2.3, 20 rounds) with a 96-bit zero
 nonce. The 32-bit block counter starts at zero and never wraps. Read consecutive four-byte groups of the keystream
@@ -612,6 +622,20 @@ manifest-listed files cannot come from the promotion directory, project store or
 directory independently through symlinks. Collection preserves unexpired input facts and their blobs.
 
 → R-STO-02, R-STO-04..06, R-CORE-15, R-M1-03, INV-2, AC-M1-29, RFC 0002 §8.
+
+**D-71 — Canonical gene path.**
+
+A gene path is the dotted address of a value in the baseline document, for example `creatures.1.attack`.
+Version 1 uses exactly three segments `<table>.<id>.<gene>`. Table and gene names match
+`[a-z][a-z0-9_]{0,63}`. An id is a name or a decimal matching `0|[1-9][0-9]{0,14}`. The plan check refuses
+paths over 255 bytes or outside this grammar without folding, trimming or normalising. The manifest maps each
+item kind to its table explicitly (`creature` → `creatures`). There is no pluralising rule.
+
+The path occupies one `Field::Name` in `sporo/genome/v1`. The rule id is
+`hash_tuple("sporo/rule/v1", [Name(path)])`. Value, kind, bounds, template hash and position do not enter it.
+An item is the first two parsed segments. Iterate items and genes in byte order (1, 10, 100, 11).
+Choice indices refer to the manifest list. Keys using such a genome hash use `body_hash`.
+Globals, nested fields, list indices and helper slots can extend paths by adding segments.
 
 ## 2. Questions and how they were settled
 

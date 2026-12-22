@@ -51,6 +51,15 @@ impl Plan {
     pub fn bytes(&self) -> &[u8] {
         &self.0
     }
+    pub fn gene_bounds(&self) -> impl Iterator<Item = (&str, &str, std::ops::RangeInclusive<i64>)> {
+        self.1.seed.genes.iter().map(|g| {
+            (
+                g.each.as_str(),
+                g.name.as_str(),
+                g.min.get().unwrap()..=g.max.get().unwrap(),
+            )
+        })
+    }
     pub fn plan_hash(&self) -> PlanHash {
         PlanHash(
             hash_tuple(
@@ -222,8 +231,8 @@ impl Compiled {
             && b.mix_from_parents == 2
             && !self.seed.genes.is_empty()
             && self.seed.genes.iter().all(|g| {
-                g.each.len() <= 255
-                    && g.name.len() <= 255
+                valid_name(&g.each)
+                    && valid_name(&g.name)
                     && genes.insert(&g.name)
                     && matches!((g.min.get(),g.max.get()),(Some(a),Some(b)) if a<b)
             })
@@ -277,4 +286,31 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
+}
+
+pub fn valid_name(s: &str) -> bool {
+    s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_lowercase())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+pub fn gene_path(table: &str, id: &str, gene: &str) -> Result<String, &'static str> {
+    let path = format!("{table}.{id}.{gene}");
+    if path.len() > 255 {
+        return Err("SP0063");
+    }
+    if !valid_name(table) {
+        return Err("SP0060");
+    }
+    if !valid_name(gene) {
+        return Err("SP0061");
+    }
+    let decimal = (1..=15).contains(&id.len())
+        && (id == "0" || !id.starts_with('0'))
+        && id.bytes().all(|b| b.is_ascii_digit());
+    if !valid_name(id) && !decimal {
+        return Err("SP0062");
+    }
+    Ok(path)
 }

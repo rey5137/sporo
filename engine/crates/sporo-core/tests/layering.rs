@@ -830,7 +830,7 @@ fn check_adapters(metadata: &Value) {
             if !store {
                 assert!(!driver(target), "L-6: {name} links {target}");
             }
-            if (store || matches!(name, "sporo-queue-mem" | "sporo-conformance"))
+            if (store || matches!(name, "sporo-queue-mem" | "sporo-conformance" | "sporo-grow"))
                 && dep["source"].is_null()
             {
                 let conformance_test = name == "sporo-conformance"
@@ -840,6 +840,10 @@ fn check_adapters(metadata: &Value) {
                     );
                 assert!(
                     target == "sporo-core"
+                        || (name == "sporo-grow"
+                            && (target == "sporo-sandbox"
+                                || (dep["kind"] == "dev"
+                                    && matches!(target, "sporo-plan" | "sporo-habitat"))))
                         || (dep["kind"] == "dev"
                             && (conformance_test || target == "sporo-conformance")),
                     "L-4: {name} links {target}"

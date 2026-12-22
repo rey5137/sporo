@@ -185,3 +185,35 @@ pub fn hash_tuple(tag: &str, fields: &[Field<'_>]) -> Result<Sha256, TupleError>
     }
     Ok(Sha256(hash.finalize().into()))
 }
+
+/// D-71. The host hashes the path supplied by the trace import.
+pub fn rule_id(path: &str) -> Result<Sha256, TupleError> {
+    hash_tuple("sporo/rule/v1", &[Field::Name(path)])
+}
+
+impl TemplateHash {
+    pub fn derive(manifest: Sha256, wasm: Sha256) -> Self {
+        Self(
+            hash_tuple(
+                "sporo/template/v1",
+                &[Field::Hash(manifest), Field::Hash(wasm)],
+            )
+            .expect("fixed hash fields"),
+        )
+    }
+}
+impl BodyHash {
+    pub fn derive(template: TemplateHash, baseline: Sha256, genome: GenomeHash) -> Self {
+        Self(
+            hash_tuple(
+                "sporo/body/v1",
+                &[
+                    Field::Hash(template.0),
+                    Field::Hash(baseline),
+                    Field::Hash(genome.0),
+                ],
+            )
+            .expect("fixed hash fields"),
+        )
+    }
+}

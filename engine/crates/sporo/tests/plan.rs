@@ -7,7 +7,11 @@ const BASE: &[u8] = include_bytes!("../../../../examples/baseline_cards.toml");
 fn compile(s: &str, m: &str, b: &[u8]) -> Plan {
     setup(s.as_bytes())
         .unwrap()
-        .compile(&manifest(m.as_bytes(), "bot_matches").unwrap(), b)
+        .compile(
+            NUMBER_TUNING,
+            &manifest(m.as_bytes(), "bot_matches").unwrap(),
+            b,
+        )
         .unwrap()
 }
 /// AC-M1-11, AC-M1-36.
@@ -62,7 +66,7 @@ fn setup_checks() {
         let s = SETUP.replace(old, new);
         assert!(
             setup(s.as_bytes())
-                .and_then(|x| x.compile(&m, BASE))
+                .and_then(|x| x.compile(NUMBER_TUNING, &m, BASE))
                 .is_err(),
             "{old}"
         );
@@ -193,7 +197,7 @@ fn cli_and_explain() {
             n,
             line,
             setup(s.as_bytes())
-                .and_then(|x| x.compile(&m, BASE))
+                .and_then(|x| x.compile(NUMBER_TUNING, &m, BASE))
                 .unwrap_err(),
         )
     };
@@ -278,7 +282,10 @@ fn cli_and_explain() {
     // Habitat diagnostics are exercised in tests/habitat.rs.
     codes.extend(["SP0049", "SP0050", "SP0051", "SP0052", "SP0053"]);
     // Import diagnostics are exercised in tests/inputs.rs.
-    codes.extend(["SP0054", "SP0055", "SP0056", "SP0057", "SP0058", "SP0059"]);
+    codes.extend([
+        "SP0054", "SP0055", "SP0056", "SP0057", "SP0058", "SP0059", "SP0060", "SP0061", "SP0062",
+        "SP0063", "SP0064", "SP0065", "SP0066",
+    ]);
     assert_eq!(codes.into_iter().collect::<Vec<_>>(), HELP.map(|x| x.0));
     for (code, help) in HELP {
         assert_eq!(
@@ -295,7 +302,7 @@ fn cli_and_explain() {
 fn single_stratum() {
     let s = SETUP
         .replace("project_seed = 42", "project_seed = 9007199254740993")
-        .replacen("max = 12", "max = 9007199254740993", 1);
+        .replacen("value = 40", "value = 9007199254740993", 1);
     let s = format!(
         "{}[run]{}",
         s.split("[niches]").next().unwrap(),
@@ -371,7 +378,7 @@ fn numeric_forms() {
 fn names_and_order() {
     let ok = format!("{}a", "é".repeat(127));
     let bad = "é".repeat(128);
-    for field in ["CardGame", "Cards", "decks", "creature"] {
+    for field in ["CardGame", "Cards", "decks"] {
         assert!(setup(SETUP.replace(field, &ok).as_bytes()).is_ok());
         assert_eq!(
             setup(SETUP.replace(field, &bad).as_bytes())
@@ -411,14 +418,6 @@ fn names_and_order() {
             assert_eq!(change(&bad).err().unwrap().code, "SP0018");
         }
     }
-    assert!(setup(SETUP.replace("cost", &ok).as_bytes()).is_ok());
-    assert_eq!(
-        setup(SETUP.replace("cost", &bad).as_bytes())
-            .err()
-            .unwrap()
-            .code,
-        "SP0018"
-    );
     let shuffled = SIM.replace(r#""combo", "fast", "slow""#, r#""slow", "combo", "fast""#);
     assert_ne!(SIM, shuffled);
     let p = compile(SETUP, &shuffled, BASE);
@@ -516,4 +515,115 @@ fn unsupported_values() {
         .unwrap();
         assert_eq!((e.code, e.line), ("SP0047", 18), "{e:?}");
     }
+}
+
+#[test]
+fn canonical_gene_paths() {
+    let m = manifest(SIM.as_bytes(), "bot_matches").unwrap();
+    let input = setup(SETUP.as_bytes()).unwrap();
+    for bad in [
+        "A",
+        "猫",
+        "01",
+        "-1",
+        "a.b",
+        "",
+        &"a".repeat(65),
+        " a",
+        "1234567890123456",
+    ] {
+        for (key, code) in [("creature", "SP0060"), ("cost", "SP0061")] {
+            assert_eq!(
+                setup(SETUP.replace(key, bad).as_bytes())
+                    .err()
+                    .unwrap()
+                    .code,
+                code
+            );
+        }
+        let b = format!(
+            r#"[creatures."{bad}"]
+attack=1"#
+        );
+        let e = input.compile(NUMBER_TUNING, &m, b.as_bytes()).unwrap_err();
+        assert_eq!(e.code, "SP0062");
+        assert!(e.message.contains(bad));
+    }
+    for id in ["0", "1", "10", "123456789012345", "a_2", &"a".repeat(64)] {
+        assert!(
+            input
+                .compile(
+                    NUMBER_TUNING,
+                    &m,
+                    format!("[creatures.{id}]\nattack=1").as_bytes()
+                )
+                .is_ok()
+        );
+    }
+    assert!(setup(SETUP.replace("cost", &"a".repeat(64)).as_bytes()).is_ok());
+    assert_eq!(
+        input
+            .compile(
+                NUMBER_TUNING,
+                &m,
+                format!("[creatures.{}]", "a".repeat(256)).as_bytes()
+            )
+            .unwrap_err()
+            .code,
+        "SP0063"
+    );
+}
+
+#[test]
+fn template_bounds() {
+    let m = manifest(SIM.as_bytes(), "bot_matches").unwrap();
+    for (old, new) in [
+        ("max = 12", "max = 13"),
+        ("creature", "monster"),
+        ("cost", "color"),
+        ("cost", "speed"),
+    ] {
+        let err = setup(SETUP.replacen(old, new, 1).as_bytes())
+            .unwrap()
+            .compile(NUMBER_TUNING, &m, BASE)
+            .unwrap_err();
+        assert_eq!(err.code, "SP0066");
+    }
+}
+#[test]
+fn baseline_location() {
+    let m = manifest(SIM.as_bytes(), "bot_matches").unwrap();
+    let err = setup(SETUP.as_bytes())
+        .unwrap()
+        .compile(NUMBER_TUNING, &m, b"# x\n\n[creatures.01]\nattack=1")
+        .unwrap_err();
+    assert_eq!(err.line, 3);
+}
+
+const NUMBER_TUNING: &str = include_str!("../../../../templates/number-tuning/template.toml");
+
+#[test]
+fn baseline_filename() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("sporo-baseline-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir(dir.join("habitats")).unwrap();
+    fs::create_dir(dir.join("examples")).unwrap();
+    fs::write(dir.join("sporo-project.toml"), "format=1").unwrap();
+    fs::write(dir.join("habitats/bot_matches.sim.toml"), SIM).unwrap();
+    fs::write(dir.join("setup.toml"), SETUP).unwrap();
+    fs::write(
+        dir.join("examples/baseline_cards.toml"),
+        format!("{}[creatures.01]\nattack=1", "\n".repeat(39)),
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_sporo"))
+        .current_dir(&dir)
+        .args(["plan", "check", "setup.toml"])
+        .output();
+    fs::remove_dir_all(dir).unwrap();
+    let out = result.unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(err.contains("baseline_cards.toml:40: SP0062"), "{err}");
 }

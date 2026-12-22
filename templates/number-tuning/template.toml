@@ -1,0 +1,14 @@
+
+format=1
+name="number-tuning"
+world="sporo:body/number-tuning@0.1.0"
+toolchain="1.100.1"
+wasmtime="=52.0.0"
+sha256="42d350421b4cb4cbd53e9f5fee573a151e554642c90a7fc22cdc6e942d1470e8"
+[tables]
+creature="creatures"
+[rules]
+attack={kind="integer",min=0,max=12}
+cost={kind="integer",min=0,max=12}
+defense={kind="integer",min=1,max=12}
+color={kind="choice",from=["red","blue"]}

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, btree_map::Entry};
 pub enum GeneValue {
     Int(i64),
     Float(u64),
+    Choice(u32),
 }
 
 impl From<f64> for GeneValue {
@@ -53,6 +54,7 @@ impl Genome {
         for (name, value) in &genes {
             let (kind, bits) = match *value {
                 GeneValue::Int(n) => ("int", n as u64),
+                GeneValue::Choice(index) => ("choice", u64::from(index)),
                 GeneValue::Float(bits) => ("float", bits),
             };
             fields.extend([Field::Name(name), Field::Name(kind), Field::U64(bits)]);

@@ -20,6 +20,14 @@ fn project_root<'a>(dir: &'a Path, file: &str) -> Result<&'a Path, String> {
 }
 
 fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
+    if let [cmd, sub, dir] = args
+        && cmd == "template"
+        && sub == "test"
+    {
+        let count = sporo_grow::test_template(Path::new(dir))?;
+        println!("template passed ({count} lines, one compile)");
+        return Ok(());
+    }
     let usage = || format!("sporo:1: SP0005 {}", HELP[4].1);
     if let [cmd, code] = args
         && cmd == "explain"
@@ -84,9 +92,16 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         return Err(format!("SP0050 {source} baseline refused"));
     }
     let baseline = read(&baseline_path)?;
-    let plan = input
-        .compile(&m, &baseline)
-        .map_err(|e| diagnostic(path, e))?;
+    let plan = input.compile(NUMBER_TUNING, &m, &baseline).map_err(|e| {
+        diagnostic(
+            if matches!(e.code, "SP0060" | "SP0061" | "SP0062" | "SP0063") {
+                &baseline_path
+            } else {
+                path
+            },
+            e,
+        )
+    })?;
     if checking {
         return habitat::check(root, cases, &m, &baseline, plan.bytes());
     }
@@ -105,3 +120,5 @@ fn main() -> ExitCode {
         }
     }
 }
+
+const NUMBER_TUNING: &str = include_str!("../../../../templates/number-tuning/template.toml");

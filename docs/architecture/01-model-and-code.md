@@ -220,7 +220,7 @@ or further in.
 | `sporo-queue-mem` | 3 | `JobQueue` in memory | core | 1 |
 | `sporo-sandbox` | 3 | `Runner` on Wasmtime; the settings of R-DET-07; the import check of R-DET-08; the host side of the trace | core | 1 |
 | `sporo-habitat` | 3 | `Simulator` adapters (§6.3) and the determinism check of R-CORE-16 | core, sandbox | 1 |
-| `sporo-grow` | 3 | template loading and manifest reading; the parameter road; from MVP 2 the client of the build worker | core | 1 |
+| `sporo-grow` | 3 | template loading and manifest reading; the parameter road; from MVP 2 the client of the build worker | core, sandbox | 1 |
 | `sporo-proposer` | 3 | `Proposer`: prompt building, the provider client, the cache, budget reservation | core | 2 |
 | `sporo-signer` | 3 | `Signer`: minisign over a bundle hash | core | Later |
 | `sporo-body-sdk` | guest | what a template author links: typed genes, the rule table, trace calls into the host | nothing in the workspace | 1 |
@@ -261,7 +261,7 @@ Each rule is checked by a test in CI (§13, FF-1 and FF-2). The binding statemen
 | L-1 | `sporo-core` depends on no workspace crate and only on allowlisted pure libraries | dependency-graph test |
 | L-2 | Rings 1 and 2 never name a forbidden API (§4.2) | a deny-list lint on those crates |
 | L-3 | `sporo-organs`, `sporo-plan` and `sporo-judge` depend on `sporo-core` only | dependency-graph test |
-| L-4 | A ring-3 crate depends on the core, never on `sporo-engine` and never on another adapter. One exception, written down: `sporo-habitat` uses `sporo-sandbox` | dependency-graph test |
+| L-4 | A ring-3 crate depends on the core, never on `sporo-engine` and never on another adapter. Both `sporo-habitat` and `sporo-grow` may use `sporo-sandbox` for guest execution | dependency-graph test |
 | L-5 | Only `sporo-sandbox` and `sporo-runtime` link Wasmtime | dependency-graph test |
 | L-6 | Only store adapters link a database or object-store driver | dependency-graph test |
 | L-7 | Only `sporo-proposer` links a network client. No other crate in the workspace can open a socket before stage 3 | dependency-graph test |

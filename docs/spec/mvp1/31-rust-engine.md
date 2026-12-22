@@ -65,7 +65,8 @@ vectors for both sides. Recompute all lines and the whole score each time. Requi
 (5th percentile) to exceed 0.05 (D-35). Keep the matrix of resample results in the vault. Every test counts.
 Only an identical test key may repeat a test. No tested run accepts more seasons (D-60).
 
-**R-M1-04** `MVP1` **Search defaults.** Use MVP 0's archive shape, birth order and parent draws (R-M0-06, D-51).
+**R-M1-04** `MVP1` **Search defaults.** An item is the first two parsed gene path segments (D-71).
+Draws visit items and genes in byte order. Use MVP 0's archive shape, birth order and parent draws (R-M0-06, D-51).
 Use ten cells per niche by number of changed items, counting a creature once for cards. Smaller means fewer
 changed items, then the smaller genome hash breaks a tie. Freeze parents for the season. Visit niches in name
 order and children by number. Start with the baseline, then fresh mutations of it. In later seasons the last two

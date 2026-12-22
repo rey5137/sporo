@@ -61,3 +61,15 @@ pub fn canonical(value: &Value) -> Result<Vec<u8>, String> {
     }
     Ok(canonical)
 }
+
+// R-M1-01. Keep adjacent integers distinct across binary64 readers.
+pub fn encode_large_integers(v: &mut Value) {
+    match v {
+        Value::Object(map) => map.values_mut().for_each(encode_large_integers),
+        Value::Array(list) => list.iter_mut().for_each(encode_large_integers),
+        Value::Number(n) if n.as_i64().is_some_and(|i| i.unsigned_abs() >= (1 << 53)) => {
+            *v = Value::String(n.to_string())
+        }
+        _ => (),
+    }
+}

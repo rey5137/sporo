@@ -66,7 +66,7 @@ trait Organ {
 }
 ```
 
-**R-IFC-03** `MVP1` Genes are held in sorted order and floats as exact bits, so a genome's hash is stable.
+**R-IFC-03** `MVP1` Genes are held in path byte order (D-71) and floats as exact bits, so a genome's hash is stable.
 
 **R-IFC-04** `MVP1` `OutOfFuel`, `OutOfMemory` and `Trap` are the candidate's fault and fail a gate. `InfraError` is
 never scored: it is rerun at most 3 times (`engine/24` R-DET-06).

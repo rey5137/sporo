@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 59] = [
+pub const HELP: [(&str, &str); 66] = [
     ("SP0001", "Use valid TOML syntax."),
     ("SP0002", "Remove the unknown key or correct its spelling."),
     ("SP0003", "Use format = 1 in sporo-project.toml."),
@@ -136,6 +136,31 @@ pub const HELP: [(&str, &str); 59] = [
         "Keep the original tags for a unit id in every case.",
     ),
     ("SP0059", "Choose a fresh promotion set. This set is spent."),
+    (
+        "SP0060",
+        "Use a lowercase ASCII item kind matching [a-z][a-z0-9_]{0,63}.",
+    ),
+    ("SP0061", "Use a gene name matching [a-z][a-z0-9_]{0,63}."),
+    (
+        "SP0062",
+        "Use a lowercase name or a canonical decimal id of at most 15 digits.",
+    ),
+    (
+        "SP0063",
+        "Limit the complete dotted gene path to 255 bytes.",
+    ),
+    (
+        "SP0064",
+        "Check template format, pins, component hash, imports and WIT world.",
+    ),
+    (
+        "SP0065",
+        "Keep the template under 50 code lines and check fixture outputs and traces.",
+    ),
+    (
+        "SP0066",
+        "Use a number-tuning item kind and integer gene within its manifest bounds.",
+    ),
 ];
 #[derive(Debug)]
 pub struct Error {
@@ -355,12 +380,16 @@ fn typed(v: &Value, t: &str) -> bool {
         _ => false,
     }
 }
-fn valid_name(s: &str) -> bool {
-    s.len() <= 64
-        && s.starts_with(|c: char| c.is_ascii_lowercase())
-        && s.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+use sporo_core::plan::valid_name;
+/// D-71. Validate the original bytes, including for numeric item ids.
+pub fn gene_path(table: &str, id: &str, gene: &str) -> Result<String> {
+    sporo_core::plan::gene_path(table, id, gene).map_err(|code| Error {
+        code,
+        line: 1,
+        message: format!("invalid gene path {table}.{id}.{gene}"),
+    })
 }
+
 pub fn project(bytes: &[u8]) -> Result<()> {
     let d = Doc::parse(bytes)?;
     d.version("format", "project")?;
@@ -638,12 +667,12 @@ pub fn setup(bytes: &[u8]) -> Result<Setup> {
     for (i, g) in rows(&s["seed"]["genes"]).iter().enumerate() {
         let p = format!("seed.genes.{i}");
         d.schema(&p, g, "name:str each:str min:int max:int")?;
-        if g["each"].as_str().unwrap().len() > 255 {
-            return Err(d.field(&p, "each", "SP0018", "name too long"));
+        if !valid_name(g["each"].as_str().unwrap()) {
+            return Err(d.field(&p, "each", "SP0060", "invalid item kind"));
         }
         let name = g["name"].as_str().unwrap();
-        if name.len() > 255 {
-            return Err(d.err(&format!("{p}.name"), "SP0018", "name too long"));
+        if !valid_name(name) {
+            return Err(d.field(&p, "name", "SP0061", "invalid gene name"));
         }
         if !names.insert(name) {
             return Err(d.err(&format!("{p}.name"), "SP0032", "duplicate gene"));
@@ -672,11 +701,64 @@ impl Setup {
     pub fn baseline(&self) -> &str {
         self.0.data["thrive"]["baseline"].as_str().unwrap()
     }
-    pub fn compile(&self, m: &Manifest, baseline: &[u8]) -> Result<Plan> {
+    pub fn compile(&self, template_text: &str, m: &Manifest, baseline: &[u8]) -> Result<Plan> {
         let d = &self.0;
         let mut s = d.data.clone();
         if m.data["name"] != self.simulator() {
             return Err(d.err("habitat.simulate", "SP0037", "manifest mismatch"));
+        }
+        let template: Value = toml::from_str(template_text)
+            .map_err(|_| d.err("seed.genes", "SP0064", "invalid template manifest"))?;
+        for (i, g) in rows(&s["seed"]["genes"]).iter().enumerate() {
+            let name = g["name"].as_str().unwrap();
+            let each = g["each"].as_str().unwrap();
+            let rule = &template["rules"][name];
+            if !template["tables"][each].is_string()
+                || rule["kind"] != "integer"
+                || !rule["min"].is_i64()
+                || !rule["max"].is_i64()
+                || g["min"].as_i64() < rule["min"].as_i64()
+                || g["max"].as_i64() > rule["max"].as_i64()
+            {
+                return Err(d.err(
+                    &format!("seed.genes.{i}"),
+                    "SP0066",
+                    &format!("unsupported number-tuning gene or range: {each}.{name}"),
+                ));
+            }
+        }
+        // Other baseline shapes are checked by their habitat. Visit table and id keys in byte order.
+        let doc = serde_json::from_slice::<Value>(baseline).ok().or_else(|| {
+            std::str::from_utf8(baseline)
+                .ok()
+                .and_then(|text| toml::from_str::<Value>(text).ok())
+        });
+        if let Some(Value::Object(tables)) = doc {
+            for (table, items) in tables {
+                if let Value::Object(items) = items {
+                    for id in items.keys() {
+                        for g in rows(&s["seed"]["genes"]) {
+                            gene_path(&table, id, g["name"].as_str().unwrap()).map_err(
+                                |mut e| {
+                                    if let Ok(doc) = Doc::parse(baseline) {
+                                        let loc = [Part::Key(table.clone()), Part::Key(id.clone())];
+                                        e.line = doc
+                                            .lines
+                                            .get(if e.code == "SP0060" {
+                                                &loc[..1]
+                                            } else {
+                                                &loc[..]
+                                            })
+                                            .copied()
+                                            .unwrap_or(1);
+                                    }
+                                    e
+                                },
+                            )?;
+                        }
+                    }
+                }
+            }
         }
         let h = s["habitat"].as_object_mut().unwrap();
         if let Some(n) = h.remove("matches_per_season") {
@@ -809,19 +891,7 @@ impl Setup {
         s["format"] = json!(1);
         s["manifest_hash"] = json!(Sha256::digest(m.bytes()).to_string());
         s["baseline_hash"] = json!(Sha256::digest(baseline).to_string());
-        encode_large_integers(&mut s);
+        sporo_core::wire::encode_large_integers(&mut s);
         Ok(Plan::read(s.to_string().as_bytes()).expect("validated compiler output"))
-    }
-}
-
-// R-M1-01. Keep adjacent integers distinct across binary64 readers.
-fn encode_large_integers(v: &mut Value) {
-    match v {
-        Value::Object(map) => map.values_mut().for_each(encode_large_integers),
-        Value::Array(list) => list.iter_mut().for_each(encode_large_integers),
-        Value::Number(n) if n.as_i64().is_some_and(|i| i.unsigned_abs() >= (1 << 53)) => {
-            *v = json!(n.to_string())
-        }
-        _ => (),
     }
 }

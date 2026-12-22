@@ -128,7 +128,9 @@ the project root (D-65, D-67).
 **R-LANG-05** `MVP0` A gene is `{ name, each, min, max }`: an integer per `each` item, bounds inclusive. In MVP 0 the
 only item kind is `creature`, and the gene names are `cost`, `attack` and `defense` (D-30). A baseline value outside
 its gene's range is refused. Choice genes (`{ name, from = [...] }`), lists and grow rules come with the parameter road
-in MVP 1.
+in MVP 1. The template manifest maps each `each` kind to its table explicitly (`creature` → `creatures`).
+D-71 paths match `name "." (name|index) "." name` and fit in 255 bytes. Names, including `each`, match
+`[a-z][a-z0-9_]{0,63}` and indices match `0|[1-9][0-9]{0,14}`. Check the original spelling.
 
 **R-LANG-08** `MVP0` A `must` line is a named check with its parameters, `{ check = "<name>", ... }`, registered like a
 measure. A sentence is refused: nothing in a setup file is guessed at (D-32). MVP 0 knows one check,

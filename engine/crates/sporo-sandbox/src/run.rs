@@ -42,9 +42,7 @@ struct Limits {
 }
 
 impl Limits {
-    fn check_counts(&self, module: &wasmtime::Module) -> wasmtime::Result<()> {
-        // A fresh store instantiates exactly one core module with no imports.
-        let required = module.resources_required();
+    fn check_counts(&self, required: &wasmtime::ResourcesRequired) -> wasmtime::Result<()> {
         if self.instances() == 0
             || required.num_tables as usize > self.tables()
             || required.num_memories as usize > self.memories()
@@ -153,7 +151,9 @@ impl CheckedModule {
             let fuel = self.settings.fuel;
             let result = (|| {
                 store.set_fuel(fuel)?;
-                store.data().check_counts(&self.module)?;
+                store
+                    .data()
+                    .check_counts(&self.module.resources_required())?;
                 before(retries, Stage::Instantiate, &mut store);
                 let instance = Instance::new(&mut store, &self.module, &[])?;
                 let func = instance.get_typed_func::<P, T>(&mut store, export)?;
@@ -186,3 +186,137 @@ impl CheckedModule {
 
 #[cfg(test)]
 mod tests;
+
+use sporo_core::hash::{SandboxSettings, Sha256, rule_id};
+use wasmtime::component::{Component, Linker};
+
+wasmtime::component::bindgen!({
+    path: "../sporo-body-sdk/wit",
+    world: "number-tuning",
+    imports: {default: trappable},
+});
+
+struct State {
+    limits: Limits,
+    trace: Vec<Sha256>,
+    remaining: std::collections::VecDeque<String>,
+}
+
+impl State {
+    fn finish(&mut self, output: Result<Vec<Item>, String>) -> Outcome<Tuned> {
+        if output.is_ok() && !self.remaining.is_empty() {
+            return Outcome::Trap(Trap::UnreachableCodeReached);
+        }
+        Outcome::Ok((output, std::mem::take(&mut self.trace)))
+    }
+}
+impl NumberTuningImports for State {
+    fn trace(&mut self, path: String) -> wasmtime::Result<()> {
+        if self.remaining.pop_front().as_deref() != Some(&path) {
+            return Err(Error::new(Trap::UnreachableCodeReached));
+        }
+        self.trace
+            .push(rule_id(&path).map_err(|_| Error::new(Trap::UnreachableCodeReached))?);
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub struct Template {
+    pre: NumberTuningPre<State>,
+    resources: std::sync::Arc<wasmtime::ResourcesRequired>,
+    settings: SandboxSettings,
+}
+
+impl crate::Sandbox {
+    pub fn component_compiles(&self) -> usize {
+        self.component_compiles
+    }
+
+    pub fn template(&mut self, bytes: &[u8]) -> wasmtime::Result<Template> {
+        let key = crate::CacheKey {
+            body: crate::WasmHash(Sha256::digest(bytes)),
+            version: SandboxSettings::VERSION,
+            settings: self.settings.hash(),
+            machine: self.machine,
+        };
+        if let Some(t) = self.components.get(&key) {
+            return Ok(t.clone());
+        }
+        self.component_compiles += 1;
+        let component = Component::from_binary(&self.engine, bytes)?;
+        wasmtime::ensure!(
+            component
+                .component_type()
+                .imports(&self.engine)
+                .map(|(name, _)| name)
+                .eq(["trace"]),
+            "expected only trace import"
+        );
+        let mut linker = Linker::new(&self.engine);
+        NumberTuning::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)?;
+        let pre = NumberTuningPre::new(linker.instantiate_pre(&component)?)?;
+        let resources = component
+            .resources_required()
+            .ok_or_else(|| Error::msg("unknown component resources"))?;
+        let template = Template {
+            resources: std::sync::Arc::new(resources),
+            pre,
+            settings: self.settings,
+        };
+        self.components.insert(key, template.clone());
+        Ok(template)
+    }
+}
+
+pub type Tuned = (Result<Vec<Item>, String>, Vec<Sha256>);
+
+impl Template {
+    pub fn tune(&self, baseline: &[Item], genes: &[Gene]) -> Run<Tuned> {
+        let mut retries = 0;
+        loop {
+            let mut store = Store::new(
+                self.pre.engine(),
+                State {
+                    limits: Limits {
+                        initial_limit: Some(u64::from(self.settings.memory_pages) << 16),
+                        table_remaining: self.settings.max_table_elements as usize,
+                        #[cfg(test)]
+                        fail_allocation: false,
+                    },
+                    trace: Vec::new(),
+                    remaining: genes.iter().map(|g| g.path.clone()).collect(),
+                },
+            );
+            store.limiter(|s| &mut s.limits);
+            store.set_epoch_deadline(1);
+            let fuel = self.settings.fuel;
+            let result = (|| {
+                store.set_fuel(fuel)?;
+                store.data().limits.check_counts(&self.resources)?;
+                let instance = self.pre.instantiate(&mut store)?;
+                instance.call_tune(&mut store, baseline, genes)
+            })();
+            let outcome = match result {
+                Ok(output) => store.data_mut().finish(output),
+                Err(e)
+                    if matches!(e.downcast_ref::<Trap>(), Some(Trap::Interrupt))
+                        && retries < MAX_RETRIES =>
+                {
+                    retries += 1;
+                    continue;
+                }
+                Err(e) => Outcome::classify(e),
+            };
+            let fuel_used = match outcome {
+                Outcome::InfraError(_) => None,
+                _ => store.get_fuel().ok().map(|r| fuel - r),
+            };
+            return Run {
+                outcome,
+                retries,
+                fuel_used,
+            };
+        }
+    }
+}
