@@ -139,6 +139,7 @@ measure. A sentence is refused: nothing in a setup file is guessed at (D-32). MV
 **R-LANG-09** `MVP0` A `less` or `more` line is `{ measure, weight }`, with an optional `scale`. `scale` is the size of
 one unit of a measure whose baseline value is zero. It is required when the baseline's value is zero and refused with
 an error naming the line otherwise, per scope in MVP 1 (D-32, D-67, `engine/23` R-SEA-06).
+In MVP 1, a negative baseline with or without `scale` is a setup error naming the line, scope and value (D-72).
 
 ## 4. Errors
 

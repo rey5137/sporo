@@ -1,6 +1,7 @@
 //! RFC 0002 §8. Exercise every fixture, in precheck stream order.
 use crate::{Case, Error, Habitat, Ids, ProcessSimulator, Result, Table, canonical};
 use serde_json::{Value, json};
+use sporo_core::plan::Plan;
 use sporo_core::streams::{Stream, precheck_key};
 
 struct Observation {
@@ -46,9 +47,43 @@ fn compare(cases: &[Case], a: &[Value], b: &[Value]) -> Result<()> {
 }
 
 impl Habitat {
-    fn observe(&self, baseline: &Value, cases: &[Case], must: &[Value]) -> Result<Observation> {
+    fn observe(
+        &self,
+        tuned: &Value,
+        baseline: &Value,
+        cases: &[Case],
+        plan: &Plan,
+    ) -> Result<Observation> {
         let first = &cases[0];
-        let mut sim = ProcessSimulator::start(self, baseline, &first.case)?;
+        let mut sim = ProcessSimulator::start(self, tuned, &first.case)?;
+        let mut checks = Vec::new();
+        for decl in self.manifest["checks"].as_array().into_iter().flatten() {
+            let name = decl["name"].as_str().unwrap();
+            let mut params: Vec<_> = plan
+                .checks()
+                .filter(|(n, _)| *n == name)
+                .map(|(_, params)| params)
+                .collect();
+            if params.is_empty() {
+                if decl["params"] != json!({}) {
+                    return Err(Error::Setup(format!(
+                        "{} no parameters for {name} in thrive.must",
+                        first.case
+                    )));
+                }
+                params.push(json!({}));
+            }
+            for args in params {
+                let reply = sim.check(name, &args, baseline)?;
+                if reply["pass"] == false && plan.checks().any(|(n, _)| n == name) {
+                    return Err(Error::Setup(format!(
+                        "{} baseline {name} failed: {}",
+                        first.case, reply["reason"]
+                    )));
+                }
+                checks.push((name.into(), canonical(&reply)?));
+            }
+        }
         let results = sim.simulate(cases)?;
         let table = sim.summarize(cases, &results)?;
         let selections = selections(&table);
@@ -70,29 +105,6 @@ impl Habitat {
             measures.push((name.to_owned(), bits));
         }
         sim.forget()?;
-        let mut checks = Vec::new();
-        for decl in self.manifest["checks"].as_array().into_iter().flatten() {
-            let name = decl["name"].as_str().unwrap();
-            let mut params: Vec<_> = must
-                .iter()
-                .filter(|rule| rule["check"] == name)
-                .cloned()
-                .collect();
-            if params.is_empty() {
-                if decl["params"] != json!({}) {
-                    return Err(Error::Setup(format!(
-                        "{} no parameters for {name} in thrive.must",
-                        first.case
-                    )));
-                }
-                params.push(json!({}));
-            }
-            for mut args in params {
-                args.as_object_mut().unwrap().remove("check");
-                checks.push((name.into(), canonical(&sim.check(name, &args, baseline)?)?));
-            }
-        }
-        // TODO(MVP1.10): evaluate all baseline gates after applying the template.
         let ids = sim.identity();
         sim.finish()?;
         Ok(Observation {
@@ -106,15 +118,15 @@ impl Habitat {
 
     pub fn check(
         &self,
+        tuned: &Value,
         baseline: &Value,
         mut cases: Vec<Case>,
-        seed: u64,
-        must: &[Value],
-    ) -> Result<Ids> {
+        plan: &Plan,
+    ) -> Result<(Ids, Table)> {
         self.validate(&cases)?;
-        Stream::new(precheck_key(seed)).shuffle(&mut cases);
-        let a = self.observe(baseline, &cases, must)?;
-        let b = self.observe(baseline, &cases, must)?;
+        Stream::new(precheck_key(plan.project_seed())).shuffle(&mut cases);
+        let a = self.observe(tuned, baseline, &cases, plan)?;
+        let b = self.observe(tuned, baseline, &cases, plan)?;
         let first = &cases[0];
         if a.ids != b.ids {
             return Err(changed(first, "identity"));
@@ -129,13 +141,13 @@ impl Habitat {
         if a.checks != b.checks {
             return Err(changed(first, "checks"));
         }
-        let mut singles = ProcessSimulator::start(self, baseline, &first.case)?;
+        let mut singles = ProcessSimulator::start(self, tuned, &first.case)?;
         if a.ids != singles.identity() {
             return Err(changed(first, "identity"));
         }
         // Repeat without a preceding chunk that could have populated a selection cache.
         let selections = selections(&a.table);
-        singles.table(a.table)?;
+        singles.table(a.table.clone())?;
         for (decl, (name, bits)) in self.manifest["measures"]
             .as_array()
             .unwrap()
@@ -154,7 +166,7 @@ impl Habitat {
         singles.finish()?;
         let mut reverse = cases.clone();
         reverse.reverse();
-        let mut sim = ProcessSimulator::start(self, baseline, &reverse[0].case)?;
+        let mut sim = ProcessSimulator::start(self, tuned, &reverse[0].case)?;
         if a.ids != sim.identity() {
             return Err(changed(&reverse[0], "identity"));
         }
@@ -162,6 +174,6 @@ impl Habitat {
         sim.finish()?;
         reversed.reverse();
         compare(&cases, &a.results, &reversed)?;
-        Ok(a.ids)
+        Ok((a.ids, a.table))
     }
 }

@@ -9,6 +9,8 @@ workspace = true
 
 
 [dependencies]
+sporo-judge = { path = "../sporo-judge" }
+sporo-sandbox = { path = "../sporo-sandbox" }
 sporo-grow = { path = "../sporo-grow" }
 sporo-core = { path = "../sporo-core" }
 sporo-plan = { path = "../sporo-plan" }

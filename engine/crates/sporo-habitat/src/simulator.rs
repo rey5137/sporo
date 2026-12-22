@@ -14,6 +14,15 @@ impl Table {
     pub fn rows(&self) -> &[Value] {
         &self.rows
     }
+    pub fn units(&self) -> Vec<crate::Unit> {
+        self.rows
+            .iter()
+            .map(|row| crate::Unit {
+                id: row["unit"].as_str().expect("validated unit").into(),
+                tags: serde_json::from_value(row["tags"].clone()).expect("validated unit tags"),
+            })
+            .collect()
+    }
     /// D-56. The same bytes used for the protocol table digest.
     pub fn canonical_rows(&self) -> Result<Vec<u8>> {
         canonical(&json!(self.rows))
@@ -380,4 +389,19 @@ fn summarize_preserves_unit_tags_and_records() {
         table.canonical_rows().unwrap(),
         br#"[{"record":{"wins":2},"tags":{"map":"a"},"unit":"u"}]"#
     );
+}
+
+impl sporo_core::measure::MeasureSet for ProcessSimulator<'_> {
+    type Error = Error;
+    fn check(&mut self, name: &str, params: &Value, baseline: &Value) -> Result<Option<String>> {
+        let reply = self.check(name, params, baseline)?;
+        Ok((reply["pass"] == false)
+            .then(|| reply["reason"].as_str().unwrap_or_default().to_owned()))
+    }
+    fn measure(&mut self, name: &str, selections: &[Vec<usize>]) -> Result<Vec<f64>> {
+        self.measure(name, selections)
+    }
+    fn measure_output(&mut self, name: &str, baseline: &Value) -> Result<f64> {
+        self.measure_output(name, baseline)
+    }
 }

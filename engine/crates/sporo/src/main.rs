@@ -103,10 +103,12 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         )
     })?;
     if checking {
-        return habitat::check(root, cases, &m, &baseline, plan.bytes());
+        return habitat::check(root, cases, &m, &baseline, &plan);
     }
     if action == "show" {
         println!("{}", String::from_utf8_lossy(plan.bytes()))
+    } else {
+        inputs::check_sizes(root, path, &plan)?;
     }
     println!("plan_hash {}", plan.plan_hash().0);
     Ok(())

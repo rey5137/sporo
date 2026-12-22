@@ -36,6 +36,17 @@ impl Drop for Project {
 }
 impl Project {
     fn new(mode: &str) -> Self {
+        // Protocol tests use two fast units and exercise only the overall scope.
+        let p = Self::sample(mode, &["fast", "fast"]);
+        fs::write(
+            p.0.join("setup.toml"),
+            include_str!("../../../../examples/cardgame.toml")
+                .replace("weight = 10", r#"weight = 10, scope = "all""#),
+        )
+        .unwrap();
+        p
+    }
+    fn sample(mode: &str, styles: &[&str]) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!(
             "habitat-{}-{}",
@@ -54,7 +65,7 @@ impl Project {
         .unwrap();
         fs::write(
             root.join("examples/baseline_cards.toml"),
-            "[creatures.1]\ncost=2",
+            "[creatures.1]\ncost=2\nattack=1\ndefense=1",
         )
         .unwrap();
         fs::write(
@@ -88,11 +99,11 @@ impl Project {
         };
         fs::write(dir.join("bot_matches.sim.toml"), text).unwrap();
         let mut cases = String::new();
-        for i in 1..=2 {
+        for (i, style) in (1_u64..).zip(styles) {
             let row = json!({
                 "case":format!("{i:064x}"), "input":{"player":i},
                 "seed":(9007199254740991_u64+i).to_string(),
-                "units":[{"id":format!("unit-{i}"),"tags":{"play_style":"fast"}}],"split":"train"});
+                "units":[{"id":format!("unit-{i}"),"tags":{"play_style":style}}],"split":"train"});
             cases.push_str(&format!("{row}\n"));
         }
         fs::write(root.join("cases.jsonl"), cases).unwrap();
@@ -127,13 +138,21 @@ impl Project {
 
 #[test]
 fn good_habitat_twice() {
-    for mode in ["good", "nonfinite"] {
-        let p = Project::new(mode);
-        let out = p.run(true);
-        assert!(out.contains("habitat ok"));
-        assert_eq!(out, p.run(true));
-        assert_eq!(p.starts(), 8);
-    }
+    let p = Project::sample("good", &["fast", "slow", "combo"]);
+    let out = p.run(true);
+    assert!(out.contains("habitat ok"));
+    assert_eq!(out, p.run(true));
+    assert_eq!(p.starts(), 10);
+}
+
+#[test]
+fn ac_m1_14_missing_niche_is_a_setup_error() {
+    let p = Project::sample("good", &["fast", "slow"]);
+    let err = p.run(false);
+    assert!(
+        err.contains("SP0051") && err.contains("niche combo has no units"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -361,9 +380,9 @@ fn timeout_splits_and_retries_at_most_three_times() {
     assert_eq!(p.starts(), 4);
     let p = Project::new("transient");
     let out = p.run(true);
-    assert_eq!(p.starts(), 5);
+    assert_eq!(p.starts(), 6);
     assert_eq!(out, p.run(true));
-    assert_eq!(p.starts(), 9);
+    assert_eq!(p.starts(), 11);
 }
 
 #[test]
@@ -853,4 +872,30 @@ fn refuse_alias_to_symlinked_blob_directory() {
     let err = p.run_cases("alias.jsonl", false);
     assert!(err.contains("SP0050 store inputs refused"), "{err}");
     assert!(!p.0.join("habitats/starts").exists());
+}
+
+/// RFC 0002 §8 item 8, AC-M1-14, AC-M1-33.
+#[test]
+fn ac_m1_14_baseline_gates() {
+    for (mode, reason) in [
+        ("bad-gate", "cards_changed_at_most"),
+        ("nonfinite", "non-finite"),
+        ("good", "decks_played"),
+    ] {
+        let p = Project::sample(mode, &["fast", "slow", "combo"]);
+        if mode == "good" {
+            let path = p.0.join("setup.toml");
+            let setup = fs::read_to_string(&path).unwrap();
+            fs::write(
+                path,
+                setup.replace(
+                    "must = [",
+                    r#"must = [{measure="decks_played", at_least=4},"#,
+                ),
+            )
+            .unwrap();
+        }
+        let err = p.run(false);
+        assert!(err.contains("baseline") && err.contains(reason), "{err}");
+    }
 }

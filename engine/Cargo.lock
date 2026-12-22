@@ -900,7 +900,9 @@ dependencies = [
  "sporo-core",
  "sporo-grow",
  "sporo-habitat",
+ "sporo-judge",
  "sporo-plan",
+ "sporo-sandbox",
  "sporo-store-fs",
  "sporo-store-sqlite",
  "toml",
@@ -945,6 +947,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sporo-core",
+]
+
+[[package]]
+name = "sporo-judge"
+version = "0.1.0"
+dependencies = [
  "sporo-core",
 ]
 

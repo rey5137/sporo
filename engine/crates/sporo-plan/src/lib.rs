@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 66] = [
+pub const HELP: [(&str, &str); 68] = [
     ("SP0001", "Use valid TOML syntax."),
     ("SP0002", "Remove the unknown key or correct its spelling."),
     ("SP0003", "Use format = 1 in sporo-project.toml."),
@@ -160,6 +160,14 @@ pub const HELP: [(&str, &str); 66] = [
     (
         "SP0066",
         "Use a number-tuning item kind and integer gene within its manifest bounds.",
+    ),
+    (
+        "SP0067",
+        "Use at least 20 distinct promotion units in every declared stratum.",
+    ),
+    (
+        "SP0068",
+        "Use at least 60 distinct promotion units in total.",
     ),
 ];
 #[derive(Debug)]

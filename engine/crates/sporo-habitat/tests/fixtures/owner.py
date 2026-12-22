@@ -47,6 +47,8 @@ def broken():
                 reply = {}
             if mode == "array-hello":
                 reply = [9, "python", "v", "sdk", "1", "linux", [], []]
+        if op == "check":
+            reply = {"pass": True}
         if op == "simulate":
             if mode in {"empty-case", "foreign-case"} and any(row["input"]["player"] == 1 for row in msg["cases"]):
                 case = "" if mode == "empty-case" else "f" * 64
@@ -231,7 +233,7 @@ def changes(tuned, baseline):
 @sdk.check("cards_changed_at_most")
 def changed(tuned, baseline, params):
     assert params == {"value": 40}
-    return {"pass": tuned == baseline, "reason": str(os.getpid()) if mode == "check" else ""}
+    return {"pass": mode != "bad-gate" and tuned == baseline, "reason": str(os.getpid()) if mode == "check" else ""}
 
 
 sdk.run(root / "bot_matches.sim.toml")

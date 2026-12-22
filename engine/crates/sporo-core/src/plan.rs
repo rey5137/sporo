@@ -10,6 +10,26 @@ pub enum PlanError {
     Invalid,
     UnknownFormat(String),
 }
+#[derive(Debug, Clone, Copy)]
+pub enum Bound {
+    AtLeast(f64),
+    AtMost(f64),
+}
+#[derive(Debug, Clone, Copy)]
+pub enum Direction {
+    Less,
+    More,
+}
+#[derive(Debug, Clone, Copy)]
+pub struct ScoreLine<'a> {
+    pub direction: Direction,
+    pub measure: &'a str,
+    pub output: bool,
+    pub niche: bool,
+    pub weight: f64,
+    pub scale: Option<f64>,
+}
+
 impl Plan {
     pub fn read(bytes: &[u8]) -> Result<Self, PlanError> {
         let value = parse(bytes).map_err(|_| PlanError::Invalid)?;
@@ -59,6 +79,58 @@ impl Plan {
                 g.min.get().unwrap()..=g.max.get().unwrap(),
             )
         })
+    }
+    pub fn project_seed(&self) -> u64 {
+        self.1.run.project_seed.parse().expect("validated seed")
+    }
+    pub fn niches(&self) -> (Option<&str>, &[String]) {
+        let n = &self.1.niches;
+        (
+            match &n.by {
+                Nullable::Text(tag) => Some(tag.as_str()),
+                Nullable::Null(()) => None,
+            },
+            &n.values,
+        )
+    }
+    pub fn checks(&self) -> impl Iterator<Item = (&str, serde_json::Value)> {
+        self.1.thrive.must.iter().filter_map(|gate| {
+            let Gate::Check(m) = gate else { return None };
+            let params = m
+                .iter()
+                .filter(|(k, _)| *k != "check")
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            Some((
+                m["check"].as_str().unwrap(),
+                serde_json::Value::Object(params),
+            ))
+        })
+    }
+    pub fn thresholds(&self) -> impl Iterator<Item = (&str, bool, Bound)> {
+        self.1.thrive.must.iter().filter_map(|gate| {
+            let Gate::Bound(t) = gate else { return None };
+            let bound = match t.at_least {
+                Some(n) => Bound::AtLeast(n),
+                None => Bound::AtMost(t.at_most.unwrap()),
+            };
+            Some((t.measure.as_str(), t.kind == "output", bound))
+        })
+    }
+    pub fn lines(&self) -> impl Iterator<Item = ScoreLine<'_>> {
+        let t = &self.1.thrive;
+        t.less
+            .iter()
+            .map(|s| (Direction::Less, s))
+            .chain(t.more.iter().map(|s| (Direction::More, s)))
+            .map(|(direction, s)| ScoreLine {
+                direction,
+                measure: &s.measure,
+                output: s.kind == "output",
+                niche: s.tag.is_some(),
+                weight: s.weight,
+                scale: s.scale,
+            })
     }
     pub fn plan_hash(&self) -> PlanHash {
         PlanHash(

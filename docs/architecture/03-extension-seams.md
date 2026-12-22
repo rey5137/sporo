@@ -144,9 +144,11 @@ trait Simulator {
     fn guarantee(&self) -> Guarantee;   // Enforced (sandboxed) | Checked (only R-CORE-16 stands behind it)
     fn simulate(&self, tuned: &CanonBytes, input: &CanonBytes, seed: u64) -> Result<CanonBytes, SimError>;
 }
-trait MeasureSet {                      // named numbers from sets of results (R-CORE-17)
-    fn names(&self) -> &[MeasureName];
-    fn measure(&self, name: &MeasureName, results: &[CaseResult]) -> Result<Number, MeasureError>;
+trait MeasureSet {                      // loaded candidate and table (R-CORE-17, D-72)
+    type Error;
+    fn check(&mut self, name: &str, params: &Value, baseline: &Value) -> Result<Option<String>, Self::Error>;
+    fn measure(&mut self, name: &str, selections: &[Vec<usize>]) -> Result<Vec<f64>, Self::Error>;
+    fn measure_output(&mut self, name: &str, baseline: &Value) -> Result<f64, Self::Error>;
 }
 ```
 

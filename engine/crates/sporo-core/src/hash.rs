@@ -217,3 +217,28 @@ impl BodyHash {
         )
     }
 }
+
+/// D-63, D-72. The minimum enters as its exact binary64 bits.
+pub fn test_settings_hash(
+    resamples: u64,
+    lower_index: u64,
+    minimum: f64,
+    per_stratum: u64,
+    total: u64,
+    judge_version: u64,
+) -> SettingsHash {
+    SettingsHash(
+        hash_tuple(
+            "sporo/test/v1",
+            &[
+                Field::U64(resamples),
+                Field::U64(lower_index),
+                Field::U64(minimum.to_bits()),
+                Field::U64(per_stratum),
+                Field::U64(total),
+                Field::U64(judge_version),
+            ],
+        )
+        .expect("fixed test settings schema"),
+    )
+}

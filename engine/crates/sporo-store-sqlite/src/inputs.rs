@@ -13,11 +13,14 @@ struct Payload {
     bytes: Vec<u8>,
 }
 
+type Tags = BTreeMap<Sha256, BTreeMap<String, String>>;
+
 pub struct InputRow {
     id: String,
     payload: Payload,
     explicit: Option<serde_json::Value>,
     units: BTreeMap<String, Sha256>,
+    tags: Tags,
 }
 
 impl InputRow {
@@ -33,9 +36,12 @@ impl InputRow {
             hash_tuple("sporo/input/v1", &[Field::Bytes(&payload)]).expect("fixed input tag"),
         );
         let mut units = BTreeMap::new();
+        let mut by_hash = Tags::new();
         for unit in case.units {
             let tags = encode(&serde_json::json!(unit.tags))?;
-            units.insert(unit.id, Sha256::digest(&tags));
+            let digest = Sha256::digest(&tags);
+            by_hash.insert(digest, unit.tags);
+            units.insert(unit.id, digest);
         }
         let bytes = if let Some(value) = &explicit {
             data["split"] = value.clone();
@@ -48,6 +54,7 @@ impl InputRow {
             payload: Payload { line, hash, bytes },
             explicit,
             units,
+            tags: by_hash,
         })
     }
 }
@@ -74,6 +81,7 @@ pub struct InputBatch {
     split: Split,
     cases: BTreeMap<String, Payload>,
     units: BTreeMap<String, (usize, Sha256)>,
+    tags: Tags,
 }
 
 impl InputBatch {
@@ -82,6 +90,7 @@ impl InputBatch {
             split,
             cases: BTreeMap::new(),
             units: BTreeMap::new(),
+            tags: Tags::new(),
         }
     }
 
@@ -91,6 +100,7 @@ impl InputBatch {
             payload: row,
             explicit,
             units,
+            tags,
         } = input;
         if let Some(value) = explicit
             && value != serde_json::json!(self.split)
@@ -108,6 +118,7 @@ impl InputBatch {
                 return Err(ImportError::UnitTags(row.line, unit.clone()));
             }
         }
+        self.tags.extend(tags);
         for (unit, digest) in units {
             self.units.entry(unit).or_insert((row.line, digest));
         }
@@ -171,7 +182,27 @@ impl Sqlite {
                 new_units.push((unit, digest));
             }
         }
+        // Index tag combinations once, without storing any case or unit ids.
+        // Reimporting an earlier V1 split also fills the index.
+        if batch.split == Split::Promotion {
+            tx.execute_batch(include_str!("promotion_tags.sql"))
+                .map_err(db)?;
+            let mut insert = tx
+                .prepare(
+                    "INSERT INTO promotion_tags SELECT ?1,?2,?3
+                 WHERE NOT EXISTS (SELECT 1 FROM promotion_tags WHERE tags_hash=?1 AND name=?2)",
+                )
+                .map_err(db)?;
+            for (digest, tags) in &batch.tags {
+                for (name, value) in tags {
+                    insert
+                        .execute(params![digest.to_string(), name, value])
+                        .map_err(db)?;
+                }
+            }
+        }
         if new_cases.is_empty() {
+            tx.commit().map_err(db)?;
             return Ok(0);
         }
         for (unit, digest) in new_units {
@@ -281,4 +312,81 @@ impl Sqlite {
             )
             .map_err(db)
     }
+}
+
+/// R-M1-03. Return only counts for the plan's declared strata. No store creation,
+/// layout initialization, case access or blob store handle.
+pub fn promotion_counts(
+    path: &Path,
+    tag: Option<&str>,
+    names: &[String],
+) -> Result<Option<BTreeMap<String, usize>>> {
+    if !path
+        .try_exists()
+        .map_err(|e| Error::Backend(e.to_string()))?
+    {
+        return Ok(None);
+    }
+    let mut db_conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(db)?;
+    let tx = db_conn.transaction().map_err(db)?;
+    version(&tx)?;
+    let total: usize = tx
+        .query_row(
+            "SELECT count(*) FROM input_units WHERE split='promotion'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(db)?;
+    if total == 0 {
+        return Ok(None);
+    }
+    let Some(tag) = tag else {
+        return Ok(Some(BTreeMap::from([("all".into(), total)])));
+    };
+    let reimport = || {
+        Error::Backend(format!(
+            "reimport promotion inputs with declared {tag} tags"
+        ))
+    };
+    let indexed: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='promotion_tags')",
+        [], |r| r.get(0),
+    ).map_err(db)?;
+    if !indexed {
+        return Err(reimport());
+    }
+    let mut query = tx
+        .prepare(
+            "SELECT count(*) FROM input_units JOIN promotion_tags USING(tags_hash)
+        WHERE split='promotion' AND name=? AND value=?",
+        )
+        .map_err(db)?;
+    let mut counts = BTreeMap::new();
+    for name in names {
+        let n: usize = query
+            .query_row(params![tag, name], |r| r.get(0))
+            .map_err(db)?;
+        counts.insert(name.clone(), n);
+    }
+    let declared = counts.values().sum::<usize>();
+    if declared < total {
+        // Only an absent index entry can be repaired by reimporting immutable tags.
+        let missing: usize = tx
+            .query_row(
+                "SELECT count(*) FROM input_units u WHERE split='promotion'
+             AND NOT EXISTS (SELECT 1 FROM promotion_tags t WHERE t.tags_hash=u.tags_hash)",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
+        if missing > 0 {
+            return Err(reimport());
+        }
+        return Err(Error::Backend(format!(
+            "{} promotion units have an undeclared {tag} value",
+            total - declared
+        )));
+    }
+    Ok(Some(counts))
 }

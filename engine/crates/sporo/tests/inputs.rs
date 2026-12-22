@@ -590,3 +590,99 @@ assert math.isnan(measures.played([rows[i] for i in [0,0]]))
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// AC-M1-15. Counts survive duplicate imports and do not need a readable blob store.
+#[test]
+fn ac_m1_15_plan_check_counts_only() {
+    let p = Project::new();
+    fs::create_dir(p.0.join("habitats")).unwrap();
+    fs::create_dir(p.0.join("examples")).unwrap();
+    for name in [
+        "habitats/bot_matches.sim.toml",
+        "examples/baseline_cards.toml",
+    ] {
+        fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../..")
+                .join(name),
+            p.0.join(name),
+        )
+        .unwrap();
+    }
+    let setup = include_str!("../../../../examples/cardgame.toml");
+    let save = |text: &str| fs::write(p.0.join("setup.toml"), text).unwrap();
+    save(setup);
+    let check = |ok: bool, needle: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_sporo"))
+            .current_dir(&p.0)
+            .args(["plan", "check", "setup.toml"])
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.status.success(), ok, "{text}");
+        assert!(text.contains(needle), "{text}");
+        text
+    };
+    check(true, "sizes not checked");
+    assert!(!p.0.join(".sporo").exists());
+    p.import(
+        "train",
+        &[row("t", "train")],
+        "imported 1, already present 0",
+    );
+    check(true, "sizes not checked");
+    let batch = |label: &str, style: &str, n: usize| {
+        let mut v = row(label, "unused");
+        v["units"] = Value::Array(
+            (0..n)
+                .map(|i| json!({"id":format!("{label}-{i}"),"tags":{"play_style":style}}))
+                .collect(),
+        );
+        p.import("promotion", &[v.clone()], "imported 1, already present 0");
+        p.import(
+            "promotion",
+            std::slice::from_ref(&v),
+            "imported 0, already present 1",
+        );
+        v
+    };
+    let a = batch("a", "combo", 20);
+    // Simulate a V1 store created before the derived tag index existed.
+    assert!(Command::new("python3")
+        .current_dir(&p.0)
+        .args(["-c", "import sqlite3; sqlite3.connect('.sporo/store.sqlite').execute('DROP TABLE promotion_tags')"])
+        .status().unwrap().success());
+    check(false, "reimport promotion inputs");
+    batch("b", "fast", 20);
+    // The index now exists but is still missing the first batch.
+    check(false, "reimport promotion inputs");
+    p.import("promotion", &[a], "imported 0, already present 1");
+    check(false, "SP0067 promotion stratum slow has 0");
+    batch("c", "slow", 19);
+    check(false, "SP0067 promotion stratum slow has 19");
+    save(&format!(
+        "{}[run]{}",
+        setup.split("[niches]").next().unwrap(),
+        setup.split("[run]").nth(1).unwrap()
+    ));
+    check(false, "SP0068 promotion total 59");
+    batch("d", "slow", 1);
+    fs::rename(p.0.join(".sporo/blobs"), p.0.join("offline")).unwrap();
+    check(true, "sizes checked");
+    save(setup);
+    check(true, "sizes checked");
+    assert!(!p.0.join(".sporo/blobs").exists());
+    fs::rename(p.0.join("offline"), p.0.join(".sporo/blobs")).unwrap();
+    batch("private-unit", "private-style", 2);
+    let err = check(
+        false,
+        "2 promotion units have an undeclared play_style value",
+    );
+    for forbidden in ["reimport", "private-unit", "private-style"] {
+        assert!(!err.contains(forbidden), "{err}");
+    }
+}

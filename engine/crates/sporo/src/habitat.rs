@@ -16,7 +16,7 @@ pub fn check(
     path: Option<&Path>,
     manifest: &sporo_plan::Manifest,
     baseline: &[u8],
-    plan: &[u8],
+    plan: &sporo_core::plan::Plan,
 ) -> Result<(), String> {
     let cases = match path {
         Some(path) => super::inputs::fixtures(root, path)?,
@@ -25,12 +25,6 @@ pub fn check(
     let case = &cases.first().ok_or("SP0050 empty cases file")?.case;
     let habitat = Habitat::read(&root.join("habitats"), manifest.data())
         .map_err(|e| format!("{e} case {case}"))?;
-    let plan: Value = serde_json::from_slice(plan).map_err(|e| format!("SP0051 {e}"))?;
-    let seed = plan["run"]["project_seed"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
     let baseline: Value = match decode(baseline) {
         Ok(v) => v,
         Err(_) => {
@@ -43,14 +37,45 @@ pub fn check(
             serde_json::to_value(value).map_err(|e| format!("SP0050 invalid baseline {e}"))?
         }
     };
-    let ids = habitat
-        .check(
-            &baseline,
-            cases,
-            seed,
-            plan["thrive"]["must"].as_array().unwrap(),
-        )
+    let setup_error = |e: String| format!("SP0064 {case} {e}");
+    let mut sandbox =
+        sporo_sandbox::Sandbox::new(sporo_sandbox::SandboxSettings::new(10_000_000, 64))
+            .map_err(|e| setup_error(e.to_string()))?;
+    let template = sporo_grow::Manifest::read(super::NUMBER_TUNING).map_err(setup_error)?;
+    let grow = sporo_grow::Grow::from_component(
+        template,
+        include_bytes!("../../../../templates/number-tuning/number-tuning.wasm"),
+        &mut sandbox,
+    )
+    .map_err(setup_error)?;
+    let genome = grow
+        .manifest()
+        .baseline_genome(plan, &baseline)
+        .map_err(setup_error)?;
+    let body = grow
+        .grow(plan, &baseline, &genome)
+        .map_err(|e| setup_error(e.to_string()))?;
+    let tuned = decode(&body.tuned).map_err(|e| setup_error(e.to_string()))?;
+    let case = case.clone();
+    let (ids, table) = habitat
+        .check(&tuned, &baseline, cases, plan)
         .map_err(|e| e.to_string())?;
+    let mut sim = sporo_habitat::ProcessSimulator::start(&habitat, &tuned, &case)
+        .map_err(|e| e.to_string())?;
+    let judged = sporo_judge::Baseline::new(plan, &baseline, &genome, &mut sim, |sim| {
+        let units = table.units();
+        sim.table(table)?;
+        Ok(units)
+    });
+    sim.finish().map_err(|e| e.to_string())?;
+    match judged {
+        Ok(_) => (),
+        Err(sporo_judge::Error::Infra(e)) => return Err(e.to_string()),
+        Err(sporo_judge::Error::Gate(reason) | sporo_judge::Error::Setup(reason)) => {
+            return Err(format!("SP0051 {case} baseline {reason}"));
+        }
+        Err(e) => return Err(format!("SP0051 {case} baseline {e:?}")),
+    }
     println!(
         "habitat ok\nSimId {}\nMeasureId {}\nsettings_hash {}",
         ids.sim.0, ids.measures.0, ids.settings.0

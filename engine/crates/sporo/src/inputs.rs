@@ -135,3 +135,27 @@ pub fn train(root: &Path) -> Result<Vec<Case>, String> {
         .map(|(i, line)| train_case(line, &format!("{}:{}:", path.display(), i + 1)))
         .collect()
 }
+
+pub fn check_sizes(root: &Path, path: &Path, plan: &sporo_core::plan::Plan) -> Result<(), String> {
+    use sporo_judge::SizeError;
+    let (tag, names) = plan.niches();
+    let counts =
+        sporo_store_sqlite::inputs::promotion_counts(&root.join(".sporo/store.sqlite"), tag, names)
+            .map_err(store_error)?;
+    let Some(counts) = counts else {
+        println!("promotion sizes not checked (no promotion inputs)");
+        return Ok(());
+    };
+    sporo_judge::check_sizes(&counts).map_err(|err| match err {
+        SizeError::Stratum(name, n) => format!(
+            "{}:1: SP0067 promotion stratum {name} has {n} units, need 20",
+            path.display()
+        ),
+        SizeError::Total(n) => format!(
+            "{}:1: SP0068 promotion total {n} units, need 60",
+            path.display()
+        ),
+    })?;
+    println!("promotion sizes checked");
+    Ok(())
+}

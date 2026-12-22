@@ -38,6 +38,7 @@ fairly. With `n = value / baseline value`, a `less` line gains `1 - n` and a `mo
 is `sum(weight * gain) / sum(weight)`: the baseline scores 0 and higher is better. A line whose baseline value is zero
 carries a `scale`, and `n = 1 + value / scale` (D-32, `concept/12` R-LANG-09). Each niche keeps its top K. Ties go to
 the smaller candidate, then to the smaller hash.
+In MVP 1, a negative baseline makes a score line undefined overall or in any niche where it occurs (D-72).
 
 **R-SEA-07** `MVP1` **Organs look back.** `trail`, `temperature`, `metabolism` and `energy` compute their new state from
 the results and save it (`engine/20` R-ARC-06). The new state is used next season only.

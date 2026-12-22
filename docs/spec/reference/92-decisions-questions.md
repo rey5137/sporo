@@ -520,6 +520,7 @@ Use D-62 framing for these version 1 tuples, in the field order shown.
 | `sporo/stream/v1` | season seed (hash), purpose (name), niche (name), child number (`u32`) |
 | `sporo/precheck/v1` | project seed (`u64`) |
 | `sporo/case-rng/v1` | case seed (`u64`) |
+| `sporo/test/v1` | resamples, lower-bound index, minimum gain (binary64 bits), minimum units per stratum, minimum total units, judge version (each `u64`) |
 | `sporo/bootstrap/v1` | project seed (`u64`), promotion set (hash), test settings (hash) |
 | `sporo/sandbox/v1` | runtime and exact version (names), fuel counting, NaN canonicalization, relaxed SIMD, copy-on-write memory initialization, epoch interruption (each 0 or 1 as `u64`), fuel limit, fixed memory limit in 64 KiB pages and aggregate table element limit (each `u64`) |
 | `sporo/run/v1` | body, input, senses and sandbox settings (hashes), runtime version (name) |
@@ -636,6 +637,41 @@ The path occupies one `Field::Name` in `sporo/genome/v1`. The rule id is
 An item is the first two parsed segments. Iterate items and genes in byte order (1, 10, 100, 11).
 Choice indices refer to the manifest list. Keys using such a genome hash use `body_hash`.
 Globals, nested fields, list indices and helper slots can extend paths by adding segments.
+
+**D-72 — Judge, paired test and replay.**
+
+The core's `MeasureSet` port takes checks, chunks of record selections and output measures. The process adapter
+implements it, and tests can supply an in-memory table. The judge depends only on the core. A port error stops
+evaluation as infrastructure failure (D-61).
+
+Run checks before simulation, then threshold gates over all records with inclusive bounds. Score overall and in
+every niche, in plan order within `less` then `more`. A niche line uses all rows overall and the matching rows in a
+niche. If any line is niche-scoped, refuse a declared niche with no units as a setup error naming the niche
+before calling any measure. A non-finite measure, normalized value or score anywhere fails the gate. Only
+the gate check constructs a survivor. Rank by higher score (both signs of zero tie), then fewer distinct items
+with changed genes (D-71), then smaller genome hash. The engine compares genomes to count items.
+
+Compute the train baseline once. Refuse a failed baseline gate by name. For each score line overall and in every
+niche, a zero baseline (including `-0.0`) requires `scale`, and a positive one refuses it. Refuse a negative baseline
+with or without `scale` because dividing by a negative value reverses the direction of improvement. Name the line,
+scope and baseline value in the setup error. Candidate values and `must` thresholds may be negative. On the full
+promotion records recheck all gates before sampling. A failed gate or undefined score gives a “no” with the reason.
+An undefined resample gets gain −∞.
+
+Plan check reads only unit counts. Without a store or promotion inputs it reports sizes unchecked and creates
+nothing. Otherwise require at least 20 distinct units per declared stratum (including empty strata) and 60 total.
+The paired test always enforces both limits and requires matching unit ids and tags. Strata are niche values in
+name order, or one group without niches. Within each, order units by id. Use one D-58 bootstrap stream, drawing
+`below(len)` once per slot, stratum by stratum for each resample. Both sides receive identical selections in
+chunks. Chunk size has no effect. Evaluate output measures once per side.
+
+Use judge version 1 and the D-63 test settings tuple (10000, 500, 0.05, 20, 60, 1). Sort gains ascending and
+require the gain at zero-based index 500 to exceed 0.05. The canonical JSON matrix is an array of rows in draw
+order. Each row is `[pairs, gain]`, with one `[baseline, candidate]` raw pair per score line in scoring order.
+Encode non-finite values as `"nan"`, `"inf"`, `"-inf"` and undefined gains as `"-inf"`. Replay with the plan alone
+recomputes gains and verdict, refusing a wrong row count or any gain mismatch.
+
+→ R-M1-02..05, R-SEA-06, R-SEA-09, R-STO-08, AC-M1-14, AC-M1-15, AC-M1-33, AC-M1-34.
 
 ## 2. Questions and how they were settled
 

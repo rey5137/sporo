@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/sporo-judge",
     "crates/sporo-grow",
     "crates/sporo-store-sqlite",
     "crates/sporo-conformance",
@@ -25,3 +26,10 @@ all = "deny"
 
 [workspace.dependencies]
 wasmtime = { version = "=52.0.0", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
+
+# AC-M1-15 runs ten million paired resamples in the ordinary test profile.
+[profile.test.package.sporo-core]
+opt-level = 3
+
+[profile.test.package.sporo-judge]
+opt-level = 3

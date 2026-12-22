@@ -1,0 +1,12 @@
+{
+  "format":1,
+  "manifest_hash":"0000000000000000000000000000000000000000000000000000000000000000",
+  "baseline_hash":"0000000000000000000000000000000000000000000000000000000000000000",
+  "habitat":{"name":"example","input":"units","simulate":"example","cases_per_season":60},
+  "seed":{"name":"example","genes":[{"name":"x","each":"item","min":0,"max":12}]},
+  "thrive":{"must":[],"less":[],"more":[{"measure":"mean","weight":1,"kind":"records","scope":"all"}],"population":20},
+  "breed":{"parents_top_pct":20,"mutate_pct":1,"mix_from_parents":2},
+  "niches":{"by":"group","values":["0","1","2"]},
+  "run":{"project_seed":"SEED","seasons":10,"mode":"fast"},
+  "fossil":{"every":"patch"}
+}

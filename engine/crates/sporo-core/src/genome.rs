@@ -66,6 +66,27 @@ impl Genome {
         })
     }
 
+    /// D-71, D-72. Compare genomes for the same compiled template.
+    pub fn changed_items(&self, baseline: &Self) -> Result<usize, &'static str> {
+        if !self.genes.keys().eq(baseline.genes.keys()) {
+            return Err("different gene paths");
+        }
+        let mut items = std::collections::BTreeSet::new();
+        for (path, value) in &self.genes {
+            let mut parts = path.split('.');
+            let (Some(table), Some(id), Some(gene), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                return Err("invalid gene path");
+            };
+            crate::plan::gene_path(table, id, gene)?;
+            if *value != baseline.genes[path] {
+                items.insert((table, id));
+            }
+        }
+        Ok(items.len())
+    }
+
     pub fn genes(&self) -> &BTreeMap<String, GeneValue> {
         &self.genes
     }

@@ -249,14 +249,17 @@ impl Grow {
         let manifest =
             Manifest::read(&fs::read_to_string(dir.join("template.toml")).map_err(message)?)?;
         let bytes = fs::read(dir.join("number-tuning.wasm")).map_err(message)?;
-        let wasm = Sha256::digest(&bytes);
+        Self::from_component(manifest, &bytes, sandbox)
+    }
+    pub fn from_component(manifest: Manifest, bytes: &[u8], sandbox: &mut Sandbox) -> Result<Self> {
+        let wasm = Sha256::digest(bytes);
         if wasm.to_string() != manifest.sha256 {
             return Err("template sha256 mismatch".into());
         }
         let mut document = serde_json::to_value(&manifest).map_err(message)?;
         sporo_core::wire::encode_large_integers(&mut document);
         let hash = TemplateHash::derive(Sha256::digest(&canonical(&document)?), wasm);
-        let template = sandbox.template(&bytes).map_err(message)?;
+        let template = sandbox.template(bytes).map_err(message)?;
         Ok(Self {
             manifest,
             template,

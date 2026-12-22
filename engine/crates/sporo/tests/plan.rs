@@ -284,7 +284,7 @@ fn cli_and_explain() {
     // Import diagnostics are exercised in tests/inputs.rs.
     codes.extend([
         "SP0054", "SP0055", "SP0056", "SP0057", "SP0058", "SP0059", "SP0060", "SP0061", "SP0062",
-        "SP0063", "SP0064", "SP0065", "SP0066",
+        "SP0063", "SP0064", "SP0065", "SP0066", "SP0067", "SP0068",
     ]);
     assert_eq!(codes.into_iter().collect::<Vec<_>>(), HELP.map(|x| x.0));
     for (code, help) in HELP {
