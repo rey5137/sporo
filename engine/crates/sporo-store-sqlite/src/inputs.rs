@@ -262,3 +262,23 @@ impl Sqlite {
             .collect()
     }
 }
+
+#[cfg(feature = "test-support")]
+impl Sqlite {
+    pub fn test_promotion_input(&self, blobs: &dyn BlobStore, case: &str) -> Result<Vec<u8>> {
+        let hash:String=self.0.query_row(
+            "SELECT f.blob_hash FROM input_cases c JOIN inputs i ON i.input_hash=c.input_hash
+             JOIN facts f ON f.id=i.fact WHERE c.case_id=?1 AND c.split='promotion' AND i.split='promotion'",
+            [case], |r|r.get(0)).map_err(db)?;
+        blobs.get(reference(&hash)?)
+    }
+    pub fn test_settings_hash(&self, hash: &str) -> Result<String> {
+        self.0
+            .query_row(
+                "SELECT test_settings_hash FROM promotion_tests WHERE promotion_set_hash=?1",
+                [hash],
+                |r| r.get(0),
+            )
+            .map_err(db)
+    }
+}

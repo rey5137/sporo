@@ -16,3 +16,7 @@ sporo-store-sqlite = { path = "../sporo-store-sqlite" }
 sporo-store-fs = { path = "../sporo-store-fs" }
 serde_json = "1"
 toml = "=0.9.2"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+sporo-store-sqlite = { path = "../sporo-store-sqlite", features = ["test-support"] }

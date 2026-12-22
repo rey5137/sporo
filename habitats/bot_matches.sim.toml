@@ -6,7 +6,7 @@ protocol = 1                    # the protocol version this habitat speaks
 command = ["python3", "-I", "{dir}/locm/run.py"]
 
 [simulator]                     # hashed into SimId
-files = ["locm/run.py", "../mvp0/sporo0/__init__.py", "../mvp0/sporo0/sim.py",
+files = ["locm/run.py", "../mvp0/sporo0/config.py", "../mvp0/sporo0/__init__.py", "../mvp0/sporo0/sim.py",
          "../mvp0/sporo0/streams.py", "../mvp0/sporo0/locm/__init__.py",
          "../mvp0/sporo0/locm/cardlist.txt"]
 

@@ -278,7 +278,7 @@ fn cli_and_explain() {
     // Habitat diagnostics are exercised in tests/habitat.rs.
     codes.extend(["SP0049", "SP0050", "SP0051", "SP0052", "SP0053"]);
     // Import diagnostics are exercised in tests/inputs.rs.
-    codes.extend(["SP0054", "SP0055", "SP0056", "SP0057", "SP0058"]);
+    codes.extend(["SP0054", "SP0055", "SP0056", "SP0057", "SP0058", "SP0059"]);
     assert_eq!(codes.into_iter().collect::<Vec<_>>(), HELP.map(|x| x.0));
     for (code, help) in HELP {
         assert_eq!(

@@ -60,6 +60,9 @@ impl Project {
         } else {
             assert_eq!(out.status.code(), Some(1));
             assert!(err.contains(&format!("file.jsonl:{expected}")), "{err}");
+            if split == "train" && expected.contains("SP0057") {
+                assert_eq!(err.trim(), "file.jsonl:2: SP0057 refused split");
+            }
         }
     }
     fn snapshot(&self) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -166,9 +169,18 @@ fn refuse_whole_file() {
     b["split"] = json!("promotion");
     p.import(
         "train",
-        &[row("a", "u"), b],
-        &format!("2: SP0057 {}", case_id("b")),
+        &[row("a", "u"), b.clone()],
+        "2: SP0057 refused split",
     );
+    let mut train = row("a", "u");
+    train["split"] = json!("train");
+    p.import(
+        "promotion",
+        &[train],
+        &format!("1: SP0057 {} refused split", case_id("a")),
+    );
+    b["seed"] = json!("invalid");
+    p.import("train", &[row("a", "u"), b], "2: SP0057 refused split");
     p.import(
         "train",
         &[row("a", "u"), row("a", "v")],
@@ -302,4 +314,279 @@ fn refuse_conflicting_tags_across_files() {
     p.import("train", &[row("c", "v"), other], "2: SP0058 u");
     assert_eq!(p.snapshot(), before);
     p.import("train", &[row("b", "u")], ONE);
+}
+
+const TRAIN: &str = "21b33519677bd62737bbdc6b2be589ec8b49acc840129373d434e337548ff20a";
+const THREE: &str = "eab1d00f2c6d6bd97f6c8a886273c09413571602e9cf2fe25f134ca596f4c919";
+const FOUR: &str = "2fd0d25b910d10cdadfa94073166d51f726d045d9a47a5b2caada016ce842afe";
+const TRAIN_BYTES: &str = "a7d49da2b9ddf17767e74391a7bb416b4083632b7bd682a6a5df0fd4888f612c";
+const PROMOTION_BYTES: &str = "2e7a32eaef911193b239bf4b6e0dbb5b47425d99f9365998a2d35fdd66b290fc";
+
+fn fixture(hash: &str) -> String {
+    format!(
+        r#"[[tests]]
+promotion_hash = "{hash}"
+train_hash = "{TRAIN}"
+setup_hash = "{}"
+baseline_hash = "{}"
+cards_hash = "{}"
+run_id = "{}"
+project_seed = 9223372036854775808
+seasons = 1
+genome_hash = "{}"
+resamples = 1000
+index = 49
+minimum_gain = "0x1.999999999999ap-5"
+lower = "0x0.0p+0"
+whole = "0x1.0000000000000p-1"
+verdict = "fail"
+"#,
+        "a".repeat(64),
+        "b".repeat(64),
+        "c".repeat(64),
+        "d".repeat(64),
+        "e".repeat(64)
+    )
+}
+
+#[test]
+fn spent_log() {
+    use sporo_store_sqlite::{Sqlite, promotion::PUBLIC};
+    let p = Project::new();
+    let run = |file: &str| {
+        assert!(
+            Command::new(env!("CARGO_BIN_EXE_sporo"))
+                .current_dir(&p.0)
+                .args(["promotion", "import-log", file])
+                .status()
+                .unwrap()
+                .success()
+        )
+    };
+    run("--public-only");
+    let store = Sqlite::open(p.0.join(".sporo/store.sqlite")).unwrap();
+    assert!(store.promotion_set_spent(PUBLIC).unwrap());
+    let log = p.0.join("log.toml");
+    for bad in [
+        fixture(FOUR).replace("index = 49\n", ""),
+        fixture(FOUR).replace("fail", "pass"),
+        fixture(FOUR).replace("index = 49", "index = 1000"),
+        fixture(THREE),
+    ] {
+        fs::write(&log, format!("{}\n{bad}", fixture(THREE))).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_sporo"))
+            .current_dir(&p.0)
+            .args(["promotion", "import-log", "log.toml"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(!store.promotion_set_spent(THREE).unwrap());
+    }
+    fs::write(&log, fixture(THREE)).unwrap();
+    for _ in 0..2 {
+        run("log.toml");
+        assert_eq!(
+            store.guard_new_promotion(THREE).unwrap_err().code(),
+            "SP0059"
+        );
+    }
+    let settings = |hash: &str| store.test_settings_hash(hash).unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for _ in 0..2 {
+        assert!(
+            Command::new("python3")
+                .arg("-I")
+                .arg(root.join("habitats/locm/export.py"))
+                .arg(&log)
+                .arg(&p.0)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let data = fs::read_to_string(p.0.join("promotion.jsonl")).unwrap();
+        let row: Value = serde_json::from_str(data.lines().next().unwrap()).unwrap();
+        let fresh = row["input"]["set_hash"].as_str().unwrap();
+        assert_eq!(fresh, FOUR);
+        assert_ne!(fresh, THREE);
+        store.guard_new_promotion(fresh).unwrap();
+    }
+    fs::write(
+        &log,
+        fixture(FOUR).replace("9223372036854775808", "9223372036854775809"),
+    )
+    .unwrap();
+    run("log.toml");
+    assert_ne!(settings(THREE), settings(FOUR));
+}
+
+#[test]
+fn locm() {
+    use sporo_habitat::{Case, Habitat, ProcessSimulator};
+    use sporo_store_sqlite::Sqlite;
+    let p = Project::new();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap();
+    let dir = root.join("habitats");
+    fs::create_dir(p.0.join("examples")).unwrap();
+    for file in ["examples/cardgame.toml", "examples/baseline_cards.toml"] {
+        fs::copy(root.join(file), p.0.join(file)).unwrap();
+    }
+    for name in ["habitats", "sdk"] {
+        std::os::unix::fs::symlink(root.join(name), p.0.join(name)).unwrap();
+    }
+    let python = |args: &[&str]| {
+        let out = Command::new("python3")
+            .arg("-I")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    for _ in 0..2 {
+        python(&["habitats/locm/export.py", "", p.0.to_str().unwrap()]);
+        for (name, hash, set) in [
+            ("train.jsonl", TRAIN_BYTES, TRAIN),
+            ("promotion.jsonl", PROMOTION_BYTES, THREE),
+        ] {
+            let bytes = fs::read(p.0.join(name)).unwrap();
+            assert_eq!(sporo_core::hash::Sha256::digest(&bytes).to_string(), hash);
+            let first: Value =
+                serde_json::from_slice(bytes.split(|b| *b == 10).next().unwrap()).unwrap();
+            assert_eq!(first["input"]["set_hash"], set);
+        }
+    }
+    python(&[
+        "-c",
+        r#"
+import sys,math,json
+sys.path[:0]=["sdk/python","habitats/locm"]
+import measures
+with open(sys.argv[1]) as data:
+    case=json.loads(next(data))
+case["result"]={"winner":1}
+rows=measures.summarize([case])
+assert math.isnan(measures.played([rows[i] for i in [0,0]]))
+"#,
+        p.0.join("train.jsonl").to_str().unwrap(),
+    ]);
+    for (split, count) in [("train", 113), ("promotion", 120)] {
+        let path = p.0.join(format!("{split}.jsonl"));
+        let data = fs::read_to_string(&path).unwrap();
+        let sample = data
+            .lines()
+            .step_by(if split == "train" { 31 } else { 89 })
+            .take(count)
+            .collect::<Vec<_>>();
+        fs::write(path, sample.join("\n")).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_sporo"))
+            .current_dir(&p.0)
+            .args([
+                "inputs",
+                "import",
+                "--split",
+                split,
+                &format!("{split}.jsonl"),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8(out.stdout)
+                .unwrap()
+                .starts_with(&format!("imported {count},"))
+        );
+    }
+    let store = Sqlite::open(p.0.join(".sporo/store.sqlite")).unwrap();
+    let blobs = sporo_store_fs::Folder::open(p.0.join(".sporo/blobs")).unwrap();
+    let mut stored = store.train_inputs(&blobs).unwrap();
+    stored.sort();
+    let mut expected: Vec<_> = fs::read_to_string(p.0.join("train.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|s| s.as_bytes().to_vec())
+        .collect();
+    expected.sort();
+    assert!(stored == expected);
+    for line in fs::read_to_string(p.0.join("promotion.jsonl"))
+        .unwrap()
+        .lines()
+    {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let stored = store
+            .test_promotion_input(&blobs, row["case"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(stored, line.as_bytes());
+        assert_eq!(row["input"]["set_hash"], THREE);
+        assert!(store.promotion_case(row["case"].as_str().unwrap()).unwrap());
+        assert!(
+            store
+                .promotion_unit(row["units"][0]["id"].as_str().unwrap())
+                .unwrap()
+        );
+    }
+    let raw = fs::read(dir.join("bot_matches.sim.toml")).unwrap();
+    let manifest = sporo_plan::manifest(&raw, "bot_matches").unwrap();
+    let habitat = Habitat::read(&dir, manifest.data()).unwrap();
+    let baseline: toml::Value =
+        toml::from_str(&fs::read_to_string(root.join("examples/baseline_cards.toml")).unwrap())
+            .unwrap();
+    let baseline = serde_json::to_value(baseline).unwrap();
+    let cases: Vec<Case> = fs::read_to_string(p.0.join("train.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|s| {
+            let mut v: Value = serde_json::from_str(s).unwrap();
+            Case::parse_row(&mut v).unwrap().0
+        })
+        .collect();
+    let direct: Vec<Value> =
+        serde_json::from_slice(&python(&["habitats/locm/parity.py", "31"])).unwrap();
+    for _ in 0..2 {
+        let mut sim = ProcessSimulator::start(&habitat, &baseline, &cases[0].case).unwrap();
+        let results = sim.simulate(&cases).unwrap();
+        assert_eq!(results, direct);
+        assert_eq!(sim.summarize(&cases, &results).unwrap().rows().len(), 30);
+        sim.finish().unwrap();
+    }
+    let mut tuned = baseline.clone();
+    tuned["creatures"]["1"]["attack"] = json!(5);
+    tuned["creatures"]["1"]["cost"] = json!(2);
+    for _ in 0..2 {
+        let mut sim = ProcessSimulator::start(&habitat, &tuned, &cases[0].case).unwrap();
+        assert_eq!(
+            sim.measure_output("changes_from_current_cards", &baseline)
+                .unwrap(),
+            4.0
+        );
+        for limit in [0, 1] {
+            assert_eq!(
+                sim.check("cards_changed_at_most", &json!({"value":limit}), &baseline)
+                    .unwrap()["pass"],
+                limit == 1
+            );
+        }
+        sim.finish().unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_sporo"))
+        .current_dir(&p.0)
+        .args(["habitat", "check", "examples/cardgame.toml"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

@@ -30,3 +30,5 @@ mvp0/data/*/baseline/
 
 # uv (CI installs from pyproject.toml with pip; no lock file yet)
 uv.lock
+
+/habitats/locm/out/

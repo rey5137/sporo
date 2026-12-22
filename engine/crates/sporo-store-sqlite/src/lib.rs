@@ -7,6 +7,7 @@ use sporo_core::{
 use std::{collections::BTreeMap, path::Path};
 mod facts;
 pub mod inputs;
+pub mod promotion;
 #[cfg(test)]
 mod tests;
 

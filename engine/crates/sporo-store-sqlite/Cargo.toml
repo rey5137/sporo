@@ -14,3 +14,6 @@ sporo-core = { path = "../sporo-core" }
 
 [dev-dependencies]
 sporo-conformance = { path = "../sporo-conformance" }
+
+[features]
+test-support = []

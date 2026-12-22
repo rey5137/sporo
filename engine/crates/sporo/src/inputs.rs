@@ -71,14 +71,16 @@ fn store_error(e: Error) -> String {
 
 pub fn import(root: &Path, path: &Path, split: Split) -> Result<(), String> {
     let name = path.display();
-    if split == Split::Train {
+    let train = split == Split::Train;
+    if train {
         guard_train(root, path)?;
     }
     let diagnostic = |e| match e {
         ImportError::Invalid(n, reason) => format!("{name}:{n}: SP0050 {reason}"),
-        ImportError::RowSplit(n, id, value) => {
-            format!("{name}:{n}: SP0057 {id} refused split {value}")
+        ImportError::RowSplit(n, id, _) if !train => {
+            format!("{name}:{n}: SP0057 {id} refused split")
         }
+        ImportError::RowSplit(n, _, _) => format!("{name}:{n}: SP0057 refused split"),
         ImportError::Changed(n, id) => format!("{name}:{n}: SP0054 {id} changed case"),
         ImportError::CaseSplit(n, id) => {
             format!("{name}:{n}: SP0055 {id} case belongs to the other split")
@@ -93,7 +95,15 @@ pub fn import(root: &Path, path: &Path, split: Split) -> Result<(), String> {
     let mut count = 0;
     for (n, line) in rows(&super::read(path)?) {
         cases
-            .add(InputRow::new(n, line).map_err(diagnostic)?)
+            .add(InputRow::new(n, line).map_err(|e| {
+                // Structural validation can fail before the batch checks split ownership.
+                if train && decode(line).is_ok_and(|v| v.get("split").is_some_and(|s| s != "train"))
+                {
+                    format!("{name}:{n}: SP0057 refused split")
+                } else {
+                    diagnostic(e)
+                }
+            })?)
             .map_err(diagnostic)?;
         count += 1;
     }

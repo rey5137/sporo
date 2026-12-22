@@ -1,5 +1,6 @@
 mod habitat;
 mod inputs;
+mod promotion;
 use sporo_plan::{Error, HELP, manifest, project, setup};
 use std::{env, fs, path::Path, process::ExitCode};
 fn read(p: &Path) -> Result<Vec<u8>, String> {
@@ -33,6 +34,10 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
     let [cmd, action, file, rest @ ..] = args else {
         return Err(usage());
     };
+    if cmd == "promotion" && action == "import-log" && rest.is_empty() {
+        let cwd = env::current_dir().map_err(|e| format!("sporo:1: SP0004 {e}"))?;
+        return promotion::import(project_root(&cwd, "sporo")?, Path::new(file));
+    }
     if cmd == "inputs" && action == "import" && file == "--split" {
         let [split, path] = rest else {
             return Err(usage());

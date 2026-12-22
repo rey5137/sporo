@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 58] = [
+pub const HELP: [(&str, &str); 59] = [
     ("SP0001", "Use valid TOML syntax."),
     ("SP0002", "Remove the unknown key or correct its spelling."),
     ("SP0003", "Use format = 1 in sporo-project.toml."),
@@ -135,6 +135,7 @@ pub const HELP: [(&str, &str); 58] = [
         "SP0058",
         "Keep the original tags for a unit id in every case.",
     ),
+    ("SP0059", "Choose a fresh promotion set. This set is spent."),
 ];
 #[derive(Debug)]
 pub struct Error {
