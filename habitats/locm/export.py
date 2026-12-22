@@ -1,5 +1,6 @@
-"""Rebuild both JSONL files with python3 -I habitats/locm/export.py [promotion_tests.toml]."""
+"""Rebuild both JSONL files with python3 -I habitats/locm/export.py [--seed N] [promotion_tests.toml]."""
 
+import argparse
 import json
 import sys
 import tomllib
@@ -34,15 +35,17 @@ def rows(inputs):
         }
 
 
-def export(directory, log=None):
+def export(directory, log=None, chosen=None):
     train = load_train(mvp / "data/train")
     old = mvp / "data/promotion"
     public = parse_inputs(((old / "decks.toml").read_bytes(), (old / "pairings.toml").read_bytes()), "promotion", train)
     spent = {public.set_hash}
     if log:
         spent.update(row["promotion_hash"] for row in tomllib.loads(log.read_text())["tests"])
-    seed = 3
+    seed = chosen or 3
     while (fresh := generate("promotion", seed)).set_hash in spent:
+        if chosen:
+            sys.exit(f"seed {chosen} is spent")
         seed += 1
     parse_inputs(fresh.encode(), "promotion", train)
     directory.mkdir(parents=True, exist_ok=True)
@@ -52,8 +55,17 @@ def export(directory, log=None):
                 print(json.dumps(row, sort_keys=True, separators=(",", ":")), file=stream)
 
 
+def promotion_seed(text):
+    seed = int(text)
+    if seed < 3:
+        raise ValueError
+    return seed
+
+
 if __name__ == "__main__":
-    export(
-        Path(sys.argv[2]) if len(sys.argv) > 2 else here / "out",
-        Path(sys.argv[1]) if sys.argv[1:] and sys.argv[1] else None,
-    )
+    parser = argparse.ArgumentParser()
+    parser.add_argument("log", nargs="?")
+    parser.add_argument("directory", nargs="?", type=Path, default=here / "out")
+    parser.add_argument("--seed", type=promotion_seed, help="promotion seed, at least 3")
+    args = parser.parse_args()
+    export(args.directory, Path(args.log) if args.log else None, args.seed)

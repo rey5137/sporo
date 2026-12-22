@@ -1,5 +1,6 @@
 mod habitat;
 mod inputs;
+mod judge;
 mod promotion;
 mod search;
 use sporo_plan::{Error, HELP, manifest, project, setup};
@@ -166,11 +167,19 @@ fn with_setup(file: &std::ffi::OsStr, command: Command) -> Result<(), String> {
     if matches!(command, Command::Show) {
         println!("{}", String::from_utf8_lossy(plan.bytes()))
     } else {
-        let sizes = inputs::check_sizes(root, path, &plan)?;
         if let Command::Run(workers) = command {
-            return search::run(root, &m, &baseline, &plan, workers);
+            let sizes = || inputs::check_sizes(root, path, &plan);
+            return search::run(
+                root,
+                input.simulator(),
+                &m,
+                &baseline,
+                &plan,
+                workers,
+                sizes,
+            );
         }
-        println!("{sizes}");
+        println!("{}", inputs::check_sizes(root, path, &plan)?);
     }
     println!("plan_hash {}", plan.plan_hash().0);
     Ok(())

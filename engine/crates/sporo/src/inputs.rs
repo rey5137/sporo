@@ -1,7 +1,7 @@
 //! One JSONL wire format for imported inputs and habitat fixtures (R-M1-03, D-70).
 use sporo_core::store::{Error, Split};
 use sporo_habitat::{Case, decode};
-use sporo_store_fs::Folder;
+use sporo_store_fs::{Folder, VaultInbox};
 use sporo_store_sqlite::{
     Sqlite,
     inputs::{ImportError, InputBatch, InputRow},
@@ -89,9 +89,12 @@ pub fn import(root: &Path, path: &Path, split: Split) -> Result<(), String> {
             format!("{name}:{n}: SP0056 {id} unit belongs to the other split")
         }
         ImportError::UnitTags(n, id) => format!("{name}:{n}: SP0058 {id} unit tags changed"),
+        ImportError::Spent(n, id) => {
+            format!("{name}:{n}: SP0059 {id} row of a tested set or with a claimed unit")
+        }
         ImportError::Store(e) => store_error(e),
     };
-    let mut cases = InputBatch::new(split);
+    let mut cases = InputBatch::new(split.clone());
     let mut count = 0;
     for (n, line) in rows(&super::read(path)?) {
         cases
@@ -108,11 +111,16 @@ pub fn import(root: &Path, path: &Path, split: Split) -> Result<(), String> {
         count += 1;
     }
     let dir = root.join(".sporo");
-    let mut blobs = Folder::open(dir.join("blobs")).map_err(store_error)?;
-    let mut store = Sqlite::open(dir.join("store.sqlite")).map_err(store_error)?;
-    let imported = store
-        .import_inputs(&mut blobs, &cases)
-        .map_err(diagnostic)?;
+    let open = || Sqlite::open(dir.join("store.sqlite")).map_err(store_error);
+    let imported = if train {
+        let mut blobs = Folder::open(dir.join("blobs")).map_err(store_error)?;
+        open()?.import_inputs(&mut blobs, &cases)
+    } else {
+        // INV-2. A promotion row never touches the shared blobs.
+        let mut vault = VaultInbox::open(dir.join("vault")).map_err(store_error)?;
+        open()?.import_promotion(&mut vault, &cases)
+    }
+    .map_err(diagnostic)?;
     println!("imported {imported}, already present {}", count - imported);
     Ok(())
 }

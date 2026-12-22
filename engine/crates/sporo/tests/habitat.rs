@@ -28,6 +28,9 @@ fn fixture_python() -> &'static str {
     })
 }
 
+#[path = "support/runner.rs"]
+mod support;
+
 struct Project(PathBuf);
 impl Drop for Project {
     fn drop(&mut self) {
@@ -766,7 +769,7 @@ fn habitat_from_train_store() {
         );
     }
     let hash = sporo_core::hash::Sha256::digest(&sporo_habitat::canonical(&hidden).unwrap());
-    fs::remove_file(p.0.join(".sporo/blobs").join(hash.to_string())).unwrap();
+    fs::remove_file(p.0.join(".sporo/vault").join(hash.to_string())).unwrap();
     assert_eq!(p.run(true), fixture);
     fs::remove_file(p.0.join("cases.jsonl")).unwrap();
     let out = cli()
@@ -799,7 +802,7 @@ fn import_private(p: &Project, case: u64, unit: &str) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     let hash = sporo_core::hash::Sha256::digest(&sporo_habitat::canonical(&hidden).unwrap());
-    format!(".sporo/blobs/{hash}")
+    format!(".sporo/vault/{hash}")
 }
 
 /// AC-M1-29, INV-2. An unmarked promotion blob cannot be used as a fixture, even through a symlink.
@@ -905,19 +908,25 @@ fn refuse_store_manifest_file() {
 #[test]
 fn refuse_alias_to_symlinked_blob_directory() {
     use std::os::unix::fs::symlink;
-    let p = Project::new("good");
-    fs::create_dir(p.0.join(".sporo")).unwrap();
-    fs::create_dir(p.0.join("external")).unwrap();
-    symlink("../external", p.0.join(".sporo/blobs")).unwrap();
-    let blob = import_private(&p, 3, "private");
-    symlink(
-        p.0.join(blob).canonicalize().unwrap(),
-        p.0.join("alias.jsonl"),
-    )
-    .unwrap();
-    let err = p.run_cases("alias.jsonl", false);
-    assert!(err.contains("SP0050 store inputs refused"), "{err}");
-    assert!(!p.0.join("habitats/starts").exists());
+    // D-79. A promotion row is in the vault now. An older store can still hold a shared copy.
+    for name in ["vault", "blobs"] {
+        let p = Project::new("good");
+        fs::create_dir(p.0.join(".sporo")).unwrap();
+        fs::create_dir(p.0.join("external")).unwrap();
+        symlink("../external", p.0.join(".sporo").join(name)).unwrap();
+        let blob = import_private(&p, 3, "private");
+        let file = p.0.join(&blob).canonicalize().unwrap();
+        let shared = p.0.join("external").join(file.file_name().unwrap());
+        if name == "blobs" {
+            fs::copy(&file, &shared).unwrap();
+        }
+        let shared = shared.canonicalize().unwrap();
+        assert!(shared.parent().unwrap().ends_with("external"));
+        symlink(shared, p.0.join("alias.jsonl")).unwrap();
+        let err = p.run_cases("alias.jsonl", false);
+        assert!(err.contains("SP0050 store inputs refused"), "{err}");
+        assert!(!p.0.join("habitats/starts").exists());
+    }
 }
 
 /// RFC 0002 §8 item 8, AC-M1-14, AC-M1-33.
@@ -1077,6 +1086,7 @@ impl Project {
         p
     }
     fn cli(&self, args: &[&str], pass: bool) -> String {
+        support::runner();
         let out = Command::new(env!("CARGO_BIN_EXE_sporo"))
             .current_dir(&self.0)
             .args(args)
@@ -1138,7 +1148,7 @@ fn run_writes_only_store() {
         let repeated = p.cli(&["run", "setup.toml"], mode == "ok");
         assert!(repeated.contains(expected), "{repeated}");
         if mode == "ok" {
-            let [_, _, best] = text
+            let [_, _, best, promotion] = text
                 .lines()
                 .collect::<Vec<_>>()
                 .try_into()
@@ -1150,8 +1160,11 @@ fn run_writes_only_store() {
                 .unwrap();
             let candidate = sporo_core::store::reference(candidate).unwrap();
             let score: f64 = score.parse().unwrap();
-            let expected =
-                format!("run {id}\nseason 0 closed\nbest candidate {candidate} score {score}\n");
+            // AC-M1-30. A search without promotion data ends without a test.
+            assert_eq!(promotion, "promotion not tested: no fresh promotion inputs");
+            let expected = format!(
+                "run {id}\nseason 0 closed\nbest candidate {candidate} score {score}\n{promotion}\n"
+            );
             assert_eq!(text, expected);
             assert_eq!(repeated, expected);
             assert_eq!(

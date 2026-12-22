@@ -67,10 +67,12 @@ fn digest(value: &Value) -> Result<Sha256> {
     Ok(Sha256::digest(&canonical(value)?))
 }
 
-/// INV-2. The blob directory can be a link to a separate volume.
+/// INV-2. The blob and vault directories can be links to separate volumes.
 pub fn protected_path(root: &Path, file: &Path) -> std::io::Result<Option<&'static str>> {
-    if under(root.join(".sporo"), file)? || under(root.join(".sporo/blobs"), file)? {
-        return Ok(Some("store"));
+    for dir in [".sporo", ".sporo/blobs", ".sporo/vault"] {
+        if under(root.join(dir), file)? {
+            return Ok(Some("store"));
+        }
     }
     Ok(under(root.join("data/promotion"), file)?.then_some("promotion"))
 }

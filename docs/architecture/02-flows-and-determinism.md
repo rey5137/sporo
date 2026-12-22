@@ -98,7 +98,8 @@ Design points:
  |
  S --request(candidate body ref, live fossil ref, baseline ref, score plan, test stream key)--> J
                                                                                         B4
-   J (separate process from MVP 2; holds PromotionCap and the vault key):
+   J (separate process; holds PromotionCap, from MVP 2 also the vault key):
+     check run, candidate, simulator and set, then claim -- spends the set and closes the run (D-79)
      open the promotion input set                      -- no other code can (L-9)
      run candidate, live fossil and baseline on every promotion input
        (own sandbox instances; own simulator instances; outputs stay in the vault)
@@ -121,9 +122,12 @@ Design points:
   does not rely on that: the judge never shares a simulator instance with the search.
 - **The ledger makes repeated attempts visible.** Every use of a promotion set is counted, so a rule on repeated
   runs, such as D-35's one test for each set, has the count it needs.
-- **In MVP 1 this is one process.** The wall is then `PromotionCap` plus a test that the search finishes with the
-  vault removed (FF-5), the same shape as AC-M0-05 and AC-M0-16. The request and verdict types are already the
-  process protocol, so MVP 2 moves the runner without changing either side.
+- **MVP 1 already spawns the runner** (D-59, D-79). `sporo run` asks it to `check` the set before the first season and
+  to `test` the best candidate against the baseline after the last. The other parts of the wall are `PromotionCap`
+  and a test that the search gives the same bytes without promotion data (FF-5), the same shape as AC-M0-05 and
+  AC-M0-16. The live fossil comparison and the encrypted vault come later.
+- **The claim comes before the first case.** A crash, a timeout or a “no” cannot win a second try on the same
+  inputs. The same test key finishes an interrupted test on the frozen set or replays a recorded one from its matrix.
 
 ### 5.4 Fossil creation and replay
 

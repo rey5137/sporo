@@ -303,16 +303,10 @@ fn test(a: &mut Owner, b: &mut Owner, chunk: usize) -> Promotion {
 }
 
 fn test_set(a: &mut Owner, b: &mut Owner, chunk: usize, set: InputSetHash) -> Promotion {
-    let rows = rows();
-    paired(
-        &plan(RULES),
-        &Value::Null,
-        set,
-        (a, &rows),
-        (b, &rows),
-        chunk,
-    )
-    .unwrap()
+    let plan = plan(RULES);
+    let [left, right] =
+        [&mut *a, &mut *b].map(|side| play(&plan, &Value::Null, side, |_| Ok(rows())).unwrap());
+    paired(&plan, &Value::Null, set, (a, left), (b, right), chunk).unwrap()
 }
 
 #[test]
@@ -334,11 +328,13 @@ fn ac_m1_15_pairs_chunks_and_matrix() {
             record: true,
             ..Owner::with("mean", 1.5)
         };
-        let Promotion::Tested(v, m) = test_set(&mut a, &mut b, chunk, set) else {
+        let Promotion::Tested(v, m, whole) = test_set(&mut a, &mut b, chunk, set) else {
             panic!()
         };
         assert!(v.pass);
         assert_eq!(v.lower, 0.125);
+        // The improvement is the same in every unit, so the full set and each draw agree.
+        assert_eq!(whole, 0.125);
         assert_eq!(a.draws, b.draws);
         assert!(first_draws.get_or_insert_with(|| a.draws.clone()) == &a.draws);
         assert_eq!(a.draws.len(), 10001);
@@ -388,7 +384,8 @@ fn ac_m1_15_pairs_chunks_and_matrix() {
 #[test]
 fn ac_m1_15_full_gates_and_undefined_draws() {
     for n in [1., 1.1] {
-        let Promotion::Tested(v, _) = test(&mut Owner::default(), &mut Owner::with("mean", n), 128)
+        let Promotion::Tested(v, _, _) =
+            test(&mut Owner::default(), &mut Owner::with("mean", n), 128)
         else {
             panic!()
         };
@@ -401,7 +398,7 @@ fn ac_m1_15_full_gates_and_undefined_draws() {
             panic!()
         };
         assert!(reason.contains(if key == "floor" { "floor" } else { "delay" }));
-        assert!(b.calls.is_empty());
+        assert_eq!(b.calls, ["valid"], "checked, but never measured");
     }
     let mut bad = Owner {
         reject: true,
@@ -412,12 +409,23 @@ fn ac_m1_15_full_gates_and_undefined_draws() {
         Promotion::No(_)
     ));
     assert_eq!(bad.calls, ["valid"]);
+    // D-72. A refused side is never simulated, and the baseline's reason comes first.
+    let mut a = Owner {
+        reject: true,
+        ..Owner::default()
+    };
+    let refused = play(&plan(RULES), &Value::Null, &mut a, |_| unreachable!()).unwrap();
+    assert_eq!(refused.unwrap_err(), "valid: invalid");
+    assert!(matches!(
+        test(&mut a, &mut Owner::default(), 128),
+        Promotion::No(reason) if reason == "valid: invalid"
+    ));
     for n in [0., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let mut a = Owner {
             resample: Some(n),
             ..Owner::default()
         };
-        let Promotion::Tested(v, m) = test(&mut a, &mut Owner::with("mean", 2.), 128) else {
+        let Promotion::Tested(v, m, _) = test(&mut a, &mut Owner::with("mean", 2.), 128) else {
             panic!()
         };
         assert_eq!(v.lower, f64::NEG_INFINITY);
@@ -433,7 +441,7 @@ fn ac_m1_15_negative_full_baseline() {
         panic!("negative promotion baseline reached bootstrap")
     };
     assert_eq!(reason, "line 3 mean in all: baseline -5 is negative");
-    assert!(b.calls.is_empty());
+    assert_eq!(b.calls, ["valid"], "checked, but never measured");
 }
 
 #[test]
@@ -443,7 +451,7 @@ fn ac_m1_15_negative_resample_and_replay() {
             resample: Some(-5.),
             ..Owner::default()
         };
-        let Promotion::Tested(v, m) = test(&mut a, &mut Owner::with("mean", 2.), 128) else {
+        let Promotion::Tested(v, m, _) = test(&mut a, &mut Owner::with("mean", 2.), 128) else {
             panic!()
         };
         assert_eq!(
@@ -490,8 +498,8 @@ fn ac_m1_15_counts_and_matching_units() {
             &plan(RULES),
             &Value::Null,
             InputSetHash(Sha256::digest(b"set")),
-            (&mut Owner::default(), a),
-            (&mut Owner::default(), b),
+            (&mut Owner::default(), Ok(a.to_vec())),
+            (&mut Owner::default(), Ok(b.to_vec())),
             100,
         )
     };

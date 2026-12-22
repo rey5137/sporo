@@ -36,10 +36,11 @@ threads (D-59). From stage 2 (`MVP2`), each worker runs in a separate process an
 **R-SEC-03** `MVP1` Compiled machine code is never loaded from a place others can write, because Wasmtime's
 `Module::deserialize` is unsafe with bad bytes.
 
-**R-SEC-04** `MVP0` **The judge** runs the promotion set with its own private runner (a separate process from MVP 2,
-`delivery/62`). Those outputs stay where only the judge can read them; only pass or fail and totals leave (INV-2). The promotion set is
-refreshed from new inputs and never shown to the AI. In MVP 0 the wall is a code path: the search's loader cannot open
-`data/promotion/`, and tests prove it (`mvp0/30` AC-M0-05, AC-M0-15, AC-M0-16).
+**R-SEC-04** `MVP0` **The judge** runs the promotion set with its own private runner (a separate process from MVP 1,
+D-59). Its rows and outputs stay in the vault, where only a holder of `PromotionCap` can read them. Only a verdict,
+totals, hashes or an error category leave (INV-2, D-79). The promotion set is refreshed from new
+inputs and never shown to the AI. In MVP 0 the wall is a code path: the search's loader cannot open `data/promotion/`,
+and tests prove it (`mvp0/30` AC-M0-05, AC-M0-15, AC-M0-16).
 
 **R-SEC-05** `Later` **Approval chain.** The runtime has the owner's public key built in. It runs a bundle only if an
 approval signs (bundle hash, environment, sequence number, valid-until date), and it refuses a lower sequence number,

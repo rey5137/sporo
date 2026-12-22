@@ -8,6 +8,15 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+mod vault;
+pub use vault::{Vault, VaultInbox};
+
+/// Shared blobs. It never opens the vault, so reading that always takes the cap (INV-2, L-9).
+///
+/// ```
+/// use sporo_core::{hash::Sha256, store::BlobStore};
+/// fn read(folder: &sporo_store_fs::Folder, h: Sha256) { let _ = folder.get(h); }
+/// ```
 pub struct Folder(PathBuf);
 fn backend(e: io::Error) -> Error {
     if e.kind() == io::ErrorKind::NotFound {
@@ -18,6 +27,13 @@ fn backend(e: io::Error) -> Error {
 }
 impl Folder {
     pub fn open(path: PathBuf) -> Result<Self> {
+        vault::refuse(&path)?;
+        let folder = Self::prepare(path)?;
+        // A new directory has a resolved name only now.
+        vault::refuse(&folder.0)?;
+        Ok(folder)
+    }
+    fn prepare(path: PathBuf) -> Result<Self> {
         let path = std::path::absolute(path).map_err(backend)?;
         fs::create_dir_all(&path).map_err(backend)?;
         // A failed earlier open can leave existing entries that were never synced.
@@ -65,6 +81,45 @@ impl Folder {
         }
         Ok(tmp)
     }
+    /// Record each file this call created, even when a later one fails.
+    fn publish(&mut self, data: &[&[u8]], created: &mut Vec<Sha256>) -> Result<Vec<Sha256>> {
+        if data.is_empty() {
+            return Ok(vec![]);
+        }
+        #[cfg(unix)]
+        let dir = fs::File::open(&self.0).map_err(backend)?;
+        #[cfg(unix)]
+        dir.lock_shared().map_err(backend)?;
+        let hashes: Vec<_> = data.iter().map(|bytes| Sha256::digest(bytes)).collect();
+        let mut seen = BTreeSet::new();
+        let unique: Vec<_> = hashes
+            .iter()
+            .copied()
+            .zip(data.iter().copied())
+            .filter(|(h, _)| seen.insert(*h))
+            .collect();
+        let staged = map_files(&unique, |&(hash, bytes)| {
+            match self.get(hash) {
+                Ok(_) => return Ok(None),
+                Err(Error::Missing | Error::Corrupt) => (),
+                Err(e) => return Err(e),
+            }
+            Ok(Some(Staged {
+                hash,
+                tmp: self.stage(bytes)?,
+                dest: self.0.join(hash.to_string()),
+                published: false,
+            }))
+        })?;
+        for mut file in staged.into_iter().flatten() {
+            fs::rename(&file.tmp, &file.dest).map_err(backend)?;
+            file.published = true;
+            created.push(file.hash);
+        }
+        // Also sync on repeat: a prior rename may have survived a failed directory sync.
+        sync_directory(&self.0).map_err(backend)?;
+        Ok(hashes)
+    }
 }
 
 // macOS sync_all requests a full drive flush. Plain fsync submits each file first,
@@ -79,6 +134,7 @@ fn sync_file(file: &fs::File) -> io::Result<()> {
 }
 
 struct Staged {
+    hash: Sha256,
     tmp: PathBuf,
     dest: PathBuf,
     published: bool,
@@ -120,40 +176,7 @@ impl BlobStore for Folder {
         Ok(self.put_batch(&[data])?[0])
     }
     fn put_batch(&mut self, data: &[&[u8]]) -> Result<Vec<Sha256>> {
-        if data.is_empty() {
-            return Ok(vec![]);
-        }
-        #[cfg(unix)]
-        let dir = fs::File::open(&self.0).map_err(backend)?;
-        #[cfg(unix)]
-        dir.lock_shared().map_err(backend)?;
-        let hashes: Vec<_> = data.iter().map(|bytes| Sha256::digest(bytes)).collect();
-        let mut seen = BTreeSet::new();
-        let unique: Vec<_> = hashes
-            .iter()
-            .copied()
-            .zip(data.iter().copied())
-            .filter(|(h, _)| seen.insert(*h))
-            .collect();
-        let staged = map_files(&unique, |&(hash, bytes)| {
-            match self.get(hash) {
-                Ok(_) => return Ok(None),
-                Err(Error::Missing | Error::Corrupt) => (),
-                Err(e) => return Err(e),
-            }
-            Ok(Some(Staged {
-                tmp: self.stage(bytes)?,
-                dest: self.0.join(hash.to_string()),
-                published: false,
-            }))
-        })?;
-        for mut file in staged.into_iter().flatten() {
-            fs::rename(&file.tmp, &file.dest).map_err(backend)?;
-            file.published = true;
-        }
-        // Also sync on repeat: a prior rename may have survived a failed directory sync.
-        sync_directory(&self.0).map_err(backend)?;
-        Ok(hashes)
+        self.publish(data, &mut vec![])
     }
     fn verify(&self, keys: &[Sha256]) -> Result<()> {
         map_files(keys, |&key| self.get(key).map(drop))?;

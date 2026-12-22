@@ -1,5 +1,5 @@
 //! Paired, stratified promotion and owner-free matrix replay (R-M1-03, D-35, D-72).
-use super::{Error, evaluate, score, score_scopes};
+use super::{Error, Played, measure, score, score_scopes};
 use sporo_core::{
     hash::{InputSetHash, SettingsHash, test_settings_hash},
     input::Unit,
@@ -69,7 +69,8 @@ fn verdict(mut gains: Vec<f64>, minimum: f64) -> Verdict {
 #[derive(Debug)]
 pub enum Promotion {
     No(String),
-    Tested(Verdict, Matrix),
+    /// The verdict, its matrix and the gain on the full set.
+    Tested(Verdict, Matrix, f64),
 }
 
 #[derive(Debug)]
@@ -113,13 +114,13 @@ fn strata<E>(plan: &Plan, a: &[Unit], b: &[Unit]) -> Result<Vec<Vec<usize>>, Err
     Ok(groups.into_values().collect())
 }
 
-/// Both ports have loaded their own record tables in unit-id order.
+/// Both ports have passed `play` and loaded their own record tables in unit-id order.
 pub fn paired<M: MeasureSet>(
     plan: &Plan,
     document: &Value,
     set: InputSetHash,
-    baseline: (&mut M, &[Unit]),
-    candidate: (&mut M, &[Unit]),
+    baseline: (&mut M, Played),
+    candidate: (&mut M, Played),
     chunk: usize,
 ) -> Result<Promotion, Error<M::Error>> {
     run(plan, document, set, baseline, candidate, chunk, MINIMUM)
@@ -129,23 +130,27 @@ fn run<M: MeasureSet>(
     plan: &Plan,
     document: &Value,
     set: InputSetHash,
-    (a, left): (&mut M, &[Unit]),
-    (b, right): (&mut M, &[Unit]),
+    (a, left): (&mut M, Played),
+    (b, right): (&mut M, Played),
     chunk: usize,
     minimum: f64,
 ) -> Result<Promotion, Error<M::Error>> {
     if chunk == 0 {
         return Err(Error::Setup("empty measure chunk".into()));
     }
-    let groups = strata(plan, left, right)?;
+    let (left, right) = match (left, right) {
+        (Err(reason), _) | (_, Err(reason)) => return Ok(Promotion::No(reason)),
+        (Ok(left), Ok(right)) => (left, right),
+    };
+    let groups = strata(plan, &left, &right)?;
     let full = (|| {
-        let base = evaluate(plan, document, a, |_| Ok(left.to_vec()))?;
+        let base = measure(plan, document, a, &left)?;
         score_scopes(plan, &base, &base)?;
-        let child = evaluate(plan, document, b, |_| Ok(right.to_vec()))?;
-        score_scopes(plan, &base, &child)?;
-        Ok((base, child))
+        let child = measure(plan, document, b, &right)?;
+        let whole = score_scopes(plan, &base, &child)?[0].value;
+        Ok((base, child, whole))
     })();
-    let (base, child) = match full {
+    let (base, child, whole) = match full {
         Err(Error::Gate(reason) | Error::Setup(reason)) => return Ok(Promotion::No(reason)),
         other => other?,
     };
@@ -194,6 +199,7 @@ fn run<M: MeasureSet>(
     Ok(Promotion::Tested(
         verdict(gains.clone(), minimum),
         Matrix { columns, gains },
+        whole,
     ))
 }
 

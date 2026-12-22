@@ -96,3 +96,37 @@ fn ac_m1_08_sandbox_and_run_vectors() {
         assert_ne!(key(changed), key(settings));
     }
 }
+
+/// AC-M1-15, D-63, D-79. Vectors computed independently from raw tuple bytes.
+#[test]
+fn ac_m1_15_test_key_and_set_vectors() {
+    use sporo_core::hash::{InputHash, InputSetHash, SettingsHash, TestKey};
+    let h = |s: &str| Sha256::digest(s.as_bytes());
+    let key = |run, candidate, set, settings| {
+        TestKey::derive(
+            h(run),
+            h(candidate),
+            InputSetHash(h(set)),
+            SettingsHash(h(settings)),
+        )
+    };
+    let vector = key("run", "candidate", "set", "settings");
+    assert_eq!(
+        vector.0.to_string(),
+        "e3b8127a6679b032bd1fc1579f03836064475b63fbf5b786dd360221a98c7e79"
+    );
+    for other in [
+        key("other", "candidate", "set", "settings"),
+        key("run", "other", "set", "settings"),
+        key("run", "candidate", "other", "settings"),
+        key("run", "candidate", "set", "other"),
+    ] {
+        assert_ne!(other, vector);
+    }
+    let [a, b] = ["run", "candidate"].map(|s| InputHash(h(s)));
+    assert_eq!(
+        InputSetHash::derive(&[a, b]).0.to_string(),
+        "5fba86e453aeb2ac4ea025cd4ec47157b1cd0a5807d349052e9cffd50e4a7542"
+    );
+    assert_ne!(InputSetHash::derive(&[b, a]), InputSetHash::derive(&[a, b]));
+}

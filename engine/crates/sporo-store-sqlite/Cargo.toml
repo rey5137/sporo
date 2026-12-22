@@ -11,6 +11,7 @@ workspace = true
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 sporo-core = { path = "../sporo-core" }
+sporo-promotion-cap = { path = "../sporo-promotion-cap" }
 
 [dev-dependencies]
 sporo-conformance = { path = "../sporo-conformance" }

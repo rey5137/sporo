@@ -290,6 +290,11 @@ fn cli_and_explain() {
         "SP0063", "SP0064", "SP0065", "SP0066", "SP0067", "SP0068", "SP0069", "SP0070", "SP0071",
         "SP0072", "SP0073", "SP0074",
     ]);
+    // Promotion diagnostics are exercised in tests/promotion.rs.
+    codes.extend([
+        "SP0076", "SP0077", "SP0078", "SP0079", "SP0080", "SP0081", "SP0082", "SP0083", "SP0084",
+        "SP0085",
+    ]);
     assert_eq!(codes.into_iter().collect::<Vec<_>>(), HELP.map(|x| x.0));
     for (code, help) in HELP {
         assert_eq!(

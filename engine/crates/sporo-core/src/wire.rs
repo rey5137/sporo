@@ -73,4 +73,18 @@ pub fn encode_large_integers(v: &mut Value) {
         _ => (),
     }
 }
+
+/// D-74. Exact binary64 bits, including signed zero, infinities and NaN payloads.
+pub fn encode_f64(n: f64) -> Value {
+    json!(format!("f64:{:016x}", n.to_bits()))
+}
+
+pub fn decode_f64(v: &Value) -> Option<f64> {
+    let bits = v.as_str()?.strip_prefix("f64:")?;
+    let digits = bits.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (bits.len() == 16 && digits)
+        .then(|| u64::from_str_radix(bits, 16).ok())
+        .flatten()
+        .map(f64::from_bits)
+}
 pub use serde_json::json;

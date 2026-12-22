@@ -4,6 +4,8 @@ members = [
     "crates/sporo-worker",
     "crates/sporo-organs",
     "crates/sporo-judge",
+    "crates/sporo-judge-runner",
+    "crates/sporo-promotion-cap",
     "crates/sporo-grow",
     "crates/sporo-store-sqlite",
     "crates/sporo-conformance",

@@ -126,6 +126,8 @@ fn core_has_only_pure_external_dependencies() {
     check_dependencies(&metadata).unwrap();
     check_plan(&metadata).unwrap();
     check_adapters(&metadata);
+    check_cap(&metadata).unwrap();
+    reject_planted_cap_edges(&metadata);
     let mut bad = metadata.clone();
     let engine = bad["packages"]
         .as_array_mut()
@@ -966,6 +968,7 @@ fn check_adapters(metadata: &Value) {
                     );
                 assert!(
                     target == "sporo-core"
+                        || (store && target == CAP && dep["kind"].is_null())
                         || (name == "sporo-grow"
                             && (target == "sporo-sandbox"
                                 || (dep["kind"] == "dev"
@@ -976,6 +979,232 @@ fn check_adapters(metadata: &Value) {
                 );
             }
         }
+    }
+}
+
+const CAP: &str = "sporo-promotion-cap";
+const RUNNER: &str = "sporo-judge-runner";
+const CAP_STORES: &[&str] = &["sporo-store-fs", "sporo-store-sqlite"];
+
+/// L-9. Read declarations, so optional, build and test-only edges count as well.
+fn check_cap(metadata: &Value) -> Result<(), String> {
+    let members = metadata["workspace_members"].as_array().unwrap();
+    let mut found = BTreeSet::new();
+    for package in metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| members.contains(&p["id"]))
+    {
+        let name = package["name"].as_str().unwrap();
+        for dep in package["dependencies"].as_array().unwrap() {
+            let target = dep["name"].as_str().unwrap();
+            if name == CAP {
+                return Err(format!("L-9: {CAP} links {target}"));
+            }
+            if target == RUNNER || (target == CAP && name != RUNNER && !CAP_STORES.contains(&name))
+            {
+                return Err(format!("L-9: {name} links {target}"));
+            }
+            let local = [
+                "sporo-core",
+                "sporo-judge",
+                "sporo-habitat",
+                "sporo-store-sqlite",
+                "sporo-store-fs",
+                CAP,
+            ];
+            if name == RUNNER && target.starts_with("sporo") && !local.contains(&target) {
+                return Err(format!("L-9: {name} links {target}"));
+            }
+            if target == CAP {
+                found.insert(name);
+            }
+        }
+    }
+    let holders = BTreeSet::from([RUNNER, CAP_STORES[0], CAP_STORES[1]]);
+    if found != holders {
+        return Err(format!("L-9: {CAP} is held by {found:?}"));
+    }
+    Ok(())
+}
+
+/// AC-M1-19, L-9. Every search crate and each kind of edge must fail.
+fn reject_planted_cap_edges(metadata: &Value) {
+    let plant = |package: &str, dep: Value| {
+        let mut bad = metadata.clone();
+        bad["packages"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|p| p["name"] == package)
+            .unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(dep);
+        check_cap(&bad)
+    };
+    for (kind, optional) in [
+        (None, false),
+        (None, true),
+        (Some("dev"), false),
+        (Some("build"), false),
+    ] {
+        let dep = |name: &str| json!({"name":name,"rename":"harmless","kind":kind,"optional":optional,"source":null});
+        for name in [
+            "sporo",
+            "sporo-engine",
+            "sporo-organs",
+            "sporo-worker",
+            "sporo-plan",
+            "sporo-judge",
+            "sporo-habitat",
+            "sporo-conformance",
+        ] {
+            for target in [CAP, RUNNER] {
+                assert_eq!(
+                    plant(name, dep(target)),
+                    Err(format!("L-9: {name} links {target}"))
+                );
+            }
+        }
+        for name in ["sporo-engine", "sporo-organs", "sporo-plan", "sporo-worker"] {
+            assert_eq!(
+                plant(RUNNER, dep(name)),
+                Err(format!("L-9: {RUNNER} links {name}"))
+            );
+        }
+        assert_eq!(
+            plant(CAP, dep("sporo-core")),
+            Err(format!("L-9: {CAP} links sporo-core"))
+        );
+    }
+}
+
+fn flatten(tokens: TokenStream, out: &mut Vec<String>) {
+    for token in tokens {
+        match token {
+            TokenTree::Group(group) => {
+                out.push("(".into());
+                flatten(group.stream(), out);
+                out.push(")".into());
+            }
+            TokenTree::Literal(_) => out.push("literal".into()),
+            other => out.push(other.to_string().trim_start_matches("r#").into()),
+        }
+    }
+}
+
+/// Is the item keyword at `i` preceded by `pub` or `pub(...)`?
+fn public(tokens: &[String], i: usize) -> bool {
+    let before = &tokens[..i];
+    match before.last().map(String::as_str) {
+        Some("pub") => true,
+        Some(")") => {
+            let mut depth = 0;
+            let open = before.iter().rposition(|t| {
+                depth += i32::from(t == ")") - i32::from(t == "(");
+                depth == 0
+            });
+            open.is_some_and(|open| open > 0 && before[open - 1] == "pub")
+        }
+        _ => false,
+    }
+}
+
+/// L-9. A store may import the type privately and take `&PromotionCap`. It never builds one or
+/// passes it on. Only the runner may use it freely.
+fn check_cap_source(name: &str, source: &str) -> Result<(), String> {
+    let mut tokens = vec![];
+    flatten(
+        source.parse().map_err(|e| format!("L-9: {name}: {e}"))?,
+        &mut tokens,
+    );
+    let import = ["use", "sporo_promotion_cap", ":", ":", "PromotionCap", ";"];
+    let imported =
+        |i: usize| tokens[i..].starts_with(&import.map(String::from)) && !public(&tokens, i);
+    for (i, token) in tokens.iter().enumerate() {
+        let allowed = match token.as_str() {
+            "sporo_promotion_cap" => i >= 1 && imported(i - 1),
+            "PromotionCap" => {
+                let borrowed = i >= 1
+                    && tokens[i - 1] == "&"
+                    && tokens.get(i + 1).is_none_or(|next| next != ":");
+                name == RUNNER || borrowed || (i >= 4 && imported(i - 4))
+            }
+            _ => continue,
+        };
+        if name != CAP && (!allowed || (name != RUNNER && !CAP_STORES.contains(&name))) {
+            return Err(format!("L-9: {name} names {token}"));
+        }
+    }
+    Ok(())
+}
+
+/// AC-M1-19, L-9. Scan every engine source, including tests and build scripts.
+#[test]
+fn ac_m1_19_only_the_runner_builds_the_cap() {
+    let root = crate_dir().parent().unwrap();
+    let mut named = BTreeSet::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let dir = entry.unwrap().path();
+        let name = dir.file_name().unwrap().to_str().unwrap();
+        for path in sources(crate_dir().ancestors().nth(3).unwrap(), &dir) {
+            if path.extension().unwrap() != "rs" {
+                continue;
+            }
+            let source = fs::read_to_string(&path).unwrap();
+            check_cap_source(name, &source).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            if source.contains("&PromotionCap") {
+                named.insert(name.to_owned());
+            }
+        }
+    }
+    for name in CAP_STORES.iter().chain(&[RUNNER]) {
+        assert!(named.contains(*name), "{name} no longer uses the cap");
+    }
+}
+
+/// AC-M1-19, L-9. Each way to build, rename or pass on the cap must fail.
+#[test]
+fn cap_source_check_rejects_planted_code() {
+    let import = "use sporo_promotion_cap::PromotionCap;";
+    let read = format!("{import} fn read(_: &PromotionCap, n: u8) {{}}");
+    for name in CAP_STORES.iter().chain(&[RUNNER]) {
+        check_cap_source(name, &read).unwrap();
+        check_cap_source(name, &format!("fn f() {{}} {import}")).unwrap();
+        for planted in [
+            format!("pub {import}"),
+            format!("pub(crate) {import}"),
+            "use sporo_promotion_cap::PromotionCap as Key;".into(),
+            "use sporo_promotion_cap::*;".into(),
+            "use sporo_promotion_cap as cap;".into(),
+            "pub extern crate sporo_promotion_cap;".into(),
+        ] {
+            assert!(
+                check_cap_source(name, &planted).is_err(),
+                "{name}: {planted}"
+            );
+        }
+    }
+    for planted in [
+        "fn f() { let cap = PromotionCap::grant(); }",
+        "fn f() { read(&PromotionCap::grant()); }",
+        "fn f() { sporo_promotion_cap::PromotionCap::grant(); }",
+        "pub type Key = PromotionCap;",
+        "pub struct Key(pub PromotionCap);",
+        "macro_rules! cap { () => { PromotionCap::grant() } }",
+    ] {
+        for name in CAP_STORES {
+            assert!(
+                check_cap_source(name, planted).is_err(),
+                "{name}: {planted}"
+            );
+        }
+    }
+    for name in ["sporo", "sporo-engine", "sporo-organs", "sporo-worker"] {
+        assert!(check_cap_source(name, import).is_err());
+        assert!(check_cap_source(name, "fn read(_: &PromotionCap) {}").is_err());
     }
 }
 

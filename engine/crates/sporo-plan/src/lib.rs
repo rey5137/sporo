@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 75] = [
+pub const HELP: [(&str, &str); 85] = [
     ("SP0001", "Use valid TOML syntax."),
     ("SP0002", "Remove the unknown key or correct its spelling."),
     ("SP0003", "Use format = 1 in sporo-project.toml."),
@@ -194,6 +194,46 @@ pub const HELP: [(&str, &str); 75] = [
     (
         "SP0075",
         "Set judging.summarize_input to an array of distinct top-level input field names (strings).",
+    ),
+    (
+        "SP0076",
+        "A promotion test needs a finished run and one of its own candidates. Finish this run or start another.",
+    ),
+    (
+        "SP0077",
+        "The simulator, its measures or its manifest changed since the search. Restore them or start another run.",
+    ),
+    (
+        "SP0078",
+        "A promotion row is missing or damaged in the vault. Import the same promotion file again.",
+    ),
+    (
+        "SP0079",
+        "A promotion input does not fit the manifest or the plan. Check its units, tags and summarize_input fields.",
+    ),
+    (
+        "SP0080",
+        "Another test claimed this run, or the promotion inputs changed meanwhile. Run the setup again.",
+    ),
+    (
+        "SP0081",
+        "The recorded promotion test does not match its vault files. Restore .sporo/vault from a copy.",
+    ),
+    (
+        "SP0082",
+        "The simulator failed during the promotion test. Fix the cause and run the same setup again to finish the test.",
+    ),
+    (
+        "SP0083",
+        "The promotion test could not read or write the project store. Check .sporo and run the same setup again.",
+    ),
+    (
+        "SP0084",
+        "The promotion runner did not start or answer. Keep sporo-judge-runner from the same build next to sporo.",
+    ),
+    (
+        "SP0085",
+        "A claimed promotion input expired before the test finished. Import a fresh set and change the setup for a new run.",
     ),
 ];
 #[derive(Debug)]

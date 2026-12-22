@@ -10,6 +10,21 @@ sporo inputs import --split promotion habitats/locm/out/promotion.jsonl
 sporo habitat check examples/cardgame.toml
 ```
 
+Promotion rows go to `.sporo/vault/`. After a search, `sporo run` tests its best candidate on them once. Build the
+workspace so `sporo-judge-runner` is next to `sporo`. A store imported before the vault existed needs the promotion
+import again.
+
+Each test spends its set. The engine's tests are not in the exporter's log, so name the next promotion seed yourself:
+the last one plus 1. Seed 3 is the default, so the second set is seed 4.
+
+```sh
+python3 -I habitats/locm/export.py --seed 4
+sporo inputs import --split promotion habitats/locm/out/promotion.jsonl
+```
+
+The seed must be at least 3. The exporter refuses a seed whose set is public or in the given log. Import before the
+next run. A run that was already tested still prints its own result.
+
 With a private MVP 0 log, pass its path to the exporter and use
 `sporo promotion import-log fossils/promotion_tests.toml` in place of the public-only command.
 Import history separately so train import never needs promotion access. The immutable public marker uses candidate

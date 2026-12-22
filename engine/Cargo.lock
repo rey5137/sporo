@@ -977,6 +977,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sporo-judge-runner"
+version = "0.1.0"
+dependencies = [
+ "sporo-core",
+ "sporo-habitat",
+ "sporo-judge",
+ "sporo-promotion-cap",
+ "sporo-store-fs",
+ "sporo-store-sqlite",
+ "toml",
+]
+
+[[package]]
 name = "sporo-organs"
 version = "0.1.0"
 dependencies = [
@@ -994,6 +1007,10 @@ dependencies = [
  "sporo-core",
  "toml",
 ]
+
+[[package]]
+name = "sporo-promotion-cap"
+version = "0.1.0"
 
 [[package]]
 name = "sporo-queue-mem"
@@ -1021,6 +1038,7 @@ dependencies = [
  "rustix",
  "sporo-conformance",
  "sporo-core",
+ "sporo-promotion-cap",
 ]
 
 [[package]]
@@ -1031,6 +1049,7 @@ dependencies = [
  "serde_json",
  "sporo-conformance",
  "sporo-core",
+ "sporo-promotion-cap",
 ]
 
 [[package]]

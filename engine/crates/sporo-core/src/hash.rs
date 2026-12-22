@@ -59,6 +59,7 @@ identities!(
     PromptHash,
     JobKey,
     BundleHash,
+    TestKey,
 );
 
 /// R-DET-07. The v1 switches are fixed, shared by the tuple and the engine.
@@ -110,19 +111,61 @@ impl SandboxSettings {
 
     /// R-STO-02. Machine-specific compilation settings stay out of run identity.
     pub fn run_key(self, body: BodyHash, input: InputHash, senses: SensesHash) -> RunKey {
+        RunKey::derive(self.hash(), body, input, senses)
+    }
+}
+
+impl RunKey {
+    /// A stored season keeps only the hash of its sandbox settings.
+    pub fn derive(
+        sandbox: SettingsHash,
+        body: BodyHash,
+        input: InputHash,
+        senses: SensesHash,
+    ) -> Self {
         use Field::{Hash, Name};
-        RunKey(
+        Self(
             hash_tuple(
                 "sporo/run/v1",
                 &[
                     Hash(body.0),
                     Hash(input.0),
                     Hash(senses.0),
-                    Hash(self.hash().0),
-                    Name(Self::VERSION),
+                    Hash(sandbox.0),
+                    Name(SandboxSettings::VERSION),
                 ],
             )
             .expect("fixed run tuple"),
+        )
+    }
+}
+
+impl InputSetHash {
+    /// D-74 item 5. Pass the input hashes in case id order.
+    pub fn derive(inputs: &[InputHash]) -> Self {
+        Self(Sha256::digest(&Self::bytes(inputs)))
+    }
+    pub fn bytes(inputs: &[InputHash]) -> Vec<u8> {
+        let hashes: Vec<_> = inputs.iter().map(|h| format!("\"{}\"", h.0)).collect();
+        format!("[{}]", hashes.join(",")).into_bytes()
+    }
+}
+
+impl TestKey {
+    /// D-79. Only the same key may repeat a promotion test (R-STO-08).
+    pub fn derive(
+        run: Sha256,
+        candidate: Sha256,
+        set: InputSetHash,
+        settings: SettingsHash,
+    ) -> Self {
+        use Field::Hash;
+        Self(
+            hash_tuple(
+                "sporo/promotion-test/v1",
+                &[Hash(run), Hash(candidate), Hash(set.0), Hash(settings.0)],
+            )
+            .expect("fixed test key tuple"),
         )
     }
 }

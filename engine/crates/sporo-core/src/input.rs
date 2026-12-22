@@ -32,6 +32,11 @@ impl Case {
         Ok((case, split))
     }
 
+    /// The identity an exported row's set had before import (D-60).
+    pub fn set_hash(&self) -> Option<&str> {
+        self.input["set_hash"].as_str()
+    }
+
     /// Manifest-independent checks shared by import and simulation (D-70).
     pub fn validate_structure(&self) -> Result<(), String> {
         if self.case.len() != 64

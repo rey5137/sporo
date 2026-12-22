@@ -68,9 +68,11 @@ impl Project {
     fn snapshot(&self) -> BTreeMap<PathBuf, Vec<u8>> {
         let dir = self.0.join(".sporo");
         let mut files = BTreeMap::new();
+        // A train import never creates the vault.
         for entry in fs::read_dir(dir.join("blobs"))
             .unwrap()
             .chain(fs::read_dir(&dir).unwrap())
+            .chain(fs::read_dir(dir.join("vault")).into_iter().flatten())
         {
             let path = entry.unwrap().path();
             if path.is_file() {
@@ -208,7 +210,8 @@ fn deterministic_import() {
         p.snapshot()
     };
     let first = run();
-    assert_eq!(first.len(), 4);
+    // The database, two shared rows, the promotion row and the vault marker.
+    assert_eq!(first.len(), 5);
     assert_eq!(first, run());
 }
 
@@ -410,6 +413,34 @@ fn spent_log() {
         assert_ne!(fresh, THREE);
         store.guard_new_promotion(fresh).unwrap();
     }
+    // AC-M1-30. The owner names the seed of each next set. A spent or reserved seed writes nothing.
+    let export = |seed: &str, dir: &str| {
+        let out = Command::new("python3")
+            .arg("-I")
+            .arg(root.join("habitats/locm/export.py"))
+            .args(["--seed", seed])
+            .args([log.as_path(), &p.0.join(dir)])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.success(), text.is_empty(), "{text}");
+        text
+    };
+    assert!(export("3", "none").contains("seed 3 is spent"));
+    for bad in ["2", "0", "-4", "next", "4.5"] {
+        assert!(export(bad, "none").contains("--seed"), "{bad}");
+    }
+    assert!(!p.0.join("none").exists());
+    export("4", "four");
+    export("5", "five");
+    let read = |file: &str| fs::read_to_string(p.0.join(file)).unwrap();
+    assert_eq!(read("four/promotion.jsonl"), read("promotion.jsonl"));
+    assert_eq!(read("five/train.jsonl"), read("train.jsonl"));
+    let five = read("five/promotion.jsonl");
+    assert!(five.lines().count() > 0 && !five.contains(THREE) && !five.contains(FOUR));
+    // The exporter is not part of the simulator, so a new option changes no SimId.
+    let manifest = include_str!("../../../../habitats/bot_matches.sim.toml");
+    assert!(manifest.contains("locm/run.py") && !manifest.contains("export.py"));
     fs::write(
         &log,
         fixture(FOUR).replace("9223372036854775808", "9223372036854775809"),
@@ -524,10 +555,11 @@ assert math.isnan(measures.played([rows[i] for i in [0,0]]))
         .lines()
     {
         let row: Value = serde_json::from_str(line).unwrap();
-        let stored = store
-            .test_promotion_input(&blobs, row["case"].as_str().unwrap())
-            .unwrap();
+        // INV-2, D-79. The row is in the vault and never in the shared blobs.
+        let digest = sporo_core::hash::Sha256::digest(line.as_bytes()).to_string();
+        let stored = fs::read(p.0.join(".sporo/vault").join(&digest)).unwrap();
         assert_eq!(stored, line.as_bytes());
+        assert!(!p.0.join(".sporo/blobs").join(digest).exists());
         assert_eq!(row["input"]["set_hash"], THREE);
         assert!(store.promotion_case(row["case"].as_str().unwrap()).unwrap());
         assert!(

@@ -3,19 +3,10 @@ use super::*;
 use sporo_core::{input::Unit, measure::MeasureSet};
 
 pub(super) fn number(value: f64) -> Value {
-    json!(format!("f64:{:016x}", value.to_bits()))
+    sporo_core::wire::encode_f64(value)
 }
 fn parse(v: &Value) -> Result<f64> {
-    v.as_str()
-        .and_then(|s| s.strip_prefix("f64:"))
-        .filter(|s| {
-            s.len() == 16
-                && s.bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-        .and_then(|s| u64::from_str_radix(s, 16).ok())
-        .map(f64::from_bits)
-        .ok_or(Error::Recording)
+    sporo_core::wire::decode_f64(v).ok_or(Error::Recording)
 }
 pub struct Recorder<T> {
     pub session: T,

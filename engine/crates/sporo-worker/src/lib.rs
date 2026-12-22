@@ -1,4 +1,10 @@
 //! Scoped workers share a step's immutable context. Only the caller drains events (D-75).
+//!
+//! AC-M1-19. Workers cannot name the promotion cap. The cap's own crate shows the same import compiling.
+//!
+//! ```compile_fail,E0432
+//! use sporo_promotion_cap::PromotionCap;
+//! ```
 use sporo_core::pool::{Event, Pool, Wave};
 use std::{
     num::NonZeroUsize,

@@ -33,6 +33,7 @@ engine/                        Cargo workspace and Cargo.lock
   sporo                        CLI
   sporo-worker                 worker loop in the CLI's thread pool
   sporo-judge-runner           private binary
+  sporo-promotion-cap          key to promotion rows and the vault
   templates/number-tuning/     source and pinned .wasm
 sdk/python/                    sporo-sim
 habitats/locm/                 wrapper, cases, measures and baseline
@@ -66,6 +67,9 @@ proposal with the baseline only. The engine draws 10 000 paired resamples within
 vectors for both sides. Recompute all lines and the whole score each time. Require the one-sided 95% lower bound
 (5th percentile) to exceed 0.05 (D-35). Keep the matrix of resample results in the vault. Every test counts.
 Only an identical test key may repeat a test. No tested run accepts more seasons (D-60).
+The set is every fresh promotion input. Import refuses new spent rows, and the set skips stored ones. Claim it in
+the store before playing its first case. The claim spends the set and closes the run even if the test does not
+finish (D-79).
 
 **R-M1-04** `MVP1` **Search defaults.** An item is the first two parsed gene path segments (D-71).
 Draws visit items and genes in byte order. Use MVP 0's archive shape, birth order and parent draws (R-M0-06, D-51).
@@ -83,6 +87,7 @@ use one unnamed archive scored overall. Propose the best overall elite across ni
 judge as the children. Workers run in a thread pool sized by `--workers N` or available parallelism.
 Apply D-75 for checks, restarts, reporting and `sporo run abandon`. A timeout is an infrastructure failure (D-61). For promotion spawn
 `sporo-judge-runner` with its own simulator working directory and sole access to promotion inputs and the vault.
+Ask it to check the set before the first season and to test the best candidate after the last (D-79).
 Search writes only to `.sporo/`. The fossil step may also write a proposed fossil. A person commits the proposal.
 
 **R-M1-06** `MVP1` **Economy.** Put the paper design in RFC 0002. Time-box a search for a permissively licensed
@@ -114,13 +119,13 @@ version from stored data and decisions.
 | **AC-M1-10** | R-ARC-02, R-ARC-04, R-ORG-01, R-IFC-01, D-22, D-39 | `template test` passes for the number-tuning template under 50 lines with integer and choice genes. All children share one compile. Candidates cannot write the host trace. CI rebuilds with pinned tools and compares bytes and hash. Pin Wasmtime exactly. |
 | **AC-M1-11** | R-LANG-02, R-LANG-04, R-LANG-06, R-LANG-07, R-M1-01 | Compile unchanged `examples/cardgame.toml` with niches and run `examples/cardgame_short.toml`, the same setup with 25 seasons (D-76). Show the plan. A bad key gives a line and stable code. `explain` covers every code. Equal meanings hash alike. Changing manifest bytes changes the hash. |
 | **AC-M1-12** | R-STO-01, R-STO-02, R-STO-03, R-SCL-01, R-SCL-02, R-CORE-10 | Pass store and queue conformance suites. Only status fields change. Inject crashes to prove blob before row. First write wins, duplicate jobs reuse results and stale attempts cannot finish. Repeat overlapping batches. Reject conflicts within and across batches atomically. Only the case index adds rows per case. |
-| **AC-M1-13** | R-STO-04, R-STO-05, R-SEC-08 | Mark and sweep keeps reachable blobs and waits out the grace period before deleting unreachable ones. Replay refuses expired data and names the reason. Race collection against publication. Collect either overlapping batch and keep shared keys until the last copy goes. A score restored from other runs or batches keeps those alive. |
+| **AC-M1-13** | R-STO-04, R-STO-05, R-SEC-08 | Mark and sweep keeps reachable blobs and waits out the grace period before deleting unreachable ones. Replay refuses expired data and names the reason. Race collection against publication. Collect either overlapping batch and keep shared keys until the last copy goes. A score restored from other runs or batches keeps those alive. Sweep expired promotion rows from the vault and keep every test output (D-79). |
 | **AC-M1-14** | R-SEA-06, R-CORE-17, R-LANG-08, R-M1-02, R-M1-04, INV-3 | Test registered checks and measure thresholds. Ranking a non-`Survivor` fails to compile. Normalize before weighting. Baseline `n = 1`, score 0. Zero baseline requires `scale`. Ties prefer fewer changed items, then smaller hash. |
-| **AC-M1-15** | R-SEA-09, R-STO-08, R-M1-03, D-35 | Refuse undersized strata or totals at plan check. A known improvement passes. Baseline against itself and gains below the minimum fail. At most 68 of 1 000 fixed-seed null trials pass with an in-memory `MeasureSet`. Record every test. Allow a repeat only under the same test key. Recompute the verdict from the vault matrix without owner calls. |
+| **AC-M1-15** | R-SEA-09, R-STO-08, R-M1-03, D-35 | Refuse undersized strata or totals at plan check. A known improvement passes. Baseline against itself and gains below the minimum fail. At most 68 of 1 000 fixed-seed null trials pass with an in-memory `MeasureSet`. Record every test. Allow a repeat only under the same test key. Recompute the verdict from the vault matrix without owner calls and refuse a changed vault file. A crash or timeout after the claim keeps the set claimed. The same key then completes with the bytes of a clean run, unless a claimed input has expired. The sizes of the next set never stop a claimed run. |
 | **AC-M1-16** | R-SEA-03, R-SEA-07, R-ORG-04, R-ORG-05, R-ORG-06, R-ORG-07, R-ORG-08, R-ORG-11, R-M1-04, D-19 | Check parent order, fresh slots, step range and clamping against fixed draws. Breed and archive use only supplied streams. Niches keep independent archives. Save organ state as a hashed blob. |
 | **AC-M1-17** | R-SEA-01, R-SEA-04, R-SEA-05, R-SCL-04 | Kill at each step and resume to byte-identical results. Only one competing compare-and-set succeeds. One job takes one child through A and B. Each survivor sees all train inputs. Niches filter units by tag. Repeat with serial execution and 1, 2 and 8 threads, including reordered completions. Test abandonment at handoff, refusals, repeat and cleanup. Resume across batch publication and play only missing cases after input changes. Verify the five-hash run set. |
 | **AC-M1-18** | R-CORE-20, R-DET-04, R-SEA-10 | In fast mode recheck a seeded sample every season. A simulator that diverges in season k stops the run, names the case and writes a decision. Check D-75 sample sizes, cache hits, case key on divergence and repeatability independent of batching. Restart must refuse the same case before simulation. |
-| **AC-M1-19** | R-SEC-04, R-SEC-06, R-SEC-09, R-M1-05, INV-2 | Only the spawned judge runner can construct `PromotionCap`. Search access to promotion inputs fails to compile. Search output matches with or without promotion data. The simulator never learns the split. Check separate working directories and vault isolation. |
+| **AC-M1-19** | R-SEC-04, R-SEC-06, R-SEC-09, R-M1-05, INV-2 | Only the spawned judge runner can construct `PromotionCap`. Search access to promotion inputs fails to compile. Search facts, blobs, decisions and output match with or without promotion data. The simulator never learns the split, also not from the order of its messages. Check separate working directories. No path opens the vault as a shared blob folder. A canary in promotion inputs never leaves the vault, on a verdict or an error. |
 | **AC-M1-20** | R-IFC-07, R-IFC-09, R-REL-10, R-M1-07 | Round-trip the fossil and bundle unchanged with all identities, guarantee, hash, pins and versions. Distinguish MVP 0 fossils and refuse unknown versions by name. |
 | **AC-M1-21** | R-QA-06, R-DET-12, R-DET-14 | Replay a stored season to the same winners with no rebuild, no simulator call and no measure call. Refuse another engine version. |
 | **AC-M1-22** | R-ARC-07, R-ARC-08, R-SEA-12 | On fixtures, `why` traces the deciding genes and rules, `diff` shows changed answers, the five biggest changes, measures and cost, and `debug` shows a named backtrace and fuel profile. For promotion show only category and count. |
@@ -131,7 +136,7 @@ version from stored data and decisions.
 | **AC-M1-27** | R-REL-10 | `CHANGELOG.md` follows Keep a Changelog. The release and its fossil both give SemVer 0.1.0. |
 | **AC-M1-28** | R-QA-07, R-QA-08 | Every CI runner repeats the same short seeded golden run. Compare the fossil, elites, scores and organ state byte for byte with the same fixture on every platform (FF-4). |
 | **AC-M1-29** | R-STO-06, R-CORE-15, R-M1-03, INV-2 | Import seeded JSONL twice without duplication. Refuse a split change and any case or unit shared across splits, including a shared unit in different cases. |
-| **AC-M1-30** | R-STO-08, R-M1-03, R-M0-17, D-60 | Import the MVP 0 log and refuse its spent sets for new tests. Verify the fresh LOCM set has a new hash. Refuse additional seasons after either verdict. |
+| **AC-M1-30** | R-STO-08, R-M1-03, R-M0-17, D-60 | Import the MVP 0 log and refuse its spent sets for new tests. Verify the fresh LOCM set has a new hash. Refuse a spent set before the search starts. Refuse additional seasons after either verdict. The next run needs fresh inputs and only those form its set. Import refuses new rows of a tested set or with a claimed unit. The set and its counts skip stored ones. |
 | **AC-M1-31** | R-DET-06, R-M1-05, D-61 | A transient timeout leaves the winner unchanged. After at most three retries a persistent timeout stops the run and names the case. Neither removes nor scores a candidate. Compare stored facts with a clean run. Repeated failures after restart log distinct attempts. Resume succeeds. |
 | **AC-M1-32** | R-IFC-02, R-M1-01 | Round-trip seeds and large integers as strings across Rust and Python, including adjacent values above 2⁵³. Test correctly rounded float parsing at rounding boundaries. |
 | **AC-M1-33** | R-CORE-17, R-SEA-06, INV-3 | A measure returning NaN or either infinity fails a gate. The candidate gets no score, retry or archive offer. |

@@ -1,4 +1,30 @@
 //! Resumable train seasons (R-SEA-01..07, D-74).
+//!
+//! AC-M1-19. The search cannot name the cap or ask a store for a promotion input without it.
+//! Each refused example follows one that compiles without the refused part. The cap's own crate has the
+//! example for its import.
+//!
+//! ```compile_fail,E0432
+//! use sporo_promotion_cap::PromotionCap;
+//! ```
+//! ```
+//! use sporo_store_sqlite::claims::Claim;
+//! ```
+//! ```compile_fail,E0603
+//! use sporo_store_sqlite::claims::PromotionCap;
+//! ```
+//! ```
+//! let _ = |store: &sporo_store_sqlite::Sqlite, cap| { let _ = store.fresh_promotion(cap, 0); };
+//! ```
+//! ```compile_fail,E0061
+//! let _ = |store: &sporo_store_sqlite::Sqlite| { let _ = store.fresh_promotion(0); };
+//! ```
+//! ```
+//! let _ = |path: std::path::PathBuf, cap| { let _ = sporo_store_fs::Vault::open(cap, path); };
+//! ```
+//! ```compile_fail,E0061
+//! let _ = |path: std::path::PathBuf| { let _ = sporo_store_fs::Vault::open(path); };
+//! ```
 use sporo_core::{
     genome::{GeneValue, Genome},
     hash::*,
@@ -87,6 +113,8 @@ pub struct Run<'a> {
     senses: SensesHash,
     score_plan: ScorePlanHash,
     baseline: Sha256,
+    /// Shared blobs that the first season needs.
+    frame: [Vec<u8>; 4],
 }
 impl Run<'_> {
     pub fn id(&self) -> Sha256 {
@@ -139,8 +167,21 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         Ok(self.blobs.put(&canonical(&value)?)?)
     }
 
+    /// Identify the run and save its first season unless it already has one.
     pub fn prepare<'a>(
         &mut self,
+        plan: &'a Plan,
+        baseline: &[u8],
+        version: &'a str,
+    ) -> Result<Run<'a>> {
+        let run = self.identify(plan, baseline, version)?;
+        self.begin(&run)?;
+        Ok(run)
+    }
+
+    /// Derive the run from its inputs and the simulator's identity. Write nothing.
+    pub fn identify<'a>(
+        &self,
         plan: &'a Plan,
         baseline: &[u8],
         version: &'a str,
@@ -178,9 +219,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
             .simulator
             .identity(&document, first)
             .map_err(|e| Error::Infra(format!("{first}: {e}")))?;
-        let input_bytes = canonical(&json!(
-            hashes.iter().map(|h| h.0.to_string()).collect::<Vec<_>>()
-        ))?;
+        let input_bytes = InputSetHash::bytes(&hashes);
         let search = Search {
             plan: plan.plan_hash(),
             template: self.grower.template(),
@@ -198,7 +237,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         )?;
         let senses = canonical(&json!({}))?;
         let seed = self.grower.seed(plan, &raw)?;
-        let run = Run {
+        Ok(Run {
             plan,
             raw,
             document,
@@ -211,12 +250,17 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
             senses: SensesHash(Sha256::digest(&senses)),
             score_plan: ScorePlanHash(Sha256::digest(&score_bytes)),
             baseline: Sha256::digest(&baseline_bytes),
-        };
+            frame: [input_bytes, senses, score_bytes, baseline_bytes],
+        })
+    }
+
+    pub fn begin(&mut self, run: &Run) -> Result<()> {
+        let (id, plan) = (run.id, run.plan);
         if self.meta.abandoned(id)? {
             return Err(Error::Abandoned(id));
         }
-        if self.finished(&run)? {
-            return Ok(run);
+        if self.finished(run)? {
+            return Ok(());
         }
         for number in 0..plan.seasons() {
             let n = number as u32;
@@ -231,16 +275,16 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
             break;
         }
         let empty = Niches::new(&run.seed.genome, &run.seed.bounds, plan.niches().1)?;
-        self.blobs.put(&input_bytes)?;
-        self.blobs.put(&senses)?;
-        self.blobs.put(&score_bytes)?;
-        self.blobs.put(&baseline_bytes)?;
+        for bytes in &run.frame {
+            self.blobs.put(bytes)?;
+        }
+        let data = decode(plan.bytes())?;
         let body_plan = BodyPlanHash(
             self.put(json!({"seed":data["seed"],"baseline_hash":data["baseline_hash"]}))?,
         );
         self.save(
             Fact::Plan {
-                plan_hash: search.plan,
+                plan_hash: run.search.plan,
                 body_plan_hash: body_plan,
                 baseline_document_hash: run.baseline,
                 score_plan_hash: run.score_plan,
@@ -250,8 +294,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         )?;
         let (state, bytes) = empty.blob()?;
         self.blobs.put(&bytes)?;
-        self.freeze(&run, 0, state)?;
-        Ok(run)
+        self.freeze(run, 0, state)
     }
 
     // Current elites retain the final season even when earlier seasons have been swept.

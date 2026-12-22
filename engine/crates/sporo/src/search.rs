@@ -1,6 +1,7 @@
 //! Fast mode and permanent release of an unfinished run (R-M1-05, D-75).
 use sporo_core::{
     plan::Plan,
+    promotion::{Action, Reply},
     season::Stage,
     store::{self, reference},
 };
@@ -50,10 +51,12 @@ pub fn abandon(root: &Path, id: &OsStr) -> Result<(), String> {
 
 pub fn run(
     root: &Path,
+    simulator: &str,
     manifest: &sporo_plan::Manifest,
     baseline: &[u8],
     plan: &Plan,
     workers: NonZeroUsize,
+    sizes: impl FnOnce() -> Result<&'static str, String>,
 ) -> Result<(), String> {
     let dir = root.join(".sporo");
     let path = dir.join("store.sqlite");
@@ -68,7 +71,7 @@ pub fn run(
         .map_err(|e| e.to_string())?;
     let pool = sporo_worker::Workers(workers);
     let mut engine = Engine {
-        meta: &mut Sqlite::open(path).map_err(storage)?,
+        meta: &mut Sqlite::open(&path).map_err(storage)?,
         blobs: &mut Folder::open(dir.join("blobs")).map_err(storage)?,
         queue: &mut sporo_queue_mem::Queue::default(),
         grower: &super::habitat::template("baseline")?,
@@ -76,9 +79,22 @@ pub fn run(
         now,
     };
     let run = engine
-        .prepare(plan, baseline, env!("CARGO_PKG_VERSION"))
+        .identify(plan, baseline, env!("CARGO_PKG_VERSION"))
         .map_err(diagnostic)?;
+    // D-79. A claimed run keeps its frozen set, so the sizes of the next one say nothing about it.
+    let claimed = Sqlite::open(&path).and_then(|store| store.run_claimed(run.id()));
+    if !claimed.map_err(storage)? {
+        sizes()?;
+    }
+    engine.begin(&run).map_err(diagnostic)?;
     println!("run {}", run.id());
+    // R-STO-08, D-79. The search learns only whether to go on.
+    let judge = super::judge::Judge {
+        root,
+        simulator,
+        run: run.id(),
+    };
+    judge.ask(Action::Check)?;
     for n in 0..plan.seasons() {
         while engine
             .step_with(&run, n as u32, &pool)
@@ -89,5 +105,16 @@ pub fn run(
     }
     let (id, score) = engine.best(&run).map_err(diagnostic)?;
     println!("best candidate {id} score {score}");
+    match judge.ask(Action::Test { candidate: id })? {
+        Reply::Tested(t) => println!(
+            "promotion {} lower {} whole {} set {} test {}",
+            t.verdict.name(),
+            t.lower,
+            t.whole,
+            t.set.0,
+            t.key.0
+        ),
+        _ => println!("promotion not tested: no fresh promotion inputs"),
+    }
     Ok(())
 }

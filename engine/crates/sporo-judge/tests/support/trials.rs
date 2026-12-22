@@ -44,12 +44,12 @@ fn ac_m1_15_null_trials() {
                 .as_bytes(),
         )
         .unwrap();
-        let Promotion::Tested(result, _) = run(
+        let Promotion::Tested(result, _, _) = run(
             &plan,
             &Value::Null,
             InputSetHash(Sha256::digest(b"null")),
-            (&mut side(), &rows),
-            (&mut side(), &rows),
+            (&mut side(), Ok(rows.clone())),
+            (&mut side(), Ok(rows.clone())),
             256,
             0.,
         )

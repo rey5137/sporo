@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 sporo-core = { path = "../sporo-core" }
+sporo-promotion-cap = { path = "../sporo-promotion-cap" }
 
 [dev-dependencies]
 sporo-conformance = { path = "../sporo-conformance" }

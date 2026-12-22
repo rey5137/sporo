@@ -523,6 +523,7 @@ Use D-62 framing for these version 1 tuples, in the field order shown.
 | `sporo/case-rng/v1` | case seed (`u64`) |
 | `sporo/test/v1` | resamples, lower-bound index, minimum gain (binary64 bits), minimum units per stratum, minimum total units, judge version (each `u64`) |
 | `sporo/bootstrap/v1` | project seed (`u64`), promotion set (hash), test settings (hash) |
+| `sporo/promotion-test/v1` | run id, candidate id, promotion set, test settings (hashes) (D-79) |
 | `sporo/sandbox/v1` | runtime and exact version (names), fuel counting, NaN canonicalization, relaxed SIMD, copy-on-write memory initialization, epoch interruption (each 0 or 1 as `u64`), fuel limit, fixed memory limit in 64 KiB pages and aggregate table element limit (each `u64`) |
 | `sporo/run/v1` | body, input, senses and sandbox settings (hashes), runtime version (name) |
 | `sporo/search/v1` | plan, template, SimId, MeasureId, simulator settings, sandbox settings, input set (hashes), engine version (name) |
@@ -866,6 +867,71 @@ habitat check and promotion. Include the array in MeasureId declarations only wh
 version 1 stay unchanged. The card habitat reads only `ids` and `numbers`.
 
 → AC-M1-05, AC-M1-06, AC-M1-34.
+
+**D-79 — Judge runner, vault and test keys.**
+
+1. **Cap.** The crate `sporo-promotion-cap` has no dependencies and defines `PromotionCap` with a private field and a
+   public constructor. Only `sporo-judge-runner`, `sporo-store-fs` and `sporo-store-sqlite` may depend on it, in any
+   kind of edge. The store crates import the type privately and never call the constructor. Nothing re-exports it.
+   Every function that returns promotion row bytes, a vault file or the listing of a set takes `&PromotionCap`.
+   `MetaStore::keys` and `read` may show an input's hashes. The shared `Folder` refuses to open the vault under any
+   path: it checks the resolved name, and a marker file in the vault covers a link to another folder.
+2. **Vault.** `.sporo/vault/` holds promotion rows and test outputs, named by hash. Import writes promotion rows
+   only there, through a handle that cannot read. Generic writes refuse a promotion input. The input fact stays in
+   SQLite. Collection sweeps a promotion row from the vault once its end date and the grace period have passed,
+   sweeps older shared copies as orphans without touching their facts and never removes a test output. Importing
+   the same file again restores missing or damaged rows and still counts them as present. Until then the runner
+   refuses the set. A file left by an interrupted import or test stays. Repeating the command uses it again.
+3. **Store.** Claims and results live in tables added to layout 2 when a store opens. They are immutable by trigger.
+4. **Set.** The promotion set is every unexpired promotion input that no test claimed or spent, in case id order. Its
+   `InputSetHash` follows D-74 item 5. A row is spent if its top-level `input.set_hash` string is in
+   `promotion_tests` or if it has a unit of a claimed input. Import refuses a file with a new spent row (SP0059 with
+   file, line and case id) and changes nothing. A stored row can become spent later, for example through an imported
+   log. The set then skips it. If every unclaimed row is spent, or if the set's own hash is in `promotion_tests`,
+   refuse with SP0059 until fresh rows are imported. A row that lacks a `summarize_input` field is a setup mistake
+   and refuses the whole set (SP0079). Import records each row's units and `set_hash`, so plan check skips the same
+   rows without reading one. In an older store it counts them until a reimport. With no fresh unit it reports the
+   sizes as unchecked.
+5. **Test key.** `sporo/promotion-test/v1` in D-63.
+6. **Claim before test.** First check everything that can be refused: the run is finished and not abandoned, the
+   candidate belongs to it, SimId, MeasureId and settings match, the sizes suffice and nothing is spent. Both
+   simulator processes prove their identity here and receive no case. Then one transaction stores the key, run,
+   candidate, set, settings, frozen inputs and their units. Only after it commits does a promotion case reach the
+   simulator. The claim spends the set and closes the run even if the test then crashes. A run has one claim at most.
+7. **Repeat.** A claim without a verdict runs again only under the same key and on its frozen inputs. If one of them
+   has expired, refuse (SP0085). That run stays closed without a verdict. A claim with
+   a verdict starts no owner process and reads no input: recompute the verdict from the vault matrix and refuse a
+   difference. A repeat adds no row. Refuse another candidate of a claimed run. Another run never sees claimed inputs.
+8. **Verdict.** After the vault files are durable, one transaction inserts the `promotion_tests` row (`pass`, `fail`
+   or `undefined`) and the vault hash of its record. The canonical record holds `format` 1, the key and its four
+   fields, the plan and matrix hashes, the unit count, verdict, `lower`, `whole` and the reason if undefined. The
+   plan bytes are in the vault too. `whole` is the gain on the full set. An undefined test has no matrix and both
+   numbers are −∞, like an undefined resample (D-72). If two runners race under one key, the first record stands
+   and both report it.
+9. **Closed run.** For a claimed run the store refuses a new season, a stage advance and abandonment, in the same
+   transaction as the write. Changing `seasons` is another run (D-74) and needs a fresh set.
+10. **Process.** `sporo` spawns `sporo-judge-runner` from its own directory with only `PATH` and the temp directory
+    variables (and the system root on Windows). `PATH` is there to find the simulator's command as the search did.
+    One canonical JSON request goes in: `format`, `action` (`check` or `test`), `root`, `simulator`, `run` and, for
+    a test, `candidate`. One reply comes out: `ready`, `no_inputs`, `refused` with a category, or `tested` with the
+    verdict, `lower`, `whole` (D-74's `f64:` encoding), unit count, set hash and test key. It has no text field.
+    The CLI turns each category into its message (SP0059, SP0067, SP0068, SP0076 to SP0085). The runner writes
+    nothing to stderr and keeps the details of a refusal in the vault.
+11. **Own simulator.** The runner starts one process for the baseline and one for the candidate, each in an ordinary
+    scratch directory. Nothing they receive names the split, the judge or the vault. Plan, baseline document and
+    both tuned outputs come from the store by hash. The manifest must match the plan's `manifest_hash`. D-61 and
+    D-78 apply as in the search. The messages come in the search's order: owner checks, two simulate steps, the
+    summary, then measures. A refused check simulates nothing on that side and makes the test undefined. No result
+    reaches the shared store.
+12. **`sporo run`.** Derive the run id first. If no test claimed the run, check the promotion sizes (SP0067, SP0068)
+    before writing anything. The next set's sizes never stop a claimed run. After preparing the run send `check`,
+    which stops an unusable set before the first season. The search learns only whether to go on. After the last
+    season send `test` for the best candidate and print
+    `promotion pass|fail|undefined lower <n> whole <n> set <hash> test <key>` or
+    `promotion not tested: no fresh promotion inputs`. All four exit with 0. Running a tested setup again writes
+    nothing and prints the same line.
+
+→ R-M1-03, R-M1-05, R-STO-01, R-STO-04, R-STO-08, R-SEC-04, AC-M1-13, AC-M1-15, AC-M1-19, AC-M1-30.
 
 ## 2. Questions and how they were settled
 

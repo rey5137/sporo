@@ -13,15 +13,37 @@ pub struct Attempt {
 #[derive(Debug, PartialEq, Eq)]
 pub enum GuardError {
     Spent,
+    /// Another test holds this run or changed the set.
+    Claimed,
+    /// The run is unknown, unfinished or abandoned.
+    Run,
     Store(Error),
 }
 impl GuardError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Spent => "SP0059",
+            Self::Run => "SP0076",
+            Self::Claimed => "SP0080",
             Self::Store(_) => "SP0004",
         }
     }
+}
+
+impl From<Error> for GuardError {
+    fn from(e: Error) -> Self {
+        Self::Store(e)
+    }
+}
+
+pub(super) fn spent(c: &Connection, hash: &str) -> Result<bool> {
+    if hash == PUBLIC {
+        return Ok(true);
+    }
+    c.prepare_cached("SELECT 1 FROM promotion_tests WHERE promotion_set_hash=?1")
+        .map_err(db)?
+        .exists([hash])
+        .map_err(db)
 }
 
 impl Sqlite {
@@ -50,17 +72,11 @@ impl Sqlite {
     }
 
     pub fn promotion_set_spent(&self, hash: &str) -> Result<bool> {
-        self.0
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM promotion_tests WHERE promotion_set_hash=?1)",
-                [hash],
-                |r| r.get(0),
-            )
-            .map_err(db)
+        spent(&self.0, hash)
     }
 
     pub fn guard_new_promotion(&self, hash: &str) -> std::result::Result<(), GuardError> {
-        if hash == PUBLIC || self.promotion_set_spent(hash).map_err(GuardError::Store)? {
+        if self.promotion_set_spent(hash)? {
             return Err(GuardError::Spent);
         }
         Ok(())

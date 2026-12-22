@@ -221,7 +221,8 @@ or further in.
 | `sporo-organs` | 2 | seed, population, breed and niche archives (D-73) | core | 1 |
 | `sporo-judge` | 2 | gate evaluation, measure aggregation, normalization, ranking and ties, the paired tests, the promotion ledger logic | core | 1 |
 | `sporo-engine` | 2 | the season driver, job loading and batch commits, the job planner, birth and archive orchestration, the result checker, the replay driver, the data behind `why`, `diff`, `debug` | core, plan, organs, judge | 1 |
-| `sporo-store-sqlite`, `sporo-store-fs` | 3 | `MetaStore` + `DecisionLog` on SQLite; `BlobStore` on a folder; migrations | core | 1 |
+| `sporo-store-sqlite`, `sporo-store-fs` | 3 | `MetaStore` + `DecisionLog` on SQLite, promotion claims; `BlobStore` on a folder, the vault; migrations | core, promotion-cap | 1 |
+| `sporo-promotion-cap` | 3 | the `PromotionCap` type, needed to read a promotion row or the vault (D-79) | nothing | 1 |
 | `sporo-queue-mem` | 3 | `JobQueue` in memory | core | 1 |
 | `sporo-sandbox` | 3 | `Runner` on Wasmtime; the settings of R-DET-07; the import check of R-DET-08; the host side of the trace | core | 1 |
 | `sporo-habitat` | 3 | `Simulator` adapters (§6.3) and the determinism check of R-CORE-16 | core, sandbox | 1 |
@@ -233,7 +234,7 @@ or further in.
 | `sporo-conformance` | test | one reusable suite per port (§6) | core | 1 |
 | `sporo` (CLI) | 4 | argument parsing, clock and pool wiring, report printing | anything | 1 |
 | `sporo-worker` | 4 | scoped threads and batch delivery | core | 1 (thread pool), stage 2 (separate process) |
-| `sporo-judge-runner` | 4 | the private runner; the only holder of the promotion capability | core, judge, sandbox, habitat, a store reader | 1 (spawned binary) |
+| `sporo-judge-runner` | 4 | the private runner; the only holder of the promotion capability | core, judge, habitat, both store crates, promotion-cap | 1 (spawned binary) |
 | `sporo-proposerd`, `sporo-signerd` | 4 | single-purpose processes | core + their one adapter | 2, Later |
 
 Why these lines:
@@ -266,12 +267,12 @@ Each rule is checked by a test in CI (§13, FF-1 and FF-2). The binding statemen
 | L-1 | `sporo-core` depends on no workspace crate and only on allowlisted pure libraries | dependency-graph test |
 | L-2 | Rings 1 and 2 never name a forbidden API (§4.2) | a deny-list lint on those crates |
 | L-3 | `sporo-organs`, `sporo-plan` and `sporo-judge` depend on `sporo-core` only | dependency-graph test |
-| L-4 | A ring-3 crate depends on the core, never on `sporo-engine` and never on another adapter. Both `sporo-habitat` and `sporo-grow` may use `sporo-sandbox` for guest execution | dependency-graph test |
+| L-4 | A ring-3 crate depends on the core, never on `sporo-engine` and never on another adapter. The two store crates may also use `sporo-promotion-cap`. Both `sporo-habitat` and `sporo-grow` may use `sporo-sandbox` for guest execution | dependency-graph test |
 | L-5 | Only `sporo-sandbox` and `sporo-runtime` link Wasmtime | dependency-graph test |
 | L-6 | Only store adapters link a database or object-store driver | dependency-graph test |
 | L-7 | Only `sporo-proposer` links a network client. No other crate in the workspace can open a socket before stage 3 | dependency-graph test |
 | L-8 | Only `sporo-signer` links signing with a secret key. The CLI and the runtime link verification only | dependency-graph test |
-| L-9 | The type `PromotionCap` can be built only in `sporo-judge-runner`. No other crate can ask a store for a promotion input (ARCH-5) | compile-fail test + dependency-graph test |
+| L-9 | `PromotionCap` is built only in `sporo-judge-runner`. Only the runner and the two store crates depend on its crate, in any kind of edge. The stores take it by reference and never build or re-export it. The shared blob folder refuses to open the vault. No crate depends on the runner, and the runner never depends on the engine. No other crate can ask a store for a promotion input (ARCH-5, D-79) | compile-fail test + dependency-graph test + source scan |
 | L-10 | Ranking functions take `Survivor`, a type only the gate check returns (INV-3) | compile-fail test |
 | L-11 | Only ring-4 crates wire adapters to ports. No adapter or thread pool implementation is named in ring 2 | dependency-graph test |
 | L-12 | `sporo-runtime` does not depend on `sporo-engine`, a store adapter, the proposer or the signer | dependency-graph test |

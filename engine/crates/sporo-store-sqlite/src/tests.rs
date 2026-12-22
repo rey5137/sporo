@@ -765,6 +765,7 @@ fn input_split_is_closed() {
         (Split::Train, &b"train"[..]),
         (Split::Promotion, b"promotion"),
     ] {
+        let promotion = split == Split::Promotion;
         let input = Fact::Input {
             input_hash: InputHash(Sha256::digest(data)),
             row_hash: Sha256::digest(data),
@@ -773,6 +774,15 @@ fn input_split_is_closed() {
             niche: "n".into(),
             split,
         };
+        // INV-2, D-79. A generic write would put the promotion row in the shared store.
+        if promotion {
+            assert_eq!(
+                m.save(&mut b, &input, data, &[], Some(5), 0),
+                Err(Error::Corrupt)
+            );
+            assert_eq!(b.get(Sha256::digest(data)), Err(Error::Missing));
+            continue;
+        }
         let key = m.save(&mut b, &input, data, &[], Some(5), 0).unwrap();
         assert_eq!(m.read(key, 0).unwrap().fact, input);
     }
@@ -1298,14 +1308,55 @@ fn import_rows(split: Split) -> inputs::InputBatch {
     batch
 }
 
-/// AC-M1-29, INV-2. A promotion import, retry and conflict must never open a promotion blob.
+#[derive(Default)]
+struct ImportVault {
+    rows: std::collections::BTreeMap<Sha256, Vec<u8>>,
+    last: Vec<Sha256>,
+    fail: bool,
+}
+impl VaultWriter for ImportVault {
+    fn put_batch(&mut self, rows: &[&[u8]]) -> Result<Vec<Sha256>> {
+        self.last.clear();
+        for row in rows {
+            if self.fail && self.last.len() == 1 {
+                return Err(Error::Backend("interrupted import".into()));
+            }
+            let h = Sha256::digest(row);
+            if self.rows.insert(h, row.to_vec()).is_none() {
+                self.last.push(h);
+            }
+        }
+        Ok(rows.iter().map(|row| Sha256::digest(row)).collect())
+    }
+    fn rollback(&mut self) {
+        for h in self.last.drain(..) {
+            self.rows.remove(&h);
+        }
+    }
+}
+
+/// AC-M1-19, AC-M1-29, INV-2. A promotion import, retry and conflict must never open a promotion row
+/// or write one to the shared store.
 #[test]
 fn import_without_promotion_reads() {
     let mut m = Sqlite::memory().unwrap();
     let mut b = ImportBlobs::default();
+    let mut vault = ImportVault::default();
     let rows = import_rows(Split::Promotion);
+    assert!(m.import_inputs(&mut b, &rows).is_err());
+    assert!(
+        m.import_promotion(&mut vault, &import_rows(Split::Train))
+            .is_err()
+    );
     for n in [2, 0] {
-        assert_eq!(m.import_inputs(&mut b, &rows).unwrap(), n);
+        assert_eq!(m.import_promotion(&mut vault, &rows).unwrap(), n);
+    }
+    assert!(b.list().unwrap().is_empty());
+    assert_eq!(vault.rows.len(), 2);
+    for key in m.keys().unwrap() {
+        let row = m.read(key, 0).unwrap();
+        assert_eq!(b.inner.get(row.blob), Err(Error::Missing));
+        assert!(vault.rows.contains_key(&row.blob));
     }
     assert!(matches!(
         m.import_inputs(&mut b, &import_rows(Split::Train)),
@@ -1314,6 +1365,63 @@ fn import_without_promotion_reads() {
     assert!(m.train_inputs(&b).unwrap().is_empty());
     sporo_conformance::train(&m, &[]);
     assert_eq!(b.reads.get(), 0);
+}
+
+/// AC-M1-29, D-79. A failed vault write leaves no row or owner. A repeat restores missing rows under their
+/// original bytes, with or without the optional split, and counts them as present.
+#[test]
+fn vault_import_rollback_and_repair() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut vault = ImportVault {
+        fail: true,
+        ..Default::default()
+    };
+    let rows = import_rows(Split::Promotion);
+    assert!(m.import_promotion(&mut vault, &rows).is_err());
+    assert!(vault.rows.is_empty() && m.keys().unwrap().is_empty());
+    vault.fail = false;
+    assert_eq!(m.import_promotion(&mut vault, &rows).unwrap(), 2);
+    let saved = vault.rows.clone();
+    let mut marked = inputs::InputBatch::new(Split::Promotion);
+    for (i, id) in ["a", "b"].into_iter().enumerate() {
+        let mut row = sporo_core::wire::decode(&import_bytes(i, id)).unwrap();
+        row["split"] = "promotion".into();
+        marked
+            .add(inputs::InputRow::new(i + 1, &sporo_core::wire::canonical(&row).unwrap()).unwrap())
+            .unwrap();
+    }
+    for batch in [&rows, &marked] {
+        vault.rows.pop_first();
+        assert_eq!(m.import_promotion(&mut vault, batch).unwrap(), 0);
+        assert_eq!(vault.rows, saved);
+    }
+}
+
+/// AC-M1-13, AC-M1-19, D-79. Collection drops an old shared copy of a promotion row and keeps its fact.
+#[test]
+fn collection_sweeps_shared_promotion_copies() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let mut vault = ImportVault::default();
+    m.import_promotion(&mut vault, &import_rows(Split::Promotion))
+        .unwrap();
+    m.import_inputs(&mut b, &{
+        let mut train = inputs::InputBatch::new(Split::Train);
+        train
+            .add(inputs::InputRow::new(1, &import_bytes(7, "train")).unwrap())
+            .unwrap();
+        train
+    })
+    .unwrap();
+    let keys = m.keys().unwrap();
+    let old = import_bytes(0, "a");
+    let copy = b.put(&old).unwrap();
+    m.collect(&mut b, 0, 5).unwrap();
+    assert_eq!(b.get(copy).unwrap(), old);
+    m.collect(&mut b, 5, 5).unwrap();
+    assert_eq!(b.get(copy), Err(Error::Missing));
+    assert_eq!(m.keys().unwrap(), keys);
+    assert_eq!(m.train_inputs(&b).unwrap(), [import_bytes(7, "train")]);
 }
 
 /// AC-M1-29. A failed second write rolls back ownership and removes only this batch's new blobs.
@@ -1338,7 +1446,7 @@ fn import_interrupted_write() {
         assert_eq!(b.list().unwrap(), before);
         b.fail_on = None;
         assert_eq!(
-            m.import_inputs(&mut b, &import_rows(Split::Promotion))
+            m.import_promotion(&mut ImportVault::default(), &import_rows(Split::Promotion))
                 .unwrap(),
             2
         );
@@ -1384,7 +1492,7 @@ fn input_fact(h: Sha256, origin: &str) -> Fact {
         origin: origin.into(),
         day: String::new(),
         niche: String::new(),
-        split: Split::Promotion,
+        split: Split::Train,
     }
 }
 
@@ -1460,7 +1568,7 @@ fn imported_row_owns_its_units() {
         rows
     };
     assert_eq!(
-        m.import_inputs(&mut b, &batch(1, Split::Promotion))
+        m.import_promotion(&mut ImportVault::default(), &batch(1, Split::Promotion))
             .unwrap(),
         1
     );
@@ -1614,4 +1722,41 @@ fn packed_case_grace_period() {
     m.collect(&mut b, 20, 10).unwrap();
     assert!(!find(&m, &b));
     assert_eq!(b.get(case), Err(Error::Missing));
+}
+
+/// AC-M1-15, AC-M1-36, D-79. Claims are added to an existing layout 2 store and never change.
+#[test]
+fn claim_tables_are_additive_and_immutable() {
+    let m = Sqlite::memory().unwrap();
+    let tables = [
+        ("promotion_claims", 5, "test_key"),
+        ("promotion_claimed_inputs", 2, "test_key"),
+        ("promotion_claimed_units", 2, "test_key"),
+        ("promotion_results", 2, "test_key"),
+        ("promotion_rows", 3, "set_hash"),
+    ];
+    for (table, ..) in tables {
+        m.0.execute_batch(&format!("DROP TABLE {table}")).unwrap();
+    }
+    let m = Sqlite::connect(m.0).unwrap();
+    assert_eq!(m.layout(), Ok(Layout::V2));
+    for (table, columns, column) in tables {
+        let values = vec!["'a'"; columns].join(",");
+        let insert = format!("INTO {table} VALUES({values})");
+        m.0.execute_batch(&format!("INSERT {insert}")).unwrap();
+        for change in [
+            format!("REPLACE {insert}"),
+            format!("UPDATE {table} SET {column}='b'"),
+            format!("DELETE FROM {table}"),
+        ] {
+            let e = m.0.execute_batch(&change).unwrap_err().to_string();
+            assert!(e.contains("immutable fact"), "{change}: {e}");
+        }
+    }
+    // Opening the same store again changes nothing.
+    let m = Sqlite::connect(m.0).unwrap();
+    let kept: i64 =
+        m.0.query_row("SELECT count(*) FROM promotion_claims", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(kept, 1);
 }

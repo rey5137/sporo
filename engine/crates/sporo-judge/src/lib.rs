@@ -125,18 +125,42 @@ impl<'a> Baseline<'a> {
     }
 }
 
+/// A side's units in row order, or the reason an owner check refused it.
+pub type Played = Result<Vec<Unit>, String>;
+
+/// Run the owner checks before any simulation, in train and in promotion (D-72).
+pub fn play<M: MeasureSet>(
+    plan: &Plan,
+    document: &Value,
+    port: &mut M,
+    simulate: impl FnOnce(&mut M) -> Result<Vec<Unit>, M::Error>,
+) -> Result<Played, M::Error> {
+    for (name, params) in plan.checks() {
+        if let Some(reason) = port.check(name, &params, document)? {
+            return Ok(Err(format!("{name}: {reason}")));
+        }
+    }
+    simulate(port).map(Ok)
+}
+
 fn evaluate<M: MeasureSet>(
     plan: &Plan,
     document: &Value,
     port: &mut M,
     simulate: impl FnOnce(&mut M) -> Result<Vec<Unit>, M::Error>,
 ) -> Result<Raw, Error<M::Error>> {
-    for (name, params) in plan.checks() {
-        if let Some(reason) = port.check(name, &params, document).map_err(Error::Infra)? {
-            return Err(Error::Gate(format!("{name}: {reason}")));
-        }
-    }
-    let rows = simulate(port).map_err(Error::Infra)?;
+    let rows = play(plan, document, port, simulate)
+        .map_err(Error::Infra)?
+        .map_err(Error::Gate)?;
+    measure(plan, document, port, &rows)
+}
+
+fn measure<M: MeasureSet>(
+    plan: &Plan,
+    document: &Value,
+    port: &mut M,
+    rows: &[Unit],
+) -> Result<Raw, Error<M::Error>> {
     let (tag, niches) = plan.niches();
     let mut selections = BTreeMap::new();
     selections.insert(None, (0..rows.len()).collect::<Vec<_>>());

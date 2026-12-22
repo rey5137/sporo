@@ -51,6 +51,20 @@ pub trait BlobStore {
     fn remove(&mut self, key: Sha256) -> Result<()>;
 }
 
+/// Import may only add rows to the vault (INV-2, D-79). Nothing here returns a stored byte.
+pub trait VaultWriter {
+    /// Return one durable digest per row in order. A missing or damaged file is written again.
+    fn put_batch(&mut self, rows: &[&[u8]]) -> Result<Vec<Sha256>>;
+    /// Remove the files created by the last batch, after its transaction failed.
+    fn rollback(&mut self);
+}
+
+/// Collection names each expired row itself and never lists the vault (D-79).
+pub trait VaultSweep {
+    /// Removing a missing file succeeds.
+    fn remove(&mut self, row: Sha256) -> Result<()>;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum Kind {
@@ -285,9 +299,19 @@ pub fn references(fact: &Fact) -> (Vec<Sha256>, Vec<Key>) {
 }
 
 impl Fact {
-    /// D-70. Only the ownership transaction can publish an imported row.
-    pub fn is_import(&self) -> bool {
-        matches!(self, Self::Input { origin, .. } if origin == "import")
+    /// D-70, D-79. Only the ownership transaction can publish an imported row or any promotion row.
+    pub fn import_only(&self) -> bool {
+        self.promotion() || matches!(self, Self::Input { origin, .. } if origin == "import")
+    }
+
+    fn promotion(&self) -> bool {
+        matches!(
+            self,
+            Self::Input {
+                split: Split::Promotion,
+                ..
+            }
+        )
     }
 
     pub fn key(&self) -> Key {
@@ -333,8 +357,11 @@ pub struct Row {
     pub expires_at: Option<i64>,
 }
 impl Row {
+    /// Files this row needs in the shared blob store. A promotion row lives in the vault (D-79).
     fn blobs(&self) -> impl Iterator<Item = Sha256> {
-        std::iter::once(self.blob).chain(references(&self.fact).0)
+        std::iter::once(self.blob)
+            .chain(references(&self.fact).0)
+            .filter(|_| !self.fact.promotion())
     }
 
     pub fn root(&self) -> bool {
@@ -451,7 +478,7 @@ pub trait MetaStore {
         expiry: Option<i64>,
         now: i64,
     ) -> Result<Key> {
-        if fact.is_import() {
+        if fact.import_only() {
             return Err(Error::Corrupt);
         }
         let blob = b.put(data)?;

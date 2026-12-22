@@ -9,6 +9,7 @@ use std::{
     path::Path,
 };
 mod batches;
+pub mod claims;
 mod facts;
 pub mod inputs;
 pub mod promotion;
@@ -99,6 +100,8 @@ impl Sqlite {
             }
         }
         version(&tx)?;
+        tx.execute_batch(include_str!("promotion_claims.sql"))
+            .map_err(db)?;
         tx.commit().map_err(db)?;
         Ok(Self(c))
     }
@@ -311,7 +314,7 @@ impl Sqlite {
             }
         }
         if let Fact::Season { run_id, .. } = fact
-            && abandoned(tx, *run_id)?
+            && (abandoned(tx, *run_id)? || claims::closed(tx, &run_id.to_string())?)
         {
             return Err(Error::InvalidTransition);
         }
@@ -411,7 +414,7 @@ impl MetaStore for Sqlite {
         if rows.is_empty() {
             return Ok(());
         }
-        if rows.iter().any(|(fact, _)| fact.is_import()) {
+        if rows.iter().any(|(fact, _)| fact.import_only()) {
             return Err(Error::Corrupt);
         }
         let mut data = Vec::with_capacity(rows.len() + shared.len());
@@ -462,7 +465,7 @@ impl MetaStore for Sqlite {
         expiry: Option<i64>,
         now: i64,
     ) -> Result<()> {
-        if fact.is_import() {
+        if fact.import_only() {
             return Err(Error::Corrupt);
         }
         let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
@@ -593,10 +596,12 @@ impl MetaStore for Sqlite {
                     )
                     .map_err(db)?;
                 if now >= since && now.abs_diff(since) >= grace {
-                    // A shared dependency may be swept before the primary blob.
+                    // A shared dependency may be swept before the primary blob. A promotion row
+                    // lives in the vault, so an old shared copy goes without its fact (D-79).
                     tx.execute(
                         "UPDATE facts SET collected=1 WHERE id IN
-                        (SELECT fact FROM blob_references WHERE hash=?)",
+                        (SELECT fact FROM blob_references WHERE hash=?)
+                        AND id NOT IN (SELECT fact FROM inputs WHERE split='promotion')",
                         [&key],
                     )
                     .map_err(db)?;
@@ -612,7 +617,8 @@ impl MetaStore for Sqlite {
                     let restored: bool = guard
                         .query_row(
                             "SELECT EXISTS(SELECT 1 FROM blob_references JOIN facts ON id=fact
-                             WHERE hash=? AND collected=0)",
+                             WHERE hash=? AND collected=0
+                             AND fact NOT IN (SELECT fact FROM inputs WHERE split='promotion'))",
                             [&key],
                             |r| r.get(0),
                         )
@@ -669,6 +675,9 @@ impl Sqlite {
     /// D-75. Use the same writer lock as planning, advancing and publishing.
     pub fn abandon(&mut self, run: Sha256) -> Result<()> {
         let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        if claims::closed(&tx, &run.to_string())? {
+            return Err(Error::InvalidTransition);
+        }
         let seasons = tx
             .prepare(
                 "SELECT s.season_id,p.stage FROM seasons s JOIN season_progress p USING(fact)
@@ -782,6 +791,19 @@ impl Progress for Sqlite {
             return Err(Error::InvalidTransition);
         }
         let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        let run: Option<String> = tx
+            .query_row(
+                "SELECT run_id FROM seasons WHERE season_id=?",
+                [season.to_string()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db)?;
+        if let Some(run) = run
+            && claims::closed(&tx, &run)?
+        {
+            return Err(Error::InvalidTransition);
+        }
         let changed = tx
             .execute(
                 "UPDATE season_progress SET stage=? WHERE stage=?

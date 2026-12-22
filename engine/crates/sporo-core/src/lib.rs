@@ -8,6 +8,7 @@ pub mod json;
 pub mod measure;
 pub mod plan;
 pub mod pool;
+pub mod promotion;
 pub mod rank;
 pub mod season;
 pub mod store;

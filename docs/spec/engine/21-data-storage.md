@@ -74,6 +74,8 @@ Retain each divergence record blob as long as its season is retained (D-75).
 Runs, units and scores reach result batches. Saving units or a score again adds its current sources (D-77).
 Retain their case blobs too. Remove only the collected batch's index entries in the collection transaction. A case
 key is missing only after its last batch goes away.
+Promotion rows are vault files. Sweep them there after their end date and the grace period. A shared copy from an
+older store is an orphan. Never sweep a test output (D-79).
 
 **R-STO-05** `MVP1` **Real data has an end date.** Real inputs, calls and pains carry a finite `expires_at`.
 Replay works until that date. Imported and simulator inputs also require `expires_at` but use `i64::MAX` for no end
@@ -93,5 +95,6 @@ input set. The run set determines the ordered keys for baseline and child (D-77)
 re-scores without re-running a body (D-21).
 
 **R-STO-08** `MVP1` **Every promotion test is counted.** A `promotion_tests` row records each test run against a
-promotion set: candidate, set hash, test settings and verdict. Promotion outputs live in a vault area of the blob store
-that only the judge process can open (D-23, R-SEC-04).
+promotion set: candidate, set hash, test settings and verdict. Promotion rows and outputs live in `.sporo/vault/`,
+which only the judge process can read (D-23, R-SEC-04). Before the test a claim stores its key and frozen inputs, spends
+the set and closes the run to seasons, stages and abandonment. Only the same key may finish or repeat it (D-79).

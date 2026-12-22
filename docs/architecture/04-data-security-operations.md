@@ -33,7 +33,7 @@ start again; everything the owner commits is outside it.
    .sporo/                   engine state                      (ignored by git)
      meta.sqlite             metadata + decisions log
      blobs/ab/cd...          blob store, named by SHA-256
-     vault/                  promotion inputs and outputs      (judge only)
+     vault/                  promotion rows, matrices, records (written by import and judge, read by judge only)
      cache/                  compiled code per machine type    (R-SCL-06; safe to delete; never shared, R-SEC-03)
      layout                  the store layout version
 ```
@@ -102,7 +102,7 @@ process, what it can reach, what it holds.
 |---|---|---|---|---|---|---|
 | CLI / scheduler | trusted engine code, organs | none | read, write (the only writer) | read, write; no vault | store encryption key | MVP 1 |
 | Worker | trusted host + **untrusted** body, and the simulator | none | none, results go to the driver (R-SEC-02) | loaded inputs only in MVP 1, read-only job handles in stage 2 | none; empty environment | MVP 1 thread, stage 2 process |
-| Judge private runner | trusted host + untrusted body, on promotion data | none | read-only | read; **the only vault access** | `PromotionCap`, vault key | MVP 1 code path, MVP 2 process |
+| Judge private runner | trusted host + the simulator, on promotion data | none | read; writes only claims and verdicts | read; **the only vault reader** | `PromotionCap`, from MVP 2 the vault key | MVP 1 process |
 | Build worker host | trusted | none | none | writes build outputs through the scheduler | none | MVP 2 |
 | Build sandbox (microVM) | **untrusted** source, pinned toolchain | none | none | a read-only root, one output file | none; empty environment (R-SEC-01, R-SEC-07) | MVP 2 |
 | Proposer | trusted | the AI provider only | its own tables through the scheduler, or a narrow role | writes answers | **the AI key** | MVP 2 |
@@ -110,20 +110,22 @@ process, what it can reach, what it holds.
 | Runtime (in the owner's app) | trusted runtime + an **approved** fossil | the app's own; one channel to the engine | none | the fossil folder, read-only | the owner's **public** key only | Later |
 | Owner's device | the owner's CLI | — | — | — | **the owner's signing key**; a recovery key offline | Later |
 
-At stage 1 the first three rows are one process. The boundaries still exist as crates and types (L-5 to L-9), so the
-move to stage 2 adds walls without changing logic. This is the honest reading of MVP 1's safety: the run sandbox is
-a wall from day one; the promotion wall and the worker wall are compile-time walls until they become processes.
+At stage 1 the first two rows are one process and the judge runner is another (D-59). The boundaries still exist as
+crates and types (L-5 to L-9), so the move to stage 2 adds walls without changing logic. This is the honest reading of
+MVP 1's safety: the run sandbox is a wall from day one. The promotion wall is a compile-time wall and a process that
+shares the user's file access. The worker wall is a compile-time wall until it becomes a process.
 
 ### 9.2 The promotion wall, three layers deep
 
 INV-2 is the wall most likely to leak quietly, so it gets three independent layers:
 
 1. **Types.** Reading a promotion blob needs a `PromotionCap` value. Only `sporo-judge-runner` can construct one
-   (L-9). The search's code cannot name the function that opens the vault. This is the engine's form of AC-M0-05.
-2. **Process and key.** From MVP 2 the runner is its own process; the vault is encrypted with a key only it holds.
-   Promotion outputs are written inside the vault and never to the shared blob store (R-SEC-04).
-3. **Protocol.** The only message out is the verdict: booleans and totals (§5.3). The message type has no field for
-   bytes or free text. Errors leave as a category and a count (R-ARC-07).
+   (L-9). The search's code cannot open the vault without one. This is the engine's form of AC-M0-05. Import holds a
+   write-only handle, and the shared blob folder refuses the vault's path.
+2. **Process and key.** The runner is its own process (D-59, D-79). From MVP 2 the vault is encrypted with a key only it
+   holds. Promotion rows and outputs are written inside the vault and never to the shared blob store (R-SEC-04).
+3. **Protocol.** The only message out is the verdict with its totals and hashes (§5.3). The message type has no field
+   for bytes or free text. Errors leave as a category (R-ARC-07). Their details stay in the vault.
 
 Around them: input rows carry their split from the moment they are saved (R-STO-06); the proposer builds prompts from
 train-side data only; a test runs a whole search with the vault removed (FF-5); and a canary value planted in the
