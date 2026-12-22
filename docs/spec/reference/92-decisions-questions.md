@@ -511,6 +511,8 @@ Use D-62 framing for these version 1 tuples, in the field order shown.
 | `sporo/precheck/v1` | project seed (`u64`) |
 | `sporo/case-rng/v1` | case seed (`u64`) |
 | `sporo/bootstrap/v1` | project seed (`u64`), promotion set (hash), test settings (hash) |
+| `sporo/sandbox/v1` | runtime and exact version (names), fuel counting, NaN canonicalization, relaxed SIMD, copy-on-write memory initialization, epoch interruption (each 0 or 1 as `u64`), fuel limit, fixed memory limit in 64 KiB pages and aggregate table element limit (each `u64`) |
+| `sporo/run/v1` | body, input, senses and sandbox settings (hashes), runtime version (name) |
 
 Sort genes by UTF-8 name bytes and reject duplicate names. The payload holds the two's-complement bits of an `i64`
 or the exact IEEE-754 bits of a finite `f64`, including the sign of zero.

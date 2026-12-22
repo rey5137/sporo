@@ -61,6 +61,72 @@ identities!(
     BundleHash,
 );
 
+/// R-DET-07. The v1 switches are fixed, shared by the tuple and the engine.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SandboxSettings {
+    pub fuel: u64,
+    pub memory_pages: u32,
+    pub max_table_elements: u32,
+}
+
+impl SandboxSettings {
+    pub const RUNTIME: &str = "wasmtime";
+    pub const VERSION: &str = "52.0.0";
+    pub const COUNT_FUEL: bool = true;
+    pub const CANONICAL_NANS: bool = true;
+    pub const RELAXED_SIMD: bool = false;
+    pub const MEMORY_COW: bool = false;
+    pub const EPOCH_INTERRUPTION: bool = true;
+
+    pub const fn new(fuel: u64, memory_pages: u32) -> Self {
+        Self {
+            fuel,
+            memory_pages,
+            max_table_elements: 10_000,
+        }
+    }
+
+    pub fn hash(self) -> SettingsHash {
+        use Field::{Name, U64};
+        SettingsHash(
+            hash_tuple(
+                "sporo/sandbox/v1",
+                &[
+                    Name(Self::RUNTIME),
+                    Name(Self::VERSION),
+                    U64(Self::COUNT_FUEL.into()),
+                    U64(Self::CANONICAL_NANS.into()),
+                    U64(Self::RELAXED_SIMD.into()),
+                    U64(Self::MEMORY_COW.into()),
+                    U64(Self::EPOCH_INTERRUPTION.into()),
+                    U64(self.fuel),
+                    U64(self.memory_pages.into()),
+                    U64(self.max_table_elements.into()),
+                ],
+            )
+            .expect("fixed sandbox tuple"),
+        )
+    }
+
+    /// R-STO-02. Machine-specific compilation settings stay out of run identity.
+    pub fn run_key(self, body: BodyHash, input: InputHash, senses: SensesHash) -> RunKey {
+        use Field::{Hash, Name};
+        RunKey(
+            hash_tuple(
+                "sporo/run/v1",
+                &[
+                    Hash(body.0),
+                    Hash(input.0),
+                    Hash(senses.0),
+                    Hash(self.hash().0),
+                    Name(Self::VERSION),
+                ],
+            )
+            .expect("fixed run tuple"),
+        )
+    }
+}
+
 impl ResultKey {
     /// R-STO-07. The simulator and the store must agree on the tuple framing.
     pub fn derive(output: Sha256, case: Sha256, simulator: SimId, settings: SettingsHash) -> Self {

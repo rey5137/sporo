@@ -8,6 +8,7 @@ members = [
     "crates/sporo-plan",
     "crates/sporo",
     "crates/sporo-habitat",
+    "crates/sporo-sandbox",
 ]
 resolver = "3"
 
@@ -20,3 +21,6 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = "deny"
+
+[workspace.dependencies]
+wasmtime = { version = "=52.0.0", default-features = false, features = ["cranelift", "runtime", "std"] }

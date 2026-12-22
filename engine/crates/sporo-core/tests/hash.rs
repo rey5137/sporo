@@ -52,3 +52,47 @@ fn tuple_checks_ascii_tag_and_utf8_byte_length() {
         Err(TupleError::NameTooLong)
     );
 }
+
+/// AC-M1-08. D-63 vectors use independent big-endian encodings.
+#[test]
+fn ac_m1_08_sandbox_and_run_vectors() {
+    use sporo_core::hash::{BodyHash, InputHash, SandboxSettings, SensesHash};
+
+    let v: serde_json::Value = serde_json::from_str(include_str!("vectors/sandbox.json")).unwrap();
+    let digest = |key: &str| Sha256::digest(v[key].as_str().unwrap().as_bytes());
+    let settings = SandboxSettings {
+        fuel: v["fuel"].as_u64().unwrap(),
+        memory_pages: v["memory_pages"].as_u64().unwrap().try_into().unwrap(),
+        max_table_elements: v["max_table_elements"]
+            .as_u64()
+            .unwrap()
+            .try_into()
+            .unwrap(),
+    };
+    let key = |s: SandboxSettings| {
+        s.run_key(
+            BodyHash(digest("body")),
+            InputHash(digest("input")),
+            SensesHash(digest("senses")),
+        )
+    };
+    assert_eq!(settings.hash().0.to_string(), v["settings_hash"]);
+    assert_eq!(key(settings).0.to_string(), v["run_key"]);
+    for changed in [
+        SandboxSettings {
+            max_table_elements: settings.max_table_elements + 1,
+            ..settings
+        },
+        SandboxSettings {
+            fuel: settings.fuel + 1,
+            ..settings
+        },
+        SandboxSettings {
+            memory_pages: settings.memory_pages + 1,
+            ..settings
+        },
+    ] {
+        assert_ne!(changed.hash(), settings.hash());
+        assert_ne!(key(changed), key(settings));
+    }
+}

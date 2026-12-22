@@ -1,0 +1,10 @@
+{
+  "fuel": 123456789,
+  "memory_pages": 256,
+  "max_table_elements": 10000,
+  "body": "body",
+  "input": "input",
+  "senses": "senses",
+  "settings_hash": "e582c7fc529d4df17d00dc79ff788b8a92e12c490b1dac86c5ba506ac705ae5e",
+  "run_key": "442bbf7505a1b25d27ed9b9a6e268621e0ca9d8f674890102cdc908f478eca07"
+}

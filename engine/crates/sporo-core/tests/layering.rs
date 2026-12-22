@@ -167,6 +167,31 @@ fn core_has_only_pure_external_dependencies() {
         "L-3: prohibited dependency sporo-core"
     );
 }
+// Cargo metadata merges Cranelift's hashbrown features into the optional
+// toml -> indexmap path. Verify the actual reverse edges before excluding it.
+fn sandbox_foldhash(tree: &str) -> bool {
+    let names: BTreeSet<_> = tree
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    ["foldhash", "hashbrown", "wasmtime", "sporo-sandbox"]
+        .iter()
+        .all(|name| names.contains(name))
+        && !names.contains("sporo-plan")
+        && !names.contains("toml")
+}
+
+/// AC-M1-09, L-3. The runtime must not add a dependency to the plan.
+#[test]
+fn ac_m1_09_foldhash_must_stay_out_of_plan() {
+    let runtime = "foldhash v0.2.0\nhashbrown v0.17.1\nwasmtime v52.0.0\nsporo-sandbox v0.1.0";
+    assert!(sandbox_foldhash(runtime));
+    assert!(!sandbox_foldhash(""));
+    for package in ["toml", "sporo-plan"] {
+        assert!(!sandbox_foldhash(&format!("{runtime}\n{package} v0.1.0")));
+    }
+}
+
 fn check_plan(metadata: &Value) -> Result<(), String> {
     let packages = metadata["packages"].as_array().unwrap();
     let workspace = metadata["workspace_members"].as_array().unwrap();
@@ -215,6 +240,30 @@ fn check_plan(metadata: &Value) -> Result<(), String> {
                 "equivalent",
                 "hashbrown",
             ];
+            if name == "foldhash" && pkg["source"] == REGISTRY {
+                let result = Command::new(env!("CARGO"))
+                    .args([
+                        "tree",
+                        "--offline",
+                        "--locked",
+                        "--workspace",
+                        "--target",
+                        "all",
+                        "--prefix",
+                        "none",
+                        "--invert",
+                        "foldhash",
+                    ])
+                    .current_dir(crate_dir())
+                    .output()
+                    .unwrap();
+                if result.status.success()
+                    && sandbox_foldhash(&String::from_utf8_lossy(&result.stdout))
+                {
+                    stack.push(target);
+                    continue;
+                }
+            }
             if pkg["source"] != REGISTRY
                 || !(pure.contains(&name)
                     || TRANSITIVE.contains(&name)
