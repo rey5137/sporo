@@ -3,7 +3,7 @@
 //! The caller reads the header first and gets the size of the whole file, so no declared size is
 //! allocated before the limits have been checked. No name in a bundle is ever used as a path.
 use crate::{
-    fossil::{Error, FORMAT, Role},
+    fossil::{Error, FORMAT, FOSSIL_LIMIT, Role},
     hash::Sha256,
     store::reference,
     wire::{canonical, decode, json},
@@ -89,6 +89,9 @@ impl Header {
         }
         if entries.len() != files.len() {
             return frame(format!("more than {} files", files.len()));
+        }
+        if files[0].0 > FOSSIL_LIMIT as u64 {
+            return frame(format!("the fossil is over {FOSSIL_LIMIT} bytes"));
         }
         let total = total(line.len(), files.iter().map(|f| f.0))?;
         if header(&files) != line {

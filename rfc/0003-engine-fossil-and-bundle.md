@@ -232,6 +232,7 @@ The first line is RFC 8785 JSON. The files follow with nothing between them: the
 order of `[blobs]`, all present even if two are equal. The reader checks `kind` and `format` first, then refuses a
 wrong size, hash, order or role, missing bytes and trailing bytes. It never uses a name from the file as a path. It
 refuses a header above 64 KiB or a total above 256 MiB before allocating. Same fossil, same bundle bytes.
+A fossil file, alone or in a bundle, is at most 4 MiB (D-81, amended 2026-12-22).
 
 ### 4. Creating a fossil
 

@@ -6,7 +6,7 @@ use sporo_conformance::Memory;
 use sporo_core::{
     bundle::{self, HEADER_LIMIT, Header, TOTAL_LIMIT},
     decimal::Seed,
-    fossil::{Error, Fossil, Kind as Birth, Role},
+    fossil::{Error, FOSSIL_LIMIT, Fossil, Kind as Birth, Role},
     hash::*,
     store::{BlobStore, Kind, MetaStore, Status},
     wire::{canonical, decode, json},
@@ -852,6 +852,39 @@ fn fossil_keeps_history() {
     let fossil = prepared.seal(&tested(&prepared.draft), LIMITS).unwrap();
     search.drive_after(collect, |_, _| ());
     assert!(matches!(search.check(&fossil), Err(Fault::Missing(_))));
+}
+
+/// AC-M1-20. An oversized fossil is refused before it is parsed, alone or in a bundle (D-81).
+#[test]
+fn fossil_size_limit() {
+    let dir = Empty::new("size");
+    // Line feeds are valid TOML, so without the limit the message is about the missing table.
+    let over = format!("over {FOSSIL_LIMIT} bytes");
+    let refused = |n: usize| dir.refused(&vec![b'\n'; n]);
+    assert!(refused(FOSSIL_LIMIT + 1).contains(&over));
+    assert!(!refused(FOSSIL_LIMIT).contains(&over));
+    let (_, blobs) = golden();
+    let framed = |n: usize| {
+        let file = bundle::write(&vec![b'\n'; n], &blobs).unwrap();
+        Header::read(&file[..HEADER_LIMIT])
+    };
+    let e = framed(FOSSIL_LIMIT + 1).unwrap_err().to_string();
+    assert!(e.contains(&over), "{e}");
+    assert!(framed(FOSSIL_LIMIT).is_ok());
+}
+
+/// AC-M1-37. A draft that would grow too large is refused while the promotion set is unspent.
+#[test]
+fn oversized_draft_stops_before_the_test() {
+    let (fossil, blobs) = golden();
+    let parts: Vec<_> = blobs.iter().map(Vec::as_slice).collect();
+    let check = |d| check(&d, None, Source::Bundle(&parts), LIMITS, load);
+    check(fossil.draft.clone()).unwrap();
+    let mut large = fossil.draft;
+    let path = "x".repeat(FOSSIL_LIMIT - fossil.promotion.units as usize - FOSSIL.len());
+    large.changes.insert(path, (0, 1));
+    let e = check(large).unwrap_err();
+    assert!(matches!(&e, Fault::Limit(e) if e.contains("over")), "{e}");
 }
 
 /// R-M1-05. A missing part stops the fossil before the promotion test can start.

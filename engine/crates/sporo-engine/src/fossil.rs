@@ -7,8 +7,9 @@ use jobs::{gate, rejudge, rejudge_baseline, run_set};
 use sporo_core::{
     decimal::Seed as Decimal,
     fossil::{
-        Birth as Record, BlobHashes, Direction, Draft, Fossil, Guarantee, Head, Judge, Line,
-        Promotion, Role, Runtime, Sandbox, Scope, Score, Simulator as Owner, Train, printable,
+        Birth as Record, BlobHashes, Direction, Draft, FOSSIL_LIMIT, Fossil, Guarantee, Head,
+        Judge, Line, Promotion, Role, Runtime, Sandbox, Scope, Score, Simulator as Owner, Train,
+        printable,
     },
     plan,
     promotion::Tested,
@@ -95,6 +96,12 @@ impl Source<'_> {
 /// The hashes the file alone determines, and its limits.
 fn check_ids(d: &Draft, promotion: Option<&Promotion>, limits: SandboxSettings) -> Checked<()> {
     let invalid = |e: TupleError| Fault::Differs(format!("a name is not hashable: {e:?}"));
+    // A draft that is too large must stop before the test. A complete fossil has been read already.
+    if promotion.is_none() && !Fossil::fits(d, sporo_judge::TEST) {
+        return Err(Fault::Limit(format!(
+            "the fossil is over {FOSSIL_LIMIT} bytes"
+        )));
+    }
     if d.judge.version != sporo_judge::VERSION {
         return Err(Fault::Limit(format!(
             "judge version {}, this engine has {}",

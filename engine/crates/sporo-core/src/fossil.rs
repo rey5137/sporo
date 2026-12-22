@@ -15,6 +15,10 @@ use serde::{Deserialize, Deserializer, de};
 use std::{collections::BTreeMap, fmt};
 
 pub const FORMAT: i64 = 1;
+/// The most bytes of a fossil file, checked before it is parsed (D-81).
+pub const FOSSIL_LIMIT: usize = 4 * 1024 * 1024;
+/// More than the id line and `[promotion]` can take.
+const SEAL_ROOM: usize = 2048;
 
 /// Why the bytes are no fossil or bundle this version reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -426,6 +430,20 @@ impl Fossil {
         (tested.verdict == Verdict::Pass && finite).then_some(Self { draft, promotion })
     }
 
+    /// Whether the draft still fits [`FOSSIL_LIMIT`] with any promotion added.
+    pub fn fits(draft: &Draft, rule: TestRule) -> bool {
+        let empty = Tested {
+            verdict: Verdict::Pass,
+            lower: 0.0,
+            whole: 0.0,
+            units: 0,
+            set: InputSetHash(Sha256([0; 32])),
+            key: TestKey(Sha256([0; 32])),
+        };
+        Self::seal(draft.clone(), &empty, rule)
+            .is_some_and(|f| f.spell(None).len() + SEAL_ROOM <= FOSSIL_LIMIT)
+    }
+
     /// The id covers every byte except its own line.
     pub fn id(&self) -> Sha256 {
         hash_tuple(
@@ -556,6 +574,9 @@ impl Fossil {
     }
 
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() > FOSSIL_LIMIT {
+            return Err(Error::Unknown(format!("over {FOSSIL_LIMIT} bytes")));
+        }
         let text = std::str::from_utf8(bytes).map_err(|_| Error::Unknown("no UTF-8".into()))?;
         let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
             Error::Unknown(format!("invalid TOML, {}", e.message()))

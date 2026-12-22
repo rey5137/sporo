@@ -1,7 +1,7 @@
 //! Write a passed run's fossil, and check or export one (R-M1-05, R-M1-07, D-80 to D-82).
 use sporo_core::{
-    bundle::{self, HEADER_LIMIT, Header, TOTAL_LIMIT},
-    fossil::{Draft, Error, Fossil, Role, printable},
+    bundle::{self, HEADER_LIMIT, Header},
+    fossil::{Draft, Error, FOSSIL_LIMIT, Fossil, Role, printable},
     promotion::Tested,
 };
 use sporo_engine::{
@@ -229,12 +229,9 @@ fn read(file: &Path) -> io::Result<Result<Contents, Error>> {
         Some(Err(e)) => return Ok(Err(e)),
     };
     // One byte more shows that something follows.
-    let limit = header.as_ref().map_or(TOTAL_LIMIT, Header::total) + 1;
+    let limit = header.as_ref().map_or(FOSSIL_LIMIT as u64, Header::total) + 1;
     let rest = limit.saturating_sub(bytes.len() as u64);
     source.take(rest).read_to_end(&mut bytes)?;
-    if header.is_none() && bytes.len() as u64 > TOTAL_LIMIT {
-        return Ok(Err(Error::Unknown(format!("over {TOTAL_LIMIT} bytes"))));
-    }
     Ok(Ok((bytes, header)))
 }
 

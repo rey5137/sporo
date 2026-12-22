@@ -953,7 +953,8 @@ case id or unit id enters the file.
 A `.sporo-bundle` file is one canonical JSON header line, then the fossil and the blobs of `[blobs]` in fixed order
 with nothing between them. The blobs are the plan, baseline, genome, template manifest and component, the simulator
 and settings preimages of D-66, and the output. The header is at most 64 KiB and the total at most 256 MiB, both
-checked before allocating. The bundle leaves out train data, recorded measures and the owner's simulator files. So it
+checked before allocating. A fossil file, alone or in a bundle, is at most 4 MiB, checked before it is parsed and before
+the promotion test (amended 2026-12-22). The bundle leaves out train data, recorded measures and the owner's simulator files. So it
 proves the body, output and ids, while the measures and the promotion result are recorded, not proved. Git holds only
 the TOML file. A bundle is made on request.
 → R-IFC-09, R-M1-07, R-SEC-08, AC-M1-20.
