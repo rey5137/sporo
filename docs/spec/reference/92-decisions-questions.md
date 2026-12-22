@@ -974,6 +974,32 @@ the TOML file. A bundle is made on request.
    `sporo fossil export <fossil> <bundle>` runs the same check first. There is no import.
 → R-M1-05, R-M1-07, R-STO-03, R-STO-04, R-DET-14, INV-2, INV-4, AC-M1-20, AC-M1-37.
 
+**D-83 — Season replay.**
+
+1. **Input.** A replay takes the season id, read-only stores, the body template and the running engine's version. The
+   plan, baseline document and search fields come from the season's own rows. It has no simulator, measures, job queue
+   or way to write, and its template cannot grow a body. The template gives only its hash, its settings, and the first
+   genome with its bounds.
+2. **Refusals, in order.** Another engine version, from the season row alone. An unknown `format` or `derivation`.
+   Another template or sandbox hash. A run id or season id that the row does not give again. An abandoned or
+   unfinished season. A logged divergence, or a decision kind the engine does not know. `infra failed` and
+   `infra retry` are the history of retries and are ignored. A closed season of a run abandoned later replays.
+3. **Comparison.** Derive the children, scores and archives again, with the judge on the recorded measure calls.
+   Compare each row it derives with the stored one: the plan, the season, the children and their genomes, the scores
+   with the baseline's, the state after the season, its elites, and the next season. Rows are found by their derived
+   keys. The first difference refuses the replay and names its key. A replay does not look for extra rows. They cannot
+   change the winners, because the state after the season decides them.
+4. **Collected rows.** A row or blob that is missing, expired or damaged refuses the replay and is named. Nothing is
+   grown again. Three rows may be missing, in any season: the next season's, a child's candidate row, and its genome's
+   row if the candidate row is missing too. A candidate row keeps its genome's row, so collection never takes the second
+   alone. A fossil keeps only its own candidate (D-82 item 3), and the season's state and streams give both rows again.
+   A Current elite keeps its candidate, so that one is required. An elite row shares its blob with the state after its
+   season, so collection takes both or neither, and a missing elite row is refused. The body run and score of every
+   child are always required. Once no season is open, collection leaves them all only for a run with a fossil.
+5. **Result.** The state hash and the winners by niche and rank, each with its candidate id and its score in that
+   niche. There is no command yet.
+→ R-QA-06, R-DET-12, R-DET-14, R-STO-04, R-STO-05, R-M1-07, AC-M1-21.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

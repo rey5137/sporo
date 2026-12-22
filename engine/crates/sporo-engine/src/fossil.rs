@@ -63,7 +63,7 @@ pub enum Source<'a> {
     },
 }
 
-fn missing(name: impl fmt::Display, error: store::Error) -> Fault {
+pub(super) fn missing(name: impl fmt::Display, error: store::Error) -> Fault {
     Fault::Missing(match error {
         store::Error::Missing => format!("the store has no {name}"),
         store::Error::Corrupt => format!("the store has a damaged {name}"),
@@ -528,7 +528,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         let Fact::After { state, .. } = self.read(Key(Kind::After, last))?.fact else {
             return Err(store::Error::Corrupt.into());
         };
-        let archives = self.archives(r, state)?;
+        let archives = self.view().archives(r, state)?;
         let elite = archives
             .proposal()
             .ok_or_else(|| Error::Invalid("no surviving elite".into()))?;
@@ -643,7 +643,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
                 component,
                 s.sim.0,
                 s.settings.0,
-                self.grown(r, genome.hash())?.blob,
+                self.view().grown(r, genome.hash())?.blob,
             ]),
         };
         let proven = Proven {
@@ -663,28 +663,11 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         for n in 0..r.plan.seasons() as u32 {
             let season = season_id(r.id, n);
             links.extend([Key(Kind::Season, season), Key(Kind::After, season)]);
-            for child in self.children(r, n, &self.frozen(r, n)?)? {
-                links.extend(self.judged(r, child.genome.hash())?);
+            for child in r.children(n, &self.view().frozen(r, n)?)? {
+                links.extend(self.view().judged(r, child.genome.hash())?);
             }
         }
         Ok(links.into_iter().collect())
-    }
-
-    fn frozen(&self, r: &Run, n: u32) -> Result<sporo_organs::niches::Niches> {
-        match self.read(Key(Kind::Season, season_id(r.id, n)))?.fact {
-            Fact::Season {
-                organ_state_hash, ..
-            } => self.archives(r, organ_state_hash),
-            _ => Err(store::Error::Corrupt.into()),
-        }
-    }
-
-    /// The state after a season, bred and judged again from the store alone (R-DET-14).
-    pub fn replay_season(&self, r: &Run, n: u32) -> Result<StateHash> {
-        let frozen = self.frozen(r, n)?;
-        let children = self.children(r, n, &frozen)?;
-        let scores = self.replay(r, &children)?;
-        Ok(updated(&frozen, &children, &scores)?.blob()?.0)
     }
 
     /// Insert the row of a fossil whose file is a blob already. A repeat never moves its status back.

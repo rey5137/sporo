@@ -40,7 +40,7 @@ use sporo_core::{
 };
 use sporo_judge::Survivor;
 use sporo_organs::{
-    niches::Niches,
+    niches::{Elite, Niches},
     population::{self, Birth, Child},
 };
 use std::collections::BTreeMap;
@@ -49,7 +49,10 @@ mod checks;
 pub mod fossil;
 mod jobs;
 mod measures;
+pub mod replay;
+mod view;
 pub use jobs::{Work, plan};
+use view::{Basis, View};
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -68,6 +71,22 @@ pub enum Error {
     Precheck(String),
     Abandoned(Sha256),
     Fossil(fossil::Fault),
+    /// A season replays only on the engine version that ran it (R-DET-14).
+    EngineVersion {
+        stored: String,
+        running: String,
+    },
+    /// Only a closed season has a result to compare.
+    Unfinished {
+        season: Sha256,
+        stage: Stage,
+    },
+    /// The season's log holds a decision that this engine cannot interpret.
+    UnknownDecision {
+        season: Sha256,
+        kind: String,
+    },
+    Replay(fossil::Fault),
 }
 pub type Result<T> = std::result::Result<T, Error>;
 impl From<store::Error> for Error {
@@ -144,8 +163,11 @@ fn updated(frozen: &Niches, children: &[Child], scores: &[Option<Survivor>]) -> 
     )?)
 }
 
-pub trait Store: MetaStore + Progress + TrainInputs + DecisionLog {}
-impl<T: MetaStore + Progress + TrainInputs + DecisionLog> Store for T {}
+/// What a stored season can be read from.
+pub trait Records: MetaStore + Progress + DecisionLog {}
+impl<T: MetaStore + Progress + DecisionLog> Records for T {}
+pub trait Store: Records + TrainInputs {}
+impl<T: Records + TrainInputs> Store for T {}
 
 /// No organ has senses yet, so every body grows from the empty ones.
 const NO_SENSES: &[u8] = b"{}";
@@ -159,62 +181,40 @@ pub struct Engine<'a, G, S> {
     pub now: i64,
 }
 pub struct Run<'a> {
-    plan: &'a Plan,
-    document: Value,
+    basis: Basis<'a>,
     raw: Value,
-    seed: Seed,
     identity: Identity,
-    search: Search<'a>,
-    id: Sha256,
     cases: Vec<Case>,
     rows: Vec<Sha256>,
-    senses: SensesHash,
-    score_plan: ScorePlanHash,
-    baseline: Sha256,
     /// Shared blobs that the first season needs.
     frame: [Vec<u8>; 4],
+}
+impl<'a> std::ops::Deref for Run<'a> {
+    type Target = Basis<'a>;
+    fn deref(&self) -> &Basis<'a> {
+        &self.basis
+    }
 }
 impl Run<'_> {
     pub fn id(&self) -> Sha256 {
         self.id
     }
-    fn candidate(&self, b: &Birth) -> Result<Sha256> {
-        Ok(cand_id(season_id(self.id, b.season), &b.niche, b.child)?)
-    }
-    fn body(&self, genome: GenomeHash) -> BodyHash {
-        BodyHash::derive(self.search.template, self.baseline, genome)
-    }
-    fn names(&self) -> Vec<&str> {
-        let names = self.plan.niches().1;
-        if names.is_empty() {
-            vec![""]
-        } else {
-            let mut v: Vec<_> = names.iter().map(String::as_str).collect();
-            v.sort();
-            v
-        }
-    }
-    fn slots(&self, season: Sha256) -> Result<Vec<Sha256>> {
-        let mut ids = vec![];
-        for name in self.names() {
-            for i in 0..self.plan.population() {
-                ids.push(cand_id(season, name, i as u32)?)
-            }
-        }
-        Ok(ids)
-    }
 }
 
 impl<G: Grower, S: Simulator> Engine<'_, G, S> {
+    fn view(&self) -> View<'_> {
+        View {
+            meta: &*self.meta,
+            blobs: &*self.blobs,
+            now: self.now,
+            named: false,
+        }
+    }
     fn read(&self, key: Key) -> Result<Row> {
-        Ok(self.meta.read(key, self.now)?)
+        self.view().read(key)
     }
     fn cached(&self, key: Key) -> Result<Option<Row>> {
-        match self.meta.read(key, self.now) {
-            Ok(r) => Ok(Some(r)),
-            Err(store::Error::Missing) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        self.view().cached(key)
     }
     fn save(&mut self, fact: Fact, bytes: &[u8], links: &[Key]) -> Result<Key> {
         Ok(self
@@ -293,18 +293,20 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         let senses = NO_SENSES.to_vec();
         let seed = self.grower.seed(plan, &raw)?;
         Ok(Run {
-            plan,
+            basis: Basis {
+                plan,
+                document,
+                seed,
+                search,
+                id,
+                senses: SensesHash(Sha256::digest(&senses)),
+                score_plan: ScorePlanHash(Sha256::digest(&score_bytes)),
+                baseline: Sha256::digest(&baseline_bytes),
+            },
             raw,
-            document,
-            seed,
             identity,
-            search,
-            id,
             cases,
             rows,
-            senses: SensesHash(Sha256::digest(&senses)),
-            score_plan: ScorePlanHash(Sha256::digest(&score_bytes)),
-            baseline: Sha256::digest(&baseline_bytes),
             frame: [input_bytes, senses, score_bytes, baseline_bytes],
         })
     }
@@ -333,20 +335,9 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         for bytes in &run.frame {
             self.blobs.put(bytes)?;
         }
-        let data = decode(plan.bytes())?;
-        let body_plan = BodyPlanHash(
-            self.put(json!({"seed":data["seed"],"baseline_hash":data["baseline_hash"]}))?,
-        );
-        self.save(
-            Fact::Plan {
-                plan_hash: run.search.plan,
-                body_plan_hash: body_plan,
-                baseline_document_hash: run.baseline,
-                score_plan_hash: run.score_plan,
-            },
-            plan.bytes(),
-            &[],
-        )?;
+        let (fact, body_plan) = run.plan_row()?;
+        self.blobs.put(&body_plan)?;
+        self.save(fact, plan.bytes(), &[])?;
         let (state, bytes) = empty.blob()?;
         self.blobs.put(&bytes)?;
         self.freeze(run, 0, state)
@@ -364,32 +355,14 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
     }
 
     fn freeze(&mut self, r: &Run, n: u32, state: StateHash) -> Result<()> {
-        let s = r.search;
-        let id = season_id(r.id, n);
-        if self.cached(Key(Kind::Season, id))?.is_some() {
+        if self
+            .cached(Key(Kind::Season, season_id(r.id, n)))?
+            .is_some()
+        {
             return Ok(());
         }
-        let data = json!({
-            "format": 1, "derivation": 1, "season_no": n,
-            "plan_hash": s.plan.0.to_string(), "template_hash": s.template.0.to_string(),
-            "sim_id": s.sim.0.to_string(), "measure_id": s.measures.0.to_string(),
-            "settings_hash": s.settings.0.to_string(), "sandbox_hash": s.sandbox.0.to_string(),
-            "inputset_hash": s.inputs.0.to_string(), "engine_version": s.version
-        });
-        self.save(
-            Fact::Season {
-                run_id: r.id,
-                season_id: id,
-                season_no: n.into(),
-                seed: season_seed(r.plan.project_seed(), n).0.to_string(),
-                plan_hash: s.plan,
-                inputset_hash: s.inputs,
-                senses_hash: r.senses,
-                organ_state_hash: state,
-            },
-            &canonical(&data)?,
-            &[],
-        )?;
+        let (fact, bytes) = r.season(n, state)?;
+        self.save(fact, &bytes, &[])?;
         Ok(())
     }
     pub fn best(&self, r: &Run) -> Result<(Sha256, f64)> {
@@ -397,73 +370,21 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         let Fact::After { state, .. } = self.read(Key(Kind::After, id))?.fact else {
             return Err(store::Error::Corrupt.into());
         };
-        let archives = self.archives(r, state)?;
+        let archives = self.view().archives(r, state)?;
         let elite = archives
             .proposal()
             .ok_or_else(|| Error::Invalid("no surviving elite".into()))?;
         Ok((r.candidate(elite.birth())?, elite.overall()))
     }
 
-    fn archives(&self, r: &Run, state: StateHash) -> Result<Niches> {
-        Ok(Niches::read(
-            &self.blobs.get(state.0)?,
-            &r.seed.genome,
-            &r.seed.bounds,
-            r.plan.niches().1,
-        )?)
-    }
-    fn children(&self, r: &Run, n: u32, frozen: &Niches) -> Result<Vec<Child>> {
-        let seed = season_seed(r.plan.project_seed(), n);
-        Ok(population::births(
-            r.plan,
-            frozen,
-            n,
-            seed,
-            |purpose, name, child| {
-                Stream::new(stream_key(seed, purpose, name, child).expect("validated niche"))
-            },
-        )?)
-    }
     fn birth(&mut self, r: &Run, n: u32, frozen: &Niches) -> Result<()> {
-        for child in self.children(r, n, frozen)? {
-            let b = child.birth;
+        for child in r.children(n, frozen)? {
             let genome = child.genome.hash();
-            let body = r.body(genome);
-            let bytes = genes(&child.genome)?;
-            self.save(
-                Fact::Genome {
-                    genome_hash: genome,
-                    genes: String::from_utf8(bytes.clone()).expect("JSON"),
-                },
-                &bytes,
-                &[],
-            )?;
+            let ([fact, row], bytes) = r.born(&child, frozen)?;
+            self.save(row, &bytes, &[])?;
             self.blobs
                 .put(&BodyHash::bytes(r.search.template, r.baseline, genome))?;
-            let mut parents = vec![];
-            for hash in b.parents.iter() {
-                parents.push(if b.kind == population::Kind::Fresh {
-                    cand_id(season_id(r.id, 0), &b.niche, 0)?
-                } else {
-                    let elite = frozen
-                        .archive(&b.niche)
-                        .and_then(|a| a.values().find(|e| e.genome().hash() == *hash))
-                        .ok_or(store::Error::Corrupt)?;
-                    r.candidate(elite.birth())?
-                });
-            }
-            self.save(
-                Fact::Candidate {
-                    cand_id: r.candidate(&b)?,
-                    genome_hash: genome,
-                    body_hash: body,
-                    season: season_id(r.id, n),
-                    niche: b.niche,
-                    parent_ids: parents,
-                },
-                &bytes,
-                &[],
-            )?;
+            self.save(fact, &bytes, &[])?;
         }
         Ok(())
     }
@@ -489,29 +410,13 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         let season = season_id(r.id, n);
         let (state, bytes) = updated.blob()?;
         let after = self.save(Fact::After { season, state }, &bytes, &[])?;
-        let baseline = self.judged(r, r.seed.genome.hash())?;
-        for name in r.names() {
-            let mut members = updated.archive(name).unwrap().values().collect::<Vec<_>>();
-            members.sort_by(|a, b| a.rank().best_first(&b.rank()));
-            for (rank, elite) in members.into_iter().enumerate() {
-                let cand_id = r.candidate(elite.birth())?;
-                let id = elite_id(season, name, cand_id)?;
-                let mut links = self.judged(r, elite.genome().hash())?;
-                links.extend(&baseline);
-                links.push(after);
-                let key = self.save(
-                    Fact::Elite {
-                        elite_id: id,
-                        niche: name.into(),
-                        season,
-                        rank: rank as i64,
-                        cand_id,
-                    },
-                    &bytes,
-                    &links,
-                )?;
-                self.publish(key, Status::Saved, Status::Current)?;
-            }
+        let baseline = self.view().judged(r, r.seed.genome.hash())?;
+        for (fact, elite) in r.elites(n, &updated)? {
+            let mut links = self.view().judged(r, elite.genome().hash())?;
+            links.extend(&baseline);
+            links.push(after);
+            let key = self.save(fact, &bytes, &links)?;
+            self.publish(key, Status::Saved, Status::Current)?;
         }
         if n > 0 {
             let prev = season_id(r.id, n - 1);

@@ -34,12 +34,30 @@ pub fn plan(stage: Stage, baseline: GenomeHash, slots: &[Sha256]) -> Option<(Sta
         },
     ))
 }
-struct Evaluation {
+pub(super) struct Evaluation {
     run: Key,
     output: Sha256,
     sources: BTreeSet<Key>,
     set: Vec<u8>,
     score: ScoreKey,
+}
+impl Evaluation {
+    pub(super) fn fact(&self, r: &Basis, gates: String, vector: String) -> Fact {
+        Fact::Score {
+            score_key: self.score,
+            run_set_hash: Sha256::digest(&self.set),
+            judge_version: JUDGE.to_string(),
+            score_plan_hash: r.score_plan,
+            gates,
+            vector,
+        }
+    }
+}
+/// A stored score and what its recording gives now.
+pub(super) struct Judged {
+    pub evaluation: Evaluation,
+    pub row: Row,
+    pub survivor: Option<Survivor>,
 }
 fn judge_error(e: JudgeError<Error>) -> Error {
     match e {
@@ -48,7 +66,7 @@ fn judge_error(e: JudgeError<Error>) -> Error {
         other => Error::Invalid(format!("{other:?}")),
     }
 }
-fn vector(s: &Survivor) -> Result<String> {
+pub(super) fn vector(s: &Survivor) -> Result<String> {
     let encode = |values: &[f64]| {
         values
             .iter()
@@ -239,17 +257,92 @@ fn work<G: Grower, S: Simulator>(
     })
 }
 
+impl View<'_> {
+    pub(super) fn grown(&self, r: &Basis, g: GenomeHash) -> Result<Row> {
+        self.read(Key(Kind::Run, r.run_key(g).0))
+    }
+    pub(super) fn growth_result(&self, row: &Row) -> Result<Outcome> {
+        let gate = matches!(&row.fact,Fact::Run{result_kind,..} if result_kind=="gate");
+        let reason = if gate {
+            Some(
+                decode(&self.get(row.blob)?)?
+                    .as_str()
+                    .ok_or(store::Error::Corrupt)?
+                    .into(),
+            )
+        } else {
+            None
+        };
+        Ok((row.blob, reason))
+    }
+    pub(super) fn evaluation(&self, r: &Basis, row: &Row) -> Result<Evaluation> {
+        let baseline = self.grown(r, r.seed.genome.hash())?;
+        let s = &r.search;
+        let set = run_set(baseline.blob, row.blob, s.inputs, s.sim, s.settings)?;
+        let score = score_key(Sha256::digest(&set), s.measures, r.score_plan, JUDGE);
+        Ok(Evaluation {
+            run: row.fact.key(),
+            output: row.blob,
+            sources: [baseline.fact.key(), row.fact.key()].into(),
+            set,
+            score,
+        })
+    }
+    pub(super) fn replay_baseline<'a>(&self, r: &'a Basis) -> Result<Baseline<'a>> {
+        let e = self.evaluation(r, &self.grown(r, r.seed.genome.hash())?)?;
+        let row = self.read(Key(Kind::Score, e.score.0))?;
+        let recording = self.get(row.blob)?;
+        rejudge_baseline(r.plan, &r.document, &r.seed.genome, &recording)
+            .map_err(|e| self.within(row.fact.key(), e))
+    }
+    /// The body run of a genome and its score, if it has an output (D-82).
+    pub(super) fn judged(&self, r: &Basis, g: GenomeHash) -> Result<Vec<Key>> {
+        let row = self.grown(r, g)?;
+        let mut keys = vec![row.fact.key()];
+        if self.growth_result(&row)?.1.is_none() {
+            keys.push(Key(Kind::Score, self.evaluation(r, &row)?.score.0));
+        }
+        Ok(keys)
+    }
+    /// Judge a genome's recording again. None if it has no output, and so no score.
+    pub(super) fn judge_again(
+        &self,
+        r: &Basis,
+        base: &Baseline,
+        genome: &Genome,
+    ) -> Result<Option<Judged>> {
+        let row = self.grown(r, genome.hash())?;
+        if matches!(row.fact,Fact::Run{ref result_kind,..} if result_kind=="gate") {
+            return Ok(None);
+        }
+        let evaluation = self.evaluation(r, &row)?;
+        let row = self.read(Key(Kind::Score, evaluation.score.0))?;
+        let recording = self.get(row.blob)?;
+        let survivor = gate(&row)
+            .and_then(|gate| rejudge(base, genome, &recording, gate))
+            .map_err(|e| self.within(Key(Kind::Score, evaluation.score.0), e))?;
+        Ok(Some(Judged {
+            evaluation,
+            row,
+            survivor,
+        }))
+    }
+    fn replay(&self, r: &Basis, children: &[Child]) -> Result<Vec<Option<Survivor>>> {
+        let base = self.replay_baseline(r)?;
+        children
+            .iter()
+            .map(|c| {
+                Ok(self
+                    .judge_again(r, &base, &c.genome)?
+                    .and_then(|j| j.survivor))
+            })
+            .collect()
+    }
+}
+
 impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
-    fn run_key(&self, r: &Run, g: GenomeHash) -> RunKey {
-        self.grower
-            .settings()
-            .run_key(r.body(g), no_input(), r.senses)
-    }
-    pub(super) fn grown(&self, r: &Run, g: GenomeHash) -> Result<Row> {
-        self.read(Key(Kind::Run, self.run_key(r, g).0))
-    }
     fn save_growth(&mut self, r: &Run, g: &Genome, growth: Growth) -> Result<Row> {
-        let run_key = self.run_key(r, g.hash());
+        let run_key = r.run_key(g.hash());
         self.blobs
             .put(&BodyHash::bytes(r.search.template, r.baseline, g.hash()))?;
         let trace_hash = self.put(json!(
@@ -275,34 +368,6 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         )?;
         self.read(key)
     }
-    fn evaluation(&self, r: &Run, row: &Row) -> Result<Evaluation> {
-        let baseline = self.grown(r, r.seed.genome.hash())?;
-        let s = &r.search;
-        let set = run_set(baseline.blob, row.blob, s.inputs, s.sim, s.settings)?;
-        let score = score_key(Sha256::digest(&set), s.measures, r.score_plan, JUDGE);
-        Ok(Evaluation {
-            run: row.fact.key(),
-            output: row.blob,
-            sources: [baseline.fact.key(), row.fact.key()].into(),
-            set,
-            score,
-        })
-    }
-    fn replay_baseline<'a>(&self, r: &'a Run) -> Result<Baseline<'a>> {
-        let e = self.evaluation(r, &self.grown(r, r.seed.genome.hash())?)?;
-        let row = self.read(Key(Kind::Score, e.score.0))?;
-        let recording = self.blobs.get(row.blob)?;
-        rejudge_baseline(r.plan, &r.document, &r.seed.genome, &recording)
-    }
-    /// The body run of a genome and its score, if it has an output (D-82).
-    pub(super) fn judged(&self, r: &Run, g: GenomeHash) -> Result<Vec<Key>> {
-        let row = self.grown(r, g)?;
-        let mut keys = vec![row.fact.key()];
-        if self.growth_result(&row)?.1.is_none() {
-            keys.push(Key(Kind::Score, self.evaluation(r, &row)?.score.0));
-        }
-        Ok(keys)
-    }
     fn save_score(
         &mut self,
         r: &Run,
@@ -311,41 +376,14 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         vector: String,
         calls: Vec<Value>,
     ) -> Result<Outcome> {
-        let run_set_hash = self.blobs.put(&e.set)?;
+        self.blobs.put(&e.set)?;
         let key = self.save(
-            Fact::Score {
-                score_key: e.score,
-                run_set_hash,
-                judge_version: JUDGE.to_string(),
-                score_plan_hash: r.score_plan,
-                gates,
-                vector,
-            },
+            e.fact(r, gates, vector),
             &canonical(&Value::Array(calls))?,
             &e.sources.iter().copied().collect::<Vec<_>>(),
         )?;
         let row = self.read(key)?;
         Ok((row.blob, gate(&row)?))
-    }
-    pub(super) fn replay(&self, r: &Run, children: &[Child]) -> Result<Vec<Option<Survivor>>> {
-        let base = self.replay_baseline(r)?;
-        children
-            .iter()
-            .map(|c| {
-                let row = self.grown(r, c.genome.hash())?;
-                if matches!(row.fact,Fact::Run{ref result_kind,..} if result_kind=="gate") {
-                    return Ok(None);
-                }
-                let e = self.evaluation(r, &row)?;
-                let score = self.read(Key(Kind::Score, e.score.0))?;
-                rejudge(
-                    &base,
-                    &c.genome,
-                    &self.blobs.get(score.blob)?,
-                    gate(&score)?,
-                )
-            })
-            .collect()
     }
     pub(super) fn genome(&self, season: Sha256, id: Sha256) -> Result<Genome> {
         let row = self.read(Key(Kind::Candidate, id))?;
@@ -441,20 +479,6 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         Ok(())
     }
 
-    fn growth_result(&self, row: &Row) -> Result<Outcome> {
-        let gate = matches!(&row.fact,Fact::Run{result_kind,..} if result_kind=="gate");
-        let reason = if gate {
-            Some(
-                decode(&self.blobs.get(row.blob)?)?
-                    .as_str()
-                    .ok_or(store::Error::Corrupt)?
-                    .into(),
-            )
-        } else {
-            None
-        };
-        Ok((row.blob, reason))
-    }
     fn load<'a>(
         &mut self,
         r: &'a Run,
@@ -464,7 +488,7 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         precheck: bool,
     ) -> Result<(Task<'a>, Option<Evaluation>)> {
         let baseline = matches!(job, Work::Baseline(_));
-        let row = match self.cached(Key(Kind::Run, self.run_key(r, g.hash()).0))? {
+        let row = match self.cached(Key(Kind::Run, r.run_key(g.hash()).0))? {
             Some(row) => row,
             None if baseline => {
                 let mut result = Err(Error::Worker);
@@ -483,11 +507,11 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
             None if matches!(job, Work::Grow(_)) => return Ok((Task::Grow, None)),
             None => return Err(store::Error::Missing.into()),
         };
-        let output = self.growth_result(&row)?;
+        let output = self.view().growth_result(&row)?;
         if matches!(job, Work::Grow(_)) || output.1.is_some() {
             return Ok((Task::Cached(output), None));
         }
-        let mut e = self.evaluation(r, &row)?;
+        let mut e = self.view().evaluation(r, &row)?;
         if baseline && precheck {
             self.precheck(r, e.output, pool)?;
         }
@@ -511,7 +535,7 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         let base = if baseline {
             None
         } else {
-            Some(self.replay_baseline(r)?)
+            Some(self.view().replay_baseline(r)?)
         };
         Ok((
             Task::Test(Box::new(Test {
@@ -625,7 +649,7 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
                                                 Reply::Cached(result) => Ok(result),
                                                 Reply::Grown(growth) => {
                                                     let row = self.save_growth(r, g, growth)?;
-                                                    self.growth_result(&row)
+                                                    self.view().growth_result(&row)
                                                 }
                                                 Reply::Judged {
                                                     gates,
@@ -728,18 +752,12 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         }
         match next {
             Stage::Born | Stage::Scored | Stage::Observed => {
-                let Fact::Season {
-                    organ_state_hash, ..
-                } = self.read(Key(Kind::Season, season))?.fact
-                else {
-                    return Err(store::Error::Corrupt.into());
-                };
-                let frozen = self.archives(r, organ_state_hash)?;
+                let frozen = self.view().frozen(r, n)?;
                 if next == Stage::Born {
                     self.birth(r, n, &frozen)?
                 } else {
-                    let children = self.children(r, n, &frozen)?;
-                    let scores = self.replay(r, &children)?;
+                    let children = r.children(n, &frozen)?;
+                    let scores = self.view().replay(r, &children)?;
                     if next == Stage::Observed {
                         self.observe(r, n, &frozen, &children, &scores)?
                     }

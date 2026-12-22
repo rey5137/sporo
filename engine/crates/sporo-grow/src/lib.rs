@@ -532,7 +532,7 @@ struct Usage {
     fuel: Option<u64>,
     trace: Vec<Sha256>,
 }
-impl Grower for Grow {
+impl sporo_core::season::Template for Grow {
     fn template(&self) -> TemplateHash {
         self.hash
     }
@@ -545,6 +545,11 @@ impl Grower for Grow {
             bounds: self.manifest.gene_bounds(plan, baseline)?,
         })
     }
+    fn restore(&self, document: &Json) -> Result<Json> {
+        self.manifest.restore(document)
+    }
+}
+impl Grower for Grow {
     fn grow(
         &self,
         plan: &Plan,
@@ -565,8 +570,5 @@ impl Grower for Grow {
                 .fuel
                 .ok_or_else(|| GrowthError::InvalidInput("missing fuel".into()))?,
         })
-    }
-    fn restore(&self, document: &Json) -> Result<Json> {
-        self.manifest.restore(document)
     }
 }

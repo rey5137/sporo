@@ -5,7 +5,7 @@ use sporo_core::{
     input::Unit,
     measure::{MeasureSet, Value},
     plan::Plan,
-    season::{Grower, Growth, GrowthError, Identity, Seed, Session, Simulator, Stage},
+    season::{Grower, Growth, GrowthError, Identity, Seed, Session, Simulator, Stage, Template},
     store::{self, Action, Job, JobQueue, Split, Transition},
     wire::{canonical, json},
 };
@@ -154,7 +154,7 @@ struct Visit {
     sessions: Vec<(Identity, Vec<String>)>,
 }
 
-impl Grower for Trace<'_> {
+impl Template for Trace<'_> {
     fn template(&self) -> TemplateHash {
         self.grow.template()
     }
@@ -167,6 +167,8 @@ impl Grower for Trace<'_> {
     fn restore(&self, document: &Value) -> Result<Value, String> {
         self.grow.restore(document)
     }
+}
+impl Grower for Trace<'_> {
     fn grow(&self, plan: &Plan, baseline: &Value, genome: &Genome) -> Result<Growth, GrowthError> {
         assert_ne!(self.driver, thread::current().id());
         let growth = Grower::grow(self.grow, plan, baseline, genome)?;

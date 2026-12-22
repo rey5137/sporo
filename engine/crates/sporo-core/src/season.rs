@@ -126,13 +126,16 @@ pub enum GrowthError {
     InvalidInput(String),
     Infrastructure(String),
 }
-pub trait Grower {
+/// What a body template declares. A replay gets no more than this, so it cannot grow a body (R-DET-12).
+pub trait Template {
     fn template(&self) -> TemplateHash;
     fn settings(&self) -> SandboxSettings;
     fn seed(&self, plan: &Plan, baseline: &Value) -> Result<Seed, String>;
-    fn grow(&self, plan: &Plan, baseline: &Value, genome: &Genome) -> Result<Growth, GrowthError>;
     /// The baseline as growth needs it, from its stored document with large integers as strings (D-74).
     fn restore(&self, document: &Value) -> Result<Value, String>;
+}
+pub trait Grower: Template {
+    fn grow(&self, plan: &Plan, baseline: &Value, genome: &Genome) -> Result<Growth, GrowthError>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -8,10 +8,14 @@ use sporo_core::{
     decimal::Seed,
     fossil::{Error, FOSSIL_LIMIT, Fossil, Kind as Birth, Role},
     hash::*,
+    season::season_id,
     store::{BlobStore, Kind, MetaStore, Status},
     wire::{canonical, decode, json},
 };
-use sporo_engine::fossil::{Blobs, Fault, Source, check};
+use sporo_engine::{
+    fossil::{Blobs, Fault, Source, check},
+    replay,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -835,15 +839,34 @@ fn fossil_keeps_history() {
         meta.collect(blobs, 1, 0).unwrap();
         meta.collect(blobs, 2, 0).unwrap();
     };
-    let rows = |s: &Search| s.meta.keys().unwrap().len();
-    let before = rows(&search);
-    let replayed = search.drive_after(collect, |engine, run| {
-        let replay = |n| engine.replay_season(run, n).unwrap();
-        (0..3).map(replay).collect::<Vec<_>>()
-    });
-    assert_eq!(replayed, expected);
+    let rows = |s: &Search, kind| {
+        s.meta
+            .keys()
+            .unwrap()
+            .iter()
+            .filter(|k| k.0 == kind)
+            .count()
+    };
+    let [candidates, elites] = [Kind::Candidate, Kind::Elite].map(|k| rows(&search, k));
+    search.drive_after(collect, |_, _| ());
+    let run = fossil.draft.head.run;
+    let replay = |n| {
+        let (meta, blobs, id) = (&search.meta, &search.blobs, season_id(run, n));
+        replay::season(meta, blobs, 0, &search.grower, ENGINE, id).unwrap()
+    };
+    assert_eq!([0, 1, 2].map(|n| replay(n).state).as_slice(), expected);
+    let winners = replay(2).winners;
+    let best = winners
+        .iter()
+        .find(|w| w.candidate == fossil.draft.head.candidate);
+    assert!(best.is_some(), "{winners:?}");
     assert_eq!(search.states(fossil.draft.head.run), expected);
-    assert!(rows(&search) < before, "nothing was collected");
+    // D-83. A losing child's row may go. An elite's row stays as long as the state it shares a blob with.
+    assert!(
+        rows(&search, Kind::Candidate) < candidates,
+        "nothing was collected"
+    );
+    assert_eq!(rows(&search, Kind::Elite), elites);
     search.check(&fossil).unwrap();
 
     // Without the row, the same collection takes the history.

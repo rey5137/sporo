@@ -77,7 +77,9 @@ job.
 saved calls and switches only if every output is the same.
 
 **R-DET-14** `MVP1` **Season replay is per engine version.** A season replays on the engine version that ran it. A
-fossil replays across versions (R-IFC-09). Widening the season promise needs an RFC (D-24).
+fossil replays across versions (R-IFC-09). Widening the season promise needs an RFC (D-24). A replay compares every
+child, score, state and elite it derives with its stored row. It does not look for extra rows, which cannot change the
+winners because the state after the season decides them (D-83).
 
 ## 3. Acceptance criteria
 

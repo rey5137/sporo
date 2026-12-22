@@ -31,6 +31,9 @@ use std::{
     sync::{Mutex, atomic::AtomicBool},
 };
 
+#[path = "season/replay.rs"]
+mod replay;
+
 fn plan(weight: u32) -> Plan {
     sized_plan(weight, 3)
 }
@@ -80,13 +83,15 @@ struct Spy {
     fail_pair: bool,
     reject: bool,
     reject_child: bool,
+    /// Refuse only the children above this value.
+    reject_over: Option<i64>,
     bad_growth: bool,
     grows: Mutex<Vec<GenomeHash>>,
     checked: Mutex<Vec<i64>>,
     batches: Mutex<Vec<(i64, Vec<u64>)>>,
     selections: Mutex<Vec<Vec<usize>>>,
 }
-impl Grower for Spy {
+impl Template for Spy {
     fn restore(&self, document: &Value) -> std::result::Result<Value, String> {
         Ok(document.clone())
     }
@@ -103,6 +108,8 @@ impl Grower for Spy {
             bounds: BTreeMap::from([(path, 0..=12)]),
         })
     }
+}
+impl Grower for Spy {
     fn grow(&self, _: &Plan, raw: &Value, g: &Genome) -> std::result::Result<Growth, GrowthError> {
         if self.large {
             assert_eq!(raw, &json!(9007199254740993_i64));
@@ -172,7 +179,9 @@ impl MeasureSet for Sim<'_> {
             assert_eq!(baseline, &json!("9007199254740993"));
         }
         self.spy.checked.lock().unwrap().push(self.n);
-        Ok((self.spy.reject || self.spy.reject_child && self.n != 6).then(|| "denied".into()))
+        let over = self.spy.reject_over.is_some_and(|max| self.n > max);
+        let reject = self.spy.reject || over || self.spy.reject_child && self.n != 6;
+        Ok(reject.then(|| "denied".into()))
     }
     fn measure(
         &mut self,
@@ -701,8 +710,11 @@ fn resume_stage_b() {
     Snapshot::new(&m, &b).compare(&recovered);
 }
 
+type Edit = Box<dyn Fn(store::Result<Row>) -> store::Result<Row> + Send + Sync>;
 #[derive(Default)]
 struct Hooks {
+    /// Alter what one key reads as.
+    edit: Option<(Key, Edit)>,
     kill_batch: Option<BatchCut>,
     release: Option<Sha256>,
     fail_read: Option<Key>,
@@ -908,7 +920,11 @@ impl MetaStore for Watch<'_, Sqlite> {
             return Err(store::Error::Missing);
         }
         self.1.reads.lock().unwrap().insert(key);
-        self.0.read(key, now)
+        let row = self.0.read(key, now);
+        match &self.1.edit {
+            Some((edited, edit)) if *edited == key => edit(row),
+            _ => row,
+        }
     }
     fn status(
         &mut self,

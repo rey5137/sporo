@@ -34,6 +34,17 @@ fn sample<T>(items: &mut Vec<T>, seed: u64, n: u32) -> Result<()> {
     Ok(())
 }
 
+pub(super) const DIVERGED: &str = "simulator diverged";
+
+impl View<'_> {
+    /// The error a logged divergence stops its run with.
+    pub(super) fn divergence(&self, d: &Decision, run: Sha256, season: u32) -> Result<Error> {
+        let record = decode(&self.get(d.result)?)?;
+        let case = record["case"].as_str().ok_or(store::Error::Corrupt)?.into();
+        Ok(Error::Diverged { run, season, case })
+    }
+}
+
 impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
     pub(super) fn precheck(
         &self,
@@ -70,14 +81,8 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
 
     pub(super) fn refuse_divergence(&self, run: Sha256, season: Sha256, n: u32) -> Result<()> {
         for d in self.meta.decisions(season)? {
-            if d.kind == "simulator diverged" {
-                let record = decode(&self.blobs.get(d.result)?)?;
-                let case = record["case"].as_str().ok_or(store::Error::Corrupt)?;
-                return Err(Error::Diverged {
-                    run,
-                    season: n,
-                    case: case.into(),
-                });
+            if d.kind == DIVERGED {
+                return Err(self.view().divergence(&d, run, n)?);
             }
         }
         Ok(())
@@ -89,7 +94,7 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         let mut items = vec![];
         for id in r.slots(season)? {
             let g = self.genome(season, id)?;
-            let row = self.grown(r, g.hash())?;
+            let row = self.view().grown(r, g.hash())?;
             if !matches!(row.fact,Fact::Run{ref result_kind,..} if result_kind=="ok") {
                 continue;
             }
@@ -199,7 +204,7 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
                     "case":case,"result_key":s.key.0.to_string(),"stored":saved,"fresh":value
                 }))?;
                 (
-                    "simulator diverged",
+                    DIVERGED,
                     hash,
                     Error::Diverged {
                         run: r.id,
