@@ -31,6 +31,8 @@ use std::{
     sync::{Mutex, atomic::AtomicBool},
 };
 
+#[path = "season/inspect.rs"]
+mod inspect;
 #[path = "season/replay.rs"]
 mod replay;
 
@@ -86,6 +88,8 @@ struct Spy {
     /// Refuse only the children above this value.
     reject_over: Option<i64>,
     bad_growth: bool,
+    /// Grow three genes instead of one, and trace them by their rule ids.
+    wide: bool,
     grows: Mutex<Vec<GenomeHash>>,
     checked: Mutex<Vec<i64>>,
     batches: Mutex<Vec<(i64, Vec<u64>)>>,
@@ -102,10 +106,14 @@ impl Template for Spy {
         TemplateHash(Sha256([1 + self.template; 32]))
     }
     fn seed(&self, _: &Plan, _: &Value) -> std::result::Result<Seed, String> {
-        let path = "items.1.x".to_string();
+        let paths: &[&str] = if self.wide {
+            &["items.1.x", "items.1.y", "items.10.x"]
+        } else {
+            &["items.1.x"]
+        };
         Ok(Seed {
-            genome: Genome::new([(path.clone(), GeneValue::Int(6))]).unwrap(),
-            bounds: BTreeMap::from([(path, 0..=12)]),
+            genome: Genome::new(paths.iter().map(|&p| (p, GeneValue::Int(6)))).unwrap(),
+            bounds: paths.iter().map(|&p| (p.into(), 0..=12)).collect(),
         })
     }
 }
@@ -127,7 +135,11 @@ impl Grower for Spy {
             } else {
                 Ok(canonical(&json!(n)).map_err(GrowthError::InvalidInput)?)
             },
-            trace: vec![Sha256([9; 32])],
+            trace: if self.wide {
+                g.genes().keys().map(|p| rule_id(p).unwrap()).collect()
+            } else {
+                vec![Sha256([9; 32])]
+            },
             fuel: 41,
         })
     }
@@ -718,6 +730,8 @@ struct Hooks {
     kill_batch: Option<BatchCut>,
     release: Option<Sha256>,
     fail_read: Option<Key>,
+    /// Return no answer but the first for this output.
+    lose_answers: Option<Sha256>,
     peer: Option<PathBuf>,
     count: AtomicUsize,
     cut: usize,
@@ -863,7 +877,11 @@ impl MetaStore for Watch<'_, Sqlite> {
         settings: SettingsHash,
         cases: &[Sha256],
     ) -> store::Result<Vec<Option<store::StoredResult>>> {
-        self.0.results(b, output, sim, settings, cases)
+        let mut found = self.0.results(b, output, sim, settings, cases)?;
+        if self.1.lose_answers == Some(output) {
+            found.iter_mut().skip(1).for_each(|answer| *answer = None);
+        }
+        Ok(found)
     }
     fn save_batch(
         &mut self,

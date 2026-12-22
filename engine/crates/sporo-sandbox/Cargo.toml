@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+rustc-demangle = "=0.1.28"
 sporo-core = { path = "../sporo-core" }
 wasmtime.workspace = true
 

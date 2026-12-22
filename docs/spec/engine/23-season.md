@@ -79,7 +79,8 @@ down. The engine runs the proposed fossil on these copies.
 
 **R-SEA-12** `MVP1` **`sporo diff` shows behaviour, not genes:** how many answers changed, the 5 biggest changes, each
 `thrive` line next to live and baseline, pains that newly pass or fail, and the cost. (MVP 0's `diff` compares win
-rates and scores, `mvp0/30` R-M0-09.)
+rates and scores, `mvp0/30` R-M0-09.) Until MVP 2 the left side is the baseline or another candidate, and there are
+no pains. → D-84
 
 **R-SEA-13** `Later` **The owner's yes** comes after shadow. The owner approves on the command line or with a phone
 card, and the approval is signed with the owner's key (`engine/22` R-IFC-08).

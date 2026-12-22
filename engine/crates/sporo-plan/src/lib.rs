@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 98] = [
+pub const HELP: [(&str, &str); 101] = [
     ("SP0001", "Use valid TOML syntax."),
     ("SP0002", "Remove the unknown key or correct its spelling."),
     ("SP0003", "Use format = 1 in sporo-project.toml."),
@@ -18,7 +18,9 @@ pub const HELP: [(&str, &str); 98] = [
         "SP0005",
         "Use sporo plan check FILE, sporo plan show FILE, sporo habitat check FILE [--cases FILE.jsonl], \
          sporo inputs import --split train|promotion FILE.jsonl, sporo run FILE [--workers N], \
-         sporo run abandon RUN_ID, sporo fossil check FILE, sporo fossil export FOSSIL BUNDLE or sporo explain CODE.",
+         sporo run abandon RUN_ID, sporo fossil check FILE, sporo fossil export FOSSIL BUNDLE, sporo why CAND [PATH], \
+         sporo diff [LEFT] RIGHT, sporo debug CAND [CASE] or sporo explain CODE. CAND, LEFT and RIGHT are a full \
+         candidate id or a fossil or bundle file.",
     ),
     ("SP0006", "Use a UTF-8 setup path."),
     (
@@ -286,6 +288,18 @@ pub const HELP: [(&str, &str); 98] = [
     (
         "SP0098",
         "The bundle was not written. Name a file that does not exist yet, in a folder you can write to.",
+    ),
+    (
+        "SP0099",
+        "The candidate cannot be explained, compared or debugged. The message names what is missing, damaged or different. Use the project and engine that made it.",
+    ),
+    (
+        "SP0100",
+        "Name a case id of the train inputs that the candidate's run searched on.",
+    ),
+    (
+        "SP0101",
+        "The body or the simulator no longer gives what the store holds. Restore the engine, template and simulator of the run.",
     ),
 ];
 #[derive(Debug)]

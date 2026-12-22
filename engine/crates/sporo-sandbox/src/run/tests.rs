@@ -1,7 +1,7 @@
 //! Guest execution and cache tests (AC-M1-08, AC-M1-09).
 
 use super::Stage;
-use crate::{CheckError, CheckedModule, Outcome, Sandbox, SandboxSettings};
+use crate::{CheckError, CheckedModule, Gene, Outcome, Sandbox, SandboxSettings, Value};
 use wasmtime::Trap;
 
 const SETTINGS: SandboxSettings = SandboxSettings::new(100, 1);
@@ -433,6 +433,7 @@ fn trace_state() -> super::State {
         },
         trace: vec![],
         remaining: ["a".into(), "b".into()].into(),
+        marks: None,
     }
 }
 #[test]
@@ -483,4 +484,84 @@ fn incomplete_trace() {
         trace_state().finish(Err("gate".into())),
         Outcome::Ok((Err(_), _))
     ));
+}
+
+/// A number-tuning component that traces its first gene, then runs `body` in a named function.
+fn tuning(body: &str) -> Vec<u8> {
+    wat::parse_str(format!(
+        r#"(component
+  (type $value' (variant (case "int" s64) (case "choice" u32)))
+  (export $value "value" (type $value'))
+  (type $gene' (record (field "path" string) (field "setting" $value)))
+  (export $gene "gene" (type $gene'))
+  (type $field' (record (field "name" string) (field "setting" $value)))
+  (export $field "field" (type $field'))
+  (type $item' (record (field "table" string) (field "id" string) (field "fields" (list $field))))
+  (export $item "item" (type $item'))
+  (import "trace" (func $trace (param "path" string)))
+  (core module $libc
+    (memory (export "memory") 1)
+    (global $next (mut i32) (i32.const 1024))
+    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+      (local $at i32)
+      global.get $next i32.const 7 i32.add i32.const -8 i32.and local.tee $at
+      local.get 3 i32.add global.set $next
+      local.get $at))
+  (core instance $libc (instantiate $libc))
+  (core func $lowered (canon lower (func $trace) (memory (core memory $libc "memory"))))
+  (core module $main
+    (import "env" "trace" (func $trace (param i32 i32)))
+    (import "env" "memory" (memory 1))
+    (func $decide_card {body})
+    (func (export "tune") (param i32 i32 i32 i32) (result i32)
+      local.get 2 i32.load local.get 2 i32.load offset=4 call $trace
+      call $decide_card
+      i32.const 0))
+  (core instance $main (instantiate $main (with "env" (instance
+    (export "trace" (func $lowered))
+    (export "memory" (memory $libc "memory"))))))
+  (func (export "tune") (param "baseline" (list $item)) (param "genes" (list $gene))
+    (result (result (list $item) (error string)))
+    (canon lift (core func $main "tune") (memory (core memory $libc "memory")) (realloc (core func $libc "cabi_realloc")))))"#
+    ))
+    .unwrap()
+}
+
+/// AC-M1-22, R-ARC-07. A stopped call names its guest frames and the last rule, and the marks count its fuel.
+#[test]
+fn profile_names_a_trap_and_a_fuel_stop() {
+    let genes = [Gene {
+        path: "creatures.1.attack".into(),
+        setting: Value::Int(1),
+    }];
+    let mut sandbox = Sandbox::new(SandboxSettings::new(10_000, 2)).unwrap();
+    for (body, stop) in [
+        ("unreachable", "trap"),
+        ("loop br 0 end", "fuel"),
+        ("i32.const 1 memory.grow drop", "memory"),
+    ] {
+        let template = sandbox.template(&tuning(body)).unwrap();
+        let (run, profile) = template.profile(&[], &genes);
+        match run.outcome {
+            Outcome::Trap(Trap::UnreachableCodeReached) => assert_eq!(stop, "trap"),
+            Outcome::OutOfFuel => assert_eq!(stop, "fuel"),
+            Outcome::OutOfMemory => assert_eq!(stop, "memory"),
+            other => panic!("{other:?}"),
+        }
+        let [(path, used)] = profile.marks.as_slice() else {
+            panic!("{:?}", profile.marks)
+        };
+        assert_eq!(path, "creatures.1.attack");
+        assert!(*used > 0 && *used <= run.fuel_used.unwrap());
+        let names: Vec<_> = profile.frames.iter().map(|f| f.function.as_str()).collect();
+        assert_eq!(names, ["decide_card", "<wasm function 2>"]);
+        assert!(profile.frames.iter().all(|f| f.offset.is_some()));
+
+        // The same call without a profile costs the same, so a profile never changes a result.
+        let plain = template.tune(&[], &genes);
+        assert_eq!(plain.fuel_used, run.fuel_used);
+        let again = template.profile(&[], &genes).1;
+        assert_eq!(again.marks, profile.marks);
+        assert_eq!(again.frames, profile.frames);
+    }
 }

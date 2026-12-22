@@ -1026,6 +1026,7 @@ name = "sporo-sandbox"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "rustc-demangle",
  "sporo-core",
  "wasmtime",
  "wat",

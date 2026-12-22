@@ -48,7 +48,7 @@ pub(super) fn about(item: &str, e: Error) -> Error {
 
 impl View<'_> {
     /// Read every blob of a row, so a damaged one is never passed over.
-    fn whole(&self, row: &Row) -> Result<()> {
+    pub(super) fn whole(&self, row: &Row) -> Result<()> {
         self.get(row.blob)?;
         for hash in store::references(&row.fact).0 {
             self.get(hash)?;
@@ -65,7 +65,7 @@ impl View<'_> {
         self.whole(row)
     }
     /// The store must have the derived row.
-    fn holds(&self, fact: &Fact, bytes: &[u8]) -> Result<()> {
+    pub(super) fn holds(&self, fact: &Fact, bytes: &[u8]) -> Result<()> {
         self.matches(&self.read(fact.key())?, fact, bytes)
     }
     /// Compare a derived row with the stored one, if collection left it there. Return whether it did.
@@ -78,17 +78,16 @@ impl View<'_> {
 }
 
 /// Which season this is and what its search ran on.
-struct Accepted<'a> {
-    search: Search<'a>,
-    run: Sha256,
-    n: u32,
-    state: StateHash,
+pub(super) struct Accepted<'a> {
+    pub(super) search: Search<'a>,
+    pub(super) run: Sha256,
+    pub(super) n: u32,
+    pub(super) state: StateHash,
 }
 
-/// Refuse a season that this engine, template or log rules out, before anything is derived from it.
-fn accept<'a>(
+/// Refuse a season that another engine or template wrote, before anything is derived from it.
+pub(super) fn identify<'a>(
     view: &View,
-    records: &dyn Records,
     template: &impl Template,
     version: &'a str,
     season: Sha256,
@@ -142,6 +141,24 @@ fn accept<'a>(
     if search.id()? != run || season_id(run, n) != season {
         return differs(format!("{name} does not give its own run id and season id"));
     }
+    Ok(Accepted {
+        search,
+        run,
+        n,
+        state,
+    })
+}
+
+/// Refuse a season that this engine, template or log rules out. Only a closed one replays.
+fn accept<'a>(
+    view: &View,
+    records: &dyn Records,
+    template: &impl Template,
+    version: &'a str,
+    season: Sha256,
+) -> Result<Accepted<'a>> {
+    let accepted = identify(view, template, version, season)?;
+    let (run, n) = (accepted.run, accepted.n);
     match records.stage(season) {
         Ok(Stage::Closed) => (),
         Ok(Stage::Abandoned) => return Err(Error::Abandoned(run)),
@@ -167,12 +184,63 @@ fn accept<'a>(
             }
         }
     }
-    Ok(Accepted {
+    Ok(accepted)
+}
+
+/// The compiled plan of a season's row and the hash of its baseline document.
+pub(super) fn plan_of(view: &View, search: &Search) -> Result<(Plan, Sha256)> {
+    let key = Key(Kind::Plan, search.plan.0);
+    let row = view.read(key)?;
+    let name = row_name(key);
+    let damaged = |why: String| Error::Replay(Fault::Missing(format!("damaged {name}: {why}")));
+    let Fact::Plan {
+        baseline_document_hash: baseline,
+        ..
+    } = row.fact
+    else {
+        return Err(damaged("no plan".into()));
+    };
+    let plan = Plan::read(&view.get(row.blob)?).map_err(|e| damaged(format!("{e:?}")))?;
+    if plan.plan_hash() != search.plan {
+        return differs(format!("{name} holds the plan {}", plan.plan_hash().0));
+    }
+    Ok((plan, baseline))
+}
+
+/// What the season derives from, checked against its plan and season rows. Also the baseline as
+/// the template grows it.
+pub(super) fn basis_of<'a>(
+    view: &View,
+    template: &impl Template,
+    plan: &'a Plan,
+    baseline: Sha256,
+    accepted: &Accepted<'a>,
+) -> Result<(Basis<'a>, Value)> {
+    let Accepted {
         search,
         run,
         n,
         state,
-    })
+    } = *accepted;
+    let name = row_name(Key(Kind::Plan, search.plan.0));
+    let damaged = |why: String| Error::Replay(Fault::Missing(format!("damaged {name}: {why}")));
+    let document = decode(&view.get(baseline)?).map_err(|e| damaged(format!("{e:?}")))?;
+    let raw = template.restore(&document).map_err(damaged)?;
+    let score_bytes = score_plan(&decode(plan.bytes())?)?;
+    let basis = Basis {
+        plan,
+        seed: template.seed(plan, &raw).map_err(damaged)?,
+        document,
+        search,
+        id: run,
+        senses: SensesHash(Sha256::digest(NO_SENSES)),
+        score_plan: ScorePlanHash(Sha256::digest(&score_bytes)),
+        baseline,
+    };
+    view.holds(&basis.plan_row()?.0, plan.bytes())?;
+    let (fact, bytes) = basis.season(n, state)?;
+    view.holds(&fact, &bytes)?;
+    Ok((basis, raw))
 }
 
 /// Judge a genome's recording again and compare the stored score.
@@ -225,44 +293,10 @@ pub fn season(
         now,
         named: true,
     };
-    let Accepted {
-        search,
-        run,
-        n,
-        state,
-    } = accept(&view, meta, template, version, season)?;
-
-    let key = Key(Kind::Plan, search.plan.0);
-    let row = view.read(key)?;
-    let name = row_name(key);
-    let damaged = |why: String| Error::Replay(Fault::Missing(format!("damaged {name}: {why}")));
-    let Fact::Plan {
-        baseline_document_hash: baseline,
-        ..
-    } = row.fact
-    else {
-        return Err(damaged("no plan".into()));
-    };
-    let plan = Plan::read(&view.get(row.blob)?).map_err(|e| damaged(format!("{e:?}")))?;
-    if plan.plan_hash() != search.plan {
-        return differs(format!("{name} holds the plan {}", plan.plan_hash().0));
-    }
-    let document = decode(&view.get(baseline)?).map_err(|e| damaged(format!("{e:?}")))?;
-    let raw = template.restore(&document).map_err(damaged)?;
-    let score_bytes = score_plan(&decode(plan.bytes())?)?;
-    let basis = Basis {
-        plan: &plan,
-        seed: template.seed(&plan, &raw).map_err(damaged)?,
-        document,
-        search,
-        id: run,
-        senses: SensesHash(Sha256::digest(NO_SENSES)),
-        score_plan: ScorePlanHash(Sha256::digest(&score_bytes)),
-        baseline,
-    };
-    view.holds(&basis.plan_row()?.0, plan.bytes())?;
-    let (fact, bytes) = basis.season(n, state)?;
-    view.holds(&fact, &bytes)?;
+    let accepted = accept(&view, meta, template, version, season)?;
+    let Accepted { n, state, .. } = accepted;
+    let (plan, baseline) = plan_of(&view, &accepted.search)?;
+    let (basis, _) = basis_of(&view, template, &plan, baseline, &accepted)?;
 
     let start = |e| about(&format!("starting state of season {season}"), e);
     let frozen = view.archives(&basis, state).map_err(start)?;

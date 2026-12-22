@@ -300,6 +300,8 @@ fn cli_and_explain() {
         "SP0086", "SP0087", "SP0088", "SP0089", "SP0090", "SP0091", "SP0092", "SP0093", "SP0094",
         "SP0095", "SP0096", "SP0097", "SP0098",
     ]);
+    // `why`, `diff` and `debug` are exercised in tests/inspect.rs.
+    codes.extend(["SP0099", "SP0100", "SP0101"]);
     assert_eq!(codes.into_iter().collect::<Vec<_>>(), HELP.map(|x| x.0));
     for (code, help) in HELP {
         assert_eq!(

@@ -243,9 +243,9 @@ Two kinds of data, kept apart on purpose:
 
 | Command | Answers | Reads |
 |---|---|---|
-| `sporo why` | which genes, rules, forces, trails or rumors decided an output (R-ARC-08) | the host-recorded trace of the run (R-ARC-04); the family tree; the senses snapshot's parts by organ |
-| `sporo diff` | what changed in behaviour between two fossils (R-SEA-12) | stored outputs of both on the same inputs; both scorecards; pain results; cost events |
-| `sporo debug` | one candidate on one input: backtrace, fuel profile (R-ARC-07) | a level-2 replay of one run (§7.4) |
+| `sporo why CAND [PATH]` | which genes, rules, forces, trails or rumors decided an output (R-ARC-08); in MVP 1 the rules and the ancestor of each changed value (D-84) | the host-recorded trace of the run (R-ARC-04); the family tree; the senses snapshot's parts by organ |
+| `sporo diff [LEFT] RIGHT` | what changed in behaviour between two fossils (R-SEA-12); in MVP 1 between two candidates, or a candidate and the baseline (D-84) | stored outputs of both on the same inputs; both scorecards; pain results; cost events |
+| `sporo debug CAND [CASE]` | one candidate on one input: backtrace, fuel profile (R-ARC-07); of its promotion test only the category and unit count (D-84) | a level-2 replay of one run (§7.4); in MVP 1 the body grown again, and with CASE one simulator run |
 | `sporo replay` | whether a fossil or a season still replays | §7.4 |
 | `sporo step` | one season step at a time (R-LRN-06) | the season transition function, called once (§3.4) |
 | `sporo run FILE [--workers N]` | run id, each season, best candidate and score, the promotion test, a passed fossil's file | checked setup, fast mode, seeded recheck (D-75) |

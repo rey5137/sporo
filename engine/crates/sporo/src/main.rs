@@ -1,6 +1,7 @@
 mod fossil;
 mod habitat;
 mod inputs;
+mod inspect;
 mod judge;
 mod promotion;
 mod search;
@@ -69,6 +70,18 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
             (Some("export"), [bundle]) => fossil::export(Path::new(file), Path::new(bundle)),
             _ => Err(usage()),
         };
+    }
+    if let [cmd, rest @ ..] = args {
+        match (cmd.to_str(), rest) {
+            (Some("why"), [cand]) => return inspect::why(cand, None),
+            (Some("why"), [cand, path]) => return inspect::why(cand, Some(path)),
+            (Some("diff"), [right]) => return inspect::diff(None, right),
+            (Some("diff"), [left, right]) => return inspect::diff(Some(left), right),
+            (Some("debug"), [cand]) => return inspect::debug(cand, None),
+            (Some("debug"), [cand, case]) => return inspect::debug(cand, Some(case)),
+            (Some("why" | "diff" | "debug"), _) => return Err(usage()),
+            _ => (),
+        }
     }
     if let [cmd, action, id] = args
         && cmd == "run"

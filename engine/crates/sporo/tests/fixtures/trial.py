@@ -34,6 +34,8 @@ def simulate(tuned, row):
     if "stderr" in control:
         print(row["input"], file=sys.stderr, flush=True)
     gap = 5 if mode == "flat" else abs(9 - tuned["creatures"]["1"]["attack"])
+    if "shift" in control:
+        gap += 0.5
     return {"gap": gap + int(row["seed"]) % 7 / 100, "broken": row["input"].get("broken", False)}
 
 

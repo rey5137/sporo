@@ -98,11 +98,12 @@ organ that needs the shared trait (`engine/22` §2).
 
 ## 4. Command line
 
-**R-ARC-07** `MVP1` `sporo debug` replays one candidate on one input with a named backtrace and a fuel profile. A
-promotion-set failure shows only a category and a count (INV-2).
+**R-ARC-07** `MVP1` `sporo debug` grows one candidate's body again and, for one train case, runs the simulator once,
+with a named backtrace and a fuel profile. Of a promotion test it shows only a category and a count (INV-2). → D-84
 
 **R-ARC-08** `MVP1` `sporo why` names the genes, rules, forces, trails or rumors that decided an output, from the
-host-recorded trace (R-ARC-04). `sporo diff` shows behaviour (`engine/23` R-SEA-12).
+host-recorded trace (R-ARC-04). In MVP 1 these are the rules and the ancestors each changed value came from.
+`sporo diff` shows behaviour (`engine/23` R-SEA-12). → D-84
 
 ## 5. Tech choices
 

@@ -47,6 +47,7 @@ use std::collections::BTreeMap;
 
 mod checks;
 pub mod fossil;
+pub mod inspect;
 mod jobs;
 mod measures;
 pub mod replay;

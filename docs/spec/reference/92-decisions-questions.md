@@ -1000,6 +1000,64 @@ the TOML file. A bundle is made on request.
    niche. There is no command yet.
 → R-QA-06, R-DET-12, R-DET-14, R-STO-04, R-STO-05, R-M1-07, AC-M1-21.
 
+**D-84 — `why`, `diff` and `debug`.**
+
+1. **Candidate.** Each command takes a CAND: a full 64-digit candidate id, or the path of an engine fossil or bundle,
+   which names its candidate. Only the file's format is checked, not its pins or parts. The commands run inside a
+   project, open `.sporo/` read only, write nothing and never start the judge runner. They work for unfinished, closed
+   and abandoned runs. Like a replay, they refuse another engine version, template or sandbox, and a season row that
+   does not give its own ids. They ignore the stage and the decisions log. A missing, expired or damaged row or blob
+   refuses and is named, except where stated below. A candidate with no body run yet, or no score after a body that
+   grew, is such a missing row. `why` judges a score's recording again, as `diff` does, so a gate that the recording
+   does not give is refused. All text from a file, a store or a guest is printed with its control characters
+   escaped (R-SEC-08). The codes are `SP0099` (cannot explain or compare, another engine version included), `SP0064`
+   (template or sandbox), `SP0100` (not a train case), `SP0101` (`debug` differs from the store) and `SP0077` (the
+   simulator or its manifest changed).
+2. **`sporo why CAND [PATH]`.** Prints the candidate, run, season, niche, child, kind, parents and gate result. Then
+   the rules of the recorded trace of its body run, in trace order: gene path, baseline value, value. A rule hash is
+   turned back into a path with the D-71 rule id over the genome's paths. A hash that fits no path refuses as
+   damaged. Without PATH only the rules whose value differs from the baseline are listed, with the count of the others.
+   With PATH (an item `creatures.17` or a gene `creatures.17.attack`, whole segments) every rule under it is listed,
+   and a path that matches nothing refuses. Each changed value names its origin: the earliest candidate in the
+   unbroken line of ancestors that hold this value, with its season and kind. With two parents holding the value,
+   follow the first in parent order. If no present parent holds it and one parent's candidate row or season row is no
+   longer in the store, name the oldest one found and say that the line is cut there. Forces, trails and rumors do not
+   exist in MVP 1, so nothing is said of them.
+3. **`sporo diff [LEFT] RIGHT`.** Without LEFT the left side is the baseline of RIGHT's run. (MVP 1 has no live
+   fossil. From MVP 2 it is the default left side.) Both must share the SimId, settings, MeasureId, score plan,
+   baseline document and train input set. Otherwise refuse and name the first part that differs. An answer is the
+   stored canonical simulator result of one train case. Print:
+   - how many answers changed (unequal canonical bytes) out of the cases stored for both sides, and how many of the set
+     are missing on either side (a gate can stop a candidate early);
+   - the 5 biggest changes. Flatten both results to leaves by JSON path (`a.b[0]`, an empty object or list is a leaf,
+     `$` is a result that is one value). Per leaf the change is |a - b| divided by that leaf's range over all compared
+     answers of both sides if both are numbers, 0 if equal, and 1 otherwise, including a leaf present on one side
+     only. The size is the sum in path byte order. Sort by size, larger first, then case id. Print the case id, the
+     size and each changed leaf `path a -> b`;
+   - per scope (overall, then niches in name order) the side's score, and for each score line the baseline, left and
+     right value. A side that a gate refused has none;
+   - gates: the gate result of each side, and whether it newly passes or newly fails. Pains arrive in MVP 2;
+   - cost: body fuel of each side.
+   The numbers come from the recorded measure calls judged again (D-83 item 3), so no simulator starts.
+4. **`sporo debug CAND [CASE]`.** Grows the body again under the run's pins. Prints the outcome, whether output, trace
+   and fuel equal the stored run, and the fuel profile. On a trap, fuel or memory stop it prints the last rule reached
+   and the guest backtrace, innermost frame first, with demangled function names and module offsets. The host reads
+   the fuel left at each `trace` call: the fuel since the previous call belongs to the rule named by the call, and
+   what follows the last call is listed as `after the last rule`. The parts sum to the total. Print the 10 largest
+   rules (ties in trace order), one line for the rest, and the part after the last rule. With CASE, a train case id of
+   the run, it also runs that case once on the stored output in a fresh simulator process with the run's SimId and
+   settings, prints the result and compares its canonical bytes with the stored one: `same`, `not stored` or
+   `different`. A body with no output runs no case. Any difference from the store, in body or simulator, is an error
+   exit after the report. So is a simulator that fails: the rest of the report is printed first, and the error names
+   a body difference as well as the failure. A case that is not in the train inputs gets one message whether or not
+   it is a promotion case, and nothing is looked up under promotion.
+5. **Promotion.** If the candidate's run was tested with this candidate, `debug` prints only the category (`pass`,
+   `fail`, `undefined`, or `no verdict` for a claim that crashed) and the number of units. No other promotion field,
+   id, value or reason leaves. `why` and `diff` print nothing about promotion. No promotion input's row is read.
+6. The results of the three commands do not depend on time or worker count (INV-1): the same store prints the same
+   bytes. Expiry is the one exception, because an expired row refuses.
+→ R-ARC-04, R-ARC-07, R-ARC-08, R-SEA-12, INV-1, INV-2, R-SEC-08, AC-M1-22.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

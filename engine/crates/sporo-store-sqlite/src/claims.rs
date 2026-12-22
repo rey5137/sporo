@@ -167,6 +167,28 @@ impl Sqlite {
         closed(&self.0, &run.to_string())
     }
 
+    /// All that `sporo debug` may say of a test of this candidate: the verdict, none for a claim
+    /// that crashed, and the number of units (INV-2, D-84). It names and reads no input.
+    pub fn tested_category(
+        &self,
+        run: Sha256,
+        candidate: Sha256,
+    ) -> Result<Option<(Option<String>, u64)>> {
+        self.0
+            .query_row(
+                "SELECT t.verdict,(SELECT count(*) FROM promotion_claimed_units u WHERE u.test_key=c.test_key)
+                 FROM promotion_claims c
+                 LEFT JOIN promotion_results r ON r.test_key=c.test_key
+                 LEFT JOIN promotion_tests t ON r.test_key IS NOT NULL AND t.candidate=c.candidate
+                  AND t.promotion_set_hash=c.promotion_set_hash AND t.test_settings_hash=c.test_settings_hash
+                 WHERE c.run_id=? AND c.candidate=?",
+                [run.to_string(), candidate.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(db)
+    }
+
     /// Refuse a tested set, an imported historical set or a unit of a claimed input.
     pub fn guard_promotion(&self, _: &PromotionCap, contents: &Contents) -> Guarded<()> {
         guard(&self.0, contents)

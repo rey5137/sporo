@@ -2,6 +2,7 @@
 use sporo_core::{
     bundle::{self, HEADER_LIMIT, Header},
     fossil::{Draft, Error, FOSSIL_LIMIT, Fossil, Role, printable},
+    hash::Sha256,
     promotion::Tested,
 };
 use sporo_engine::{
@@ -289,6 +290,21 @@ fn verify(file: &Path) -> Result<Verified, String> {
         blobs,
         bundle: files.is_some(),
     })
+}
+
+/// The candidate a fossil or bundle names. The file's pins and parts are not checked here.
+pub fn candidate(file: &Path) -> Result<Sha256, String> {
+    let name = printable(&file.display().to_string());
+    let at = |code: &str, reason: String| format!("{name}:1: {code} {reason}");
+    let unread = |e: Error| at(unreadable(&e), e.to_string());
+    let (bytes, header) = read(file)
+        .map_err(|e| at("SP0004", e.to_string()))?
+        .map_err(unread)?;
+    let fossil = match &header {
+        Some(header) => header.split(&bytes).map_err(unread)?[0],
+        None => &bytes[..],
+    };
+    Ok(Fossil::read(fossil).map_err(unread)?.draft.head.candidate)
 }
 
 pub fn check(file: &Path) -> Result<(), String> {

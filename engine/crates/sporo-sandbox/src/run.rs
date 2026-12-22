@@ -189,6 +189,7 @@ mod tests;
 
 use sporo_core::hash::{SandboxSettings, Sha256, rule_id};
 use wasmtime::component::{Component, Linker};
+use wasmtime::{StoreContextMut, WasmBacktrace};
 
 wasmtime::component::bindgen!({
     path: "../sporo-body-sdk/wit",
@@ -200,6 +201,8 @@ struct State {
     limits: Limits,
     trace: Vec<Sha256>,
     remaining: std::collections::VecDeque<String>,
+    /// Fuel used up to each `trace` call, when the call is profiled.
+    marks: Option<Vec<(String, u64)>>,
 }
 
 impl State {
@@ -254,7 +257,20 @@ impl crate::Sandbox {
             "expected only trace import"
         );
         let mut linker = Linker::new(&self.engine);
-        NumberTuning::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)?;
+        // Not the generated linker, because a profile reads the store's fuel at each call.
+        let fuel = self.settings.fuel;
+        linker.root().func_wrap(
+            "trace",
+            move |mut store: StoreContextMut<'_, State>, (path,): (String,)| {
+                if store.data().marks.is_some() {
+                    let used = fuel - store.get_fuel()?;
+                    if let Some(marks) = &mut store.data_mut().marks {
+                        marks.push((path.clone(), used));
+                    }
+                }
+                store.data_mut().trace(path)
+            },
+        )?;
         let pre = NumberTuningPre::new(linker.instantiate_pre(&component)?)?;
         let resources = component
             .resources_required()
@@ -271,8 +287,47 @@ impl crate::Sandbox {
 
 pub type Tuned = (Result<Vec<Item>, String>, Vec<Sha256>);
 
+/// What a profiled call saw besides its result (D-84).
+#[derive(Debug, Default)]
+pub struct Profile {
+    /// The path of each `trace` call and the fuel used up to it, in call order.
+    pub marks: Vec<(String, u64)>,
+    /// The guest frames of a trap, innermost first.
+    pub frames: Vec<Frame>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    /// The demangled name, or the function's index if the module names none.
+    pub function: String,
+    pub offset: Option<usize>,
+}
+
+fn frames(error: &Error) -> Vec<Frame> {
+    let Some(backtrace) = error.downcast_ref::<WasmBacktrace>() else {
+        return Vec::new();
+    };
+    let frame = |f: &wasmtime::FrameInfo| Frame {
+        function: match f.func_name() {
+            Some(name) => format!("{:#}", rustc_demangle::demangle(name)),
+            None => format!("<wasm function {}>", f.func_index()),
+        },
+        offset: f.module_offset(),
+    };
+    backtrace.frames().iter().map(frame).collect()
+}
+
 impl Template {
     pub fn tune(&self, baseline: &[Item], genes: &[Gene]) -> Run<Tuned> {
+        self.call(baseline, genes, false).0
+    }
+
+    /// `tune` with the same settings and fuel, keeping the fuel marks and a trap's frames.
+    pub fn profile(&self, baseline: &[Item], genes: &[Gene]) -> (Run<Tuned>, Profile) {
+        self.call(baseline, genes, true)
+    }
+
+    fn call(&self, baseline: &[Item], genes: &[Gene], profiled: bool) -> (Run<Tuned>, Profile) {
         let mut retries = 0;
         loop {
             let mut store = Store::new(
@@ -286,6 +341,7 @@ impl Template {
                     },
                     trace: Vec::new(),
                     remaining: genes.iter().map(|g| g.path.clone()).collect(),
+                    marks: profiled.then(Vec::new),
                 },
             );
             store.limiter(|s| &mut s.limits);
@@ -297,6 +353,7 @@ impl Template {
                 let instance = self.pre.instantiate(&mut store)?;
                 instance.call_tune(&mut store, baseline, genes)
             })();
+            let mut profile = Profile::default();
             let outcome = match result {
                 Ok(output) => store.data_mut().finish(output),
                 Err(e)
@@ -306,17 +363,24 @@ impl Template {
                     retries += 1;
                     continue;
                 }
-                Err(e) => Outcome::classify(e),
+                Err(e) => {
+                    if profiled {
+                        profile.frames = frames(&e);
+                    }
+                    Outcome::classify(e)
+                }
             };
             let fuel_used = match outcome {
                 Outcome::InfraError(_) => None,
                 _ => store.get_fuel().ok().map(|r| fuel - r),
             };
-            return Run {
+            profile.marks = store.data_mut().marks.take().unwrap_or_default();
+            let run = Run {
                 outcome,
                 retries,
                 fuel_used,
             };
+            return (run, profile);
         }
     }
 }

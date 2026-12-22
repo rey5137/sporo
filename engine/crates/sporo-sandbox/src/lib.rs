@@ -6,7 +6,7 @@
 //! All tables share one element budget across creation and growth.
 
 mod run;
-pub use run::{Field, Gene, Item, Template, Tuned, Value};
+pub use run::{Field, Frame, Gene, Item, Profile, Template, Tuned, Value};
 
 pub use run::{Outcome, Run};
 pub use sporo_core::hash::SandboxSettings;

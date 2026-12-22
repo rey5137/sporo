@@ -12,6 +12,7 @@ use sporo_core::{
     wire::{canonical, decode, decode_large_integer, encode_large_integers},
 };
 use sporo_sandbox::{Field, Gene, Item, Outcome, Sandbox, SandboxSettings, Template, Value};
+pub use sporo_sandbox::{Frame, Profile};
 use std::{collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, String>;
@@ -415,7 +416,14 @@ impl Grow {
             .manifest
             .genes(baseline, genome)
             .map_err(GrowError::InvalidInput)?;
-        let run = self.template.tune(&items, &genes);
+        let run = match &mut usage.profile {
+            Some(profile) => {
+                let (run, seen) = self.template.profile(&items, &genes);
+                *profile = seen;
+                run
+            }
+            None => self.template.tune(&items, &genes),
+        };
         usage.fuel = run.fuel_used;
         let (output, trace) = match run.outcome {
             Outcome::Ok((result, trace)) => {
@@ -423,7 +431,10 @@ impl Grow {
                 (result.map_err(GrowError::FailedGate)?, trace)
             }
             Outcome::InfraError(e) => return Err(GrowError::Infrastructure(e.to_string())),
-            other => return Err(GrowError::FailedGate(format!("{other:?}"))),
+            other => {
+                usage.stopped = true;
+                return Err(GrowError::FailedGate(format!("{other:?}")));
+            }
         };
         let mut tuned = self.manifest.apply(baseline, &items, &genes, output)?;
         let mut original = baseline.clone();
@@ -531,6 +542,10 @@ use sporo_core::season::{Grower, Growth, GrowthError, Seed};
 struct Usage {
     fuel: Option<u64>,
     trace: Vec<Sha256>,
+    /// Filled when the caller asks for a profile.
+    profile: Option<Profile>,
+    /// A trap or a limit stopped the guest.
+    stopped: bool,
 }
 impl sporo_core::season::Template for Grow {
     fn template(&self) -> TemplateHash {
@@ -549,15 +564,40 @@ impl sporo_core::season::Template for Grow {
         self.manifest.restore(document)
     }
 }
-impl Grower for Grow {
-    fn grow(
+/// A body grown again with what the plain run does not keep (D-84).
+pub struct Profiled {
+    pub growth: Growth,
+    pub profile: Profile,
+    /// A trap, fuel or memory stop, not the template's own answer.
+    pub stopped: bool,
+}
+impl Grow {
+    /// Grow as a season does, and keep the fuel marks and a trap's frames.
+    pub fn profiled(
         &self,
         plan: &Plan,
         baseline: &Json,
         genome: &Genome,
+    ) -> std::result::Result<Profiled, GrowthError> {
+        let mut usage = Usage {
+            profile: Some(Profile::default()),
+            ..Usage::default()
+        };
+        let growth = self.growth(plan, baseline, genome, &mut usage)?;
+        Ok(Profiled {
+            growth,
+            profile: usage.profile.unwrap_or_default(),
+            stopped: usage.stopped,
+        })
+    }
+    fn growth(
+        &self,
+        plan: &Plan,
+        baseline: &Json,
+        genome: &Genome,
+        usage: &mut Usage,
     ) -> std::result::Result<Growth, GrowthError> {
-        let mut usage = Usage::default();
-        let output = match self.checked(plan, baseline, genome, &mut usage) {
+        let output = match self.checked(plan, baseline, genome, usage) {
             Ok(body) => Ok(body.tuned),
             Err(GrowError::FailedGate(reason)) => Err(reason),
             Err(GrowError::InvalidInput(e)) => return Err(GrowthError::InvalidInput(e)),
@@ -565,10 +605,20 @@ impl Grower for Grow {
         };
         Ok(Growth {
             output,
-            trace: usage.trace,
+            trace: std::mem::take(&mut usage.trace),
             fuel: usage
                 .fuel
                 .ok_or_else(|| GrowthError::InvalidInput("missing fuel".into()))?,
         })
+    }
+}
+impl Grower for Grow {
+    fn grow(
+        &self,
+        plan: &Plan,
+        baseline: &Json,
+        genome: &Genome,
+    ) -> std::result::Result<Growth, GrowthError> {
+        self.growth(plan, baseline, genome, &mut Usage::default())
     }
 }
