@@ -171,6 +171,9 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
             rows.push(row_hash);
         }
         let first = &cases.first().ok_or("no train inputs".to_string())?.case;
+        self.simulator
+            .validate_cases(&cases)
+            .map_err(|e| Error::Invalid(e.to_string()))?;
         let identity = self
             .simulator
             .identity(&document, first)

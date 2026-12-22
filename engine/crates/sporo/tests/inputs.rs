@@ -551,13 +551,32 @@ assert math.isnan(measures.played([rows[i] for i in [0,0]]))
             Case::parse_row(&mut v).unwrap().0
         })
         .collect();
+    let mut full = manifest.data().clone();
+    full["judging"]
+        .as_object_mut()
+        .unwrap()
+        .remove("summarize_input");
+    let unprojected = Habitat::read(&dir, &full).unwrap();
     let direct: Vec<Value> =
         serde_json::from_slice(&python(&["habitats/locm/parity.py", "31"])).unwrap();
     for _ in 0..2 {
         let mut sim = ProcessSimulator::start(&habitat, &baseline, &cases[0].case).unwrap();
         let results = sim.simulate(&cases).unwrap();
         assert_eq!(results, direct);
-        assert_eq!(sim.summarize(&cases, &results).unwrap().rows().len(), 30);
+        // AC-M1-05, AC-M1-34. Compare every unit and both record measures.
+        let score = |sim: &mut ProcessSimulator<'_>| {
+            let table = sim.summarize(&cases, &results).unwrap();
+            assert_eq!(table.rows().len(), 30);
+            let rows = table.canonical_rows().unwrap();
+            sim.table(table).unwrap();
+            let scores = ["distance_from_50pct_win_rate", "decks_played"]
+                .map(|name| sim.measure(name, &[(0..30).collect()]).unwrap());
+            (rows, scores)
+        };
+        let mut original =
+            ProcessSimulator::start(&unprojected, &baseline, &cases[0].case).unwrap();
+        assert_eq!(score(&mut sim), score(&mut original));
+        original.finish().unwrap();
         sim.finish().unwrap();
     }
     let mut tuned = baseline.clone();

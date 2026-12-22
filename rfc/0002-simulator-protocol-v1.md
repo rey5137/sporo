@@ -65,6 +65,7 @@ files = ["locm/run.py", "../mvp0/sporo0/__init__.py", "../mvp0/sporo0/sim.py",
 
 [judging]                       # summarize, measures, checks: hashed into MeasureId
 files = ["locm/measures.py"]
+summarize_input = ["ids", "numbers"]  # optional top-level fields, D-78
 
 [units]
 tags = { play_style = ["combo", "fast", "slow"] }
@@ -114,6 +115,8 @@ call_ms = 60000
 - `SimId = hash_tuple("sporo/simid/v1", [name, version, hash(files_hash(simulator)), hash(settings_hash)])`.
 - `MeasureId = hash_tuple("sporo/measureid/v1", [hash(files_hash(judging)), hash(declarations_hash),
   hash(settings_hash)])`. Here `declarations_hash` covers `[units]`, `[[measures]]` and `[[checks]]`.
+  Only when declared, include `judging.summarize_input` as `summarize_input` in this object, in declared order.
+  Omission preserves MeasureId. This field never enters SimId.
 - `result_key` (R-STO-07) uses `SimId` and `settings_hash` as its two simulator fields.
 
 What changes what (AC-M1-05):
@@ -192,9 +195,15 @@ candidate's canonical run output, sent verbatim. Each later `simulate` names tha
 - This fits D-30 exactly: `input` is the pairing with the decks inlined, `seed` is `match_seed`, and the result is
   `{winner, turns}`.
 
-**Summarize (D-56).** The engine sends a candidate's results with each case's units. Units and their tags are stored
+**Summarize (D-56, D-78).** The engine sends a candidate's results with each case's units. Units and their tags are stored
 input data, fixed at import, never computed from a candidate. The reply must hold exactly one record per distinct
 unit.
+
+For train, habitat check and promotion, `input` is the complete case input unless the manifest declares
+`judging.summarize_input`. This must be an array of distinct strings (SP0075). Copy only those top-level
+fields into the object, preserving their values. An empty array sends `{}`. A missing field is a setup error
+naming the case and field. Simulation still gets the entire input. This keeps the protocol 1 message shape.
+For example, with no selection declared:
 
 ```json
 {"cases":[{"case":"3b7e…","input":{"deck_a":[1,1,4],"deck_b":[7,9,9],"first":0},"result":{"turns":17,"winner":0},"units":[{"id":"deck-0007","tags":{"play_style":"fast"}},{"id":"deck-0112","tags":{"play_style":"slow"}}]}],"op":"summarize","seq":3}

@@ -104,7 +104,8 @@ results differ, because an owner's simulator runs outside the sandbox (D-29). R-
 rule, not guidance under P-8: test habitats and worked examples follow the audience order of `SPEC.md` §0.
 
 **D-21 — Simulator results live in their own table, keyed with the simulator's identity (PQ-A).**
-A `results` row is keyed by `result_key` = hash(run output hash, case hash, simulator id, simulator settings hash).
+Each case in a stored batch (D-77) is identified by `result_key` = hash(run output hash, case hash, simulator id,
+simulator settings hash).
 `run_key` keeps the meaning R-STO-02 gives it. A changed simulator re-scores without re-running bodies, and the
 simulator can never change silently, which hiding it inside the input set's hash would allow. → `engine/21` R-STO-07,
 `docs/architecture` ARCH-4.
@@ -569,7 +570,8 @@ are not required, so no machine path enters a file.
 **D-66 — SimId, MeasureId and settings hash, derivation 1.** Approved 2026-12-21.
 
 SimId hashes the listed simulator files, the version and the settings. The settings hash covers the language, its
-version and the SDK version from the handshake. MeasureId hashes the measure files and stays separate from SimId. Both
+version and the SDK version from the handshake. MeasureId hashes measure files and declarations, including
+`judging.summarize_input` only when present (D-78). It stays separate from SimId. Both
 use the D-62 framing (RFC 0002 §2). RFC 0003 records these ids and does not define them.
 
 → R-CORE-19, R-STO-07, R-M1-02, AC-M1-05.
@@ -758,8 +760,9 @@ introduce a map from organ names to state hashes.
    `less`, `more` and `niches` for the score plan. Population, breeding and run settings affect neither.
 9. One test job runs owner checks before any simulation, then the first five train cases in order (or all
    if fewer), then the rest. Use cached results throughout. Apply thresholds only to the full set (D-67).
-10. Before simulation derive the run set from the baseline and candidate output hashes and ordered result
-    keys. Store that canonical blob. The score's primary blob records measure calls and replies,
+   Save the missing results of each step as one batch, preserving case order (D-77).
+10. Before simulation derive the run set from the baseline and candidate output hashes, input set hash,
+    SimId and settings hash (D-77). Store that canonical blob. The score's primary blob records measure calls and replies,
     including failures. Save `pass` or the gate reason and the normalized vector. At scoring run the judge
     again against the recording, refusing missing or different calls. Only the judge creates survivors.
     Every recorded measure number and every vector component is a string `f64:` followed by exactly
@@ -774,9 +777,10 @@ introduce a map from organ names to state hashes.
     Failed job with its attempt number intact, so the next claim produces a distinct decision id.
 13. A season row with progress other than `closed` or `abandoned` keeps all search facts across all runs and their
     referenced blobs reachable (R-STO-04). This includes seasons, their resulting states, candidates,
-    genomes, plans, runs, results, units, scores, elites and builds. Pins keep their usual meaning.
+    genomes, plans, runs, result batches, units, scores, elites and builds. Pins keep their usual meaning.
     Ordinary roots apply after the last open season closes or is abandoned (D-75).
 14. All fact inserts compare both primary blob hash and payload on duplicate keys (R-SCL-02).
+    Check individual case results for conflicts within and across batches as well (D-77).
     A conflict stops the drive without a gate or infrastructure decision. Engine version belongs to
     search identity and stays off shared plan rows. Genome rows contain only the hash and canonical genes.
 
@@ -786,19 +790,20 @@ Items 3 through 5 were decided by the owner on 2026-12-22.
 
 1. The driver claims jobs, loads their inputs and cached facts, saves each smoke or remaining batch as
    it arrives and finishes the claims. For each nonempty batch the driver makes all blobs durable
-   before committing the result rows in one transaction (R-STO-03).
+   before committing the batch and its case index in one transaction (R-STO-03).
    Workers grow, simulate and judge through ports. They have no
    store, blob, queue or log handles. Ring 2 calls the core pool port. Ring 4 supplies scoped threads.
    Within a step, equal genomes wait for the first job and reuse its work.
 2. `--workers N` takes a positive integer and defaults to available parallelism. Counts and delivery
    order enter no hash, row or result. On failure stop dispatch, drain and save running work and return
    the earliest failure in job order. A panic is an error and releases the claim.
-3. Between testing and scoring, enumerate distinct (output, case) result keys in niche, child and case
-   order, taking the first occurrence, including cache hits. Shuffle without replacement using the
+3. Between testing and scoring, ignore batch boundaries and enumerate distinct (output, case)
+   result keys in niche, child and case order, taking the first occurrence, including cache hits.
+   Shuffle without replacement using the
    season's `recheck` stream (empty niche, child 0). Take 1% rounded up, at least 20, capped at the
    population. Run one fresh process per sampled output on the pool. Compare canonical result bytes.
 4. The first difference in sample order permanently stops the run. Log `simulator diverged` on the
-   season under a `recheck` job for the result key. Retain its case and both results with the season.
+   season under a `recheck` job for the result key. Retain the result key, case and both results with the season.
    Report the season and case again on restart before simulation. A timeout is infrastructure failure
    (D-61). Changing the simulator changes SimId and the run.
 5. `sporo run abandon` takes a full 64-digit run id. In one transaction mark all open seasons
@@ -825,6 +830,42 @@ in place of the 100-season file, which stays as MVP 0 left it. The season count 
 search was still improving when it stopped.
 
 → AC-M1-11.
+
+**D-77 — Store simulator results by batch.** Approved 2026-12-22.
+
+1. One fact covers one run output, SimId, settings hash and ordered list of case row hashes. Its key is
+   SHA-256 of the ASCII bytes `sporo/result-batch/v1` followed by those raw 32-byte hashes in order. Its
+   blob starts with that key, then each canonical result in case order prefixed by its big-endian u64 byte length.
+2. Keep the D-21 case key unchanged. A small group row holds its output, SimId and settings hash. Index cases by
+   (group, raw case row hash, batch) with a position, without a rowid. Group and case hash determine the result key.
+   Hashed result keys scatter over the whole index and slow every save as the store grows, while a
+   new output's group adds its rows together at the end.
+   Look up each requested case across all batches of its group, including after a changed input set or partial smoke run.
+   Only batches have facts, producer links and blob references. Group rows outlive their batches.
+3. Under the writer lock compare canonical bytes for repeated case keys within the batch and against stored
+   results. Equal bytes succeed even across different batches. A conflict rolls back the whole transaction.
+4. Runs, unit records and scores reach batches. The ordinary roots, pins and open seasons retain them (R-STO-04).
+   Neither a unit table hash nor a score key covers run keys or batch boundaries, so every save adds its current sources
+   as links. Links to collected sources no longer count.
+   Collecting a batch removes its index entries atomically. An overlapping batch keeps serving a shared key
+   until its last copy is collected.
+5. Store canonical JSON with `baseline` and `candidate` output hashes, `inputs` (input set hash), `sim` (SimId)
+   and `settings` (settings hash). The input set fixes the ordered case rows. Together these five hashes
+   determine both lists of result keys by R-STO-07, so the score key needs neither list nor the batch boundaries.
+6. D-75 samples distinct case keys in the same order with the same draw and names the case key on divergence.
+7. Store layout 2 rejects earlier layouts by version before reading their tables. There is no migration.
+
+→ AC-M1-12, AC-M1-13, AC-M1-17, AC-M1-18, AC-M1-36.
+
+**D-78 — Select case input fields for summarizing.** Approved 2026-12-22.
+
+The optional `judging.summarize_input` array lists distinct top-level field names. Reject repeats, non-strings
+and non-arrays with SP0075. Supply just those fields to `summarize`, an empty object for an empty list and
+the whole input when absent. A missing field is a setup error naming the case and field. Apply this in train,
+habitat check and promotion. Include the array in MeasureId declarations only when present. SimId and protocol
+version 1 stay unchanged. The card habitat reads only `ids` and `numbers`.
+
+→ AC-M1-05, AC-M1-06, AC-M1-34.
 
 ## 2. Questions and how they were settled
 

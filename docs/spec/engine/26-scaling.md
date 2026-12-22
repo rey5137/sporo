@@ -28,7 +28,8 @@ After a restart the first claim exceeds the highest attempt logged for that job 
 twice cannot leave two different answers. For every fact kind, inserting the same key, primary blob hash and
 payload again succeeds. A different blob hash or payload for that key returns a conflict and leaves the
 original row unchanged. Stop the drive on conflict without a candidate failure or infrastructure decision.
-A conflict stops the driver directly. It cannot become a failed gate or a retry.
+For D-77, compare each case key's result bytes within and across batches under the writer lock. Repeating
+identical bytes succeeds. Any difference aborts publication of the entire batch and its index.
 
 **R-SCL-03** `MVP2` **Money is reserved with the claim.** The AI budget is reserved in the same transaction that claims
 an AI job, so two workers cannot spend it twice.

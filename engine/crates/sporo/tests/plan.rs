@@ -158,6 +158,9 @@ fn cli_and_explain() {
     record(8, 2, project(b"#\n\xff").unwrap_err());
     let long = "a".repeat(256);
     for (n, line, old, new) in [
+        (75, 15, r#"["ids", "numbers"]"#, r#"["ids", "ids"]"#),
+        (75, 15, r#"["ids", "numbers"]"#, r#"["ids", 1]"#),
+        (75, 15, r#"["ids", "numbers"]"#, "true"),
         (9, 5, "protocol = 1", "protocol = 2"),
         (10, 2, "format = 1", "format = 2"),
         (13, 3, "name = \"bot_matches", "name = \"other"),

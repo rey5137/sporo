@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 74] = [
+pub const HELP: [(&str, &str); 75] = [
     ("SP0001", "Use valid TOML syntax."),
     ("SP0002", "Remove the unknown key or correct its spelling."),
     ("SP0003", "Use format = 1 in sporo-project.toml."),
@@ -190,6 +190,10 @@ pub const HELP: [(&str, &str); 74] = [
     (
         "SP0074",
         "Check the simulator, worker and store errors. Retry the same setup to resume.",
+    ),
+    (
+        "SP0075",
+        "Set judging.summarize_input to an array of distinct top-level input field names (strings).",
     ),
 ];
 #[derive(Debug)]
@@ -488,7 +492,26 @@ pub fn manifest(bytes: &[u8], stem: &str) -> Result<Manifest> {
         return Err(d.err("command", "SP0014", "expected command strings"));
     }
     for section in ["simulator", "judging"] {
-        d.schema(section, &m[section], "files:array")?;
+        let schema = if section == "judging" {
+            if let Some(fields) = m[section].get("summarize_input") {
+                let mut names = BTreeSet::new();
+                if !fields.as_array().is_some_and(|items| {
+                    items
+                        .iter()
+                        .all(|item| item.as_str().is_some_and(|name| names.insert(name)))
+                }) {
+                    return Err(d.err(
+                        "judging.summarize_input",
+                        "SP0075",
+                        "expected distinct input field names",
+                    ));
+                }
+            }
+            "files:array summarize_input:array?"
+        } else {
+            "files:array"
+        };
+        d.schema(section, &m[section], schema)?;
         let mut seen = BTreeSet::new();
         for (i, v) in rows(&m[section]["files"]).iter().enumerate() {
             if !v.as_str().is_some_and(path_ok) {

@@ -18,7 +18,9 @@ each a file named by the SHA-256 of its bytes (a local folder at first, S3-compa
 | builds | one compile | build_key, toolchain_id, body_hash, status, log_hash |
 | candidates | one program in a season (family tree only) | cand_id, genome_hash, body_hash, season, niche, parent_ids |
 | runs | one body on one input | run_key, output_hash, fuel, result kind, trace_hash |
-| results | one simulator result for one run on one case (D-21) | result_key, run_key, case row hash, simulator id, simulator settings hash, result_hash |
+| results | one ordered batch of results (D-77) | batch hash, group id, ordered case row hashes, blob hash, producing runs |
+| result_groups | what one output's results share (D-77) | group id, run output hash, simulator id, simulator settings hash |
+| result_index | one position per distinct case in a live batch (D-21, D-77) | group id, raw case row hash, batch, position |
 | scores | one body scored on one input set | run set hash, judge_version, score_plan_hash, gate results, score vector |
 | elites | one place in a niche's best list | niche, season, rank, cand_id |
 | seasons | immutable start of a round | season_no, seed, plan_hash, inputset_hash, senses_hash, organ_state_hash |
@@ -44,17 +46,19 @@ Current elites link to the resulting season state (D-74).
 
 **R-STO-01** `MVP1` **Rows are never edited,** except status fields and the separate progress record (D-74). A new fact is a new row. From scaling stage 3 only
 the scheduler holds write access, so a broken worker cannot change rows (`engine/26`).
+Group rows are immutable. The case index is derived and lasts only as long as its batch (D-77).
 Season rows carry their run id. Progress may also become terminal through abandonment (D-75).
 
 **R-STO-02** `MVP1` **Keys are hashes of exactly what decides the result.** `run_key` = hash(body_hash, input_hash,
 senses_hash, sandbox settings hash, runtime version). A score is keyed by its run set, MeasureId, score plan and
-judge version (D-74). So an elite that lives on into the next season is not run again, and changing a `thrive` weight re-scores without
+judge version (D-74). The run set records both output hashes, input set hash, SimId and settings hash (D-77).
+So an elite that lives on into the next season is not run again, and changing a `thrive` weight re-scores without
 re-running.
 
 **R-STO-03** `MVP1` **Blob first, row second.** A blob is written before the row that points to it.
 For each smoke or remaining batch, verify existing blobs and reuse them. Write and sync all new
 temporary files, rename them, then sync the directory once. Only after the blobs are durable may
-one transaction publish all the rows. Under the writer lock, verify each distinct primary, shared
+one transaction publish the batch fact, its producer links and its case index. Under the writer lock, verify each distinct primary, shared
 and referenced blob once before inserting any row. An identical repeat succeeds. A different value
 for the same key is a conflict and rolls back the whole transaction. Unreferenced blobs follow
 R-STO-04. An empty batch does nothing.
@@ -67,6 +71,9 @@ season, state after a season, candidate, genome, plan, run, result, units, score
 all runs, including every blob these facts reference (D-74). This leaves pins unchanged. After the last
 season closes or is abandoned, use the ordinary roots alone. Abandonment retires the run's Current elites.
 Retain each divergence record blob as long as its season is retained (D-75).
+Runs, units and scores reach result batches. Saving units or a score again adds its current sources (D-77).
+Retain their case blobs too. Remove only the collected batch's index entries in the collection transaction. A case
+key is missing only after its last batch goes away.
 
 **R-STO-05** `MVP1` **Real data has an end date.** Real inputs, calls and pains carry a finite `expires_at`.
 Replay works until that date. Imported and simulator inputs also require `expires_at` but use `i64::MAX` for no end
@@ -80,8 +87,10 @@ Import a file atomically. Refuse a changed case, a split change or a row that di
 An identical case in the same split is a no-op (D-70, INV-2).
 
 **R-STO-07** `MVP1` **Simulator results have their own key.** `result_key` = hash(run output hash, case row hash,
-simulator id, simulator settings hash). D-66 defines both simulator hashes. D-74 keys a score by the ordered results
-and outputs of baseline and child, so a changed simulator re-scores without re-running a body (D-21).
+simulator id, simulator settings hash). D-66 defines both simulator hashes. The store finds a case by these four fields
+and derives the key when it is needed (D-77). Reuse each case independently of batch size or
+input set. The run set determines the ordered keys for baseline and child (D-77), so a changed simulator
+re-scores without re-running a body (D-21).
 
 **R-STO-08** `MVP1` **Every promotion test is counted.** A `promotion_tests` row records each test run against a
 promotion set: candidate, set hash, test settings and verdict. Promotion outputs live in a vault area of the blob store

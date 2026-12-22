@@ -59,6 +59,7 @@ pub struct Habitat {
     pub(crate) timeouts: Timeouts,
     simulator: Sha256,
     judging: Sha256,
+    pub(crate) summarize_input: Option<Vec<String>>,
     declarations: Sha256,
 }
 
@@ -166,11 +167,19 @@ impl Habitat {
         let dir = dir
             .canonicalize()
             .map_err(|e| Error::Setup(e.to_string()))?;
-        let declarations = digest(&json!({
+        let mut declarations = json!({
             "units": m["units"],
             "measures": m["measures"],
             "checks": m.get("checks").cloned().unwrap_or(json!([])),
-        }))?;
+        });
+        let summarize_input = m["judging"]
+            .get("summarize_input")
+            .map(|fields| {
+                declarations["summarize_input"] = fields.clone();
+                serde_json::from_value(fields.clone()).map_err(|e| Error::Setup(e.to_string()))
+            })
+            .transpose()?;
+        let declarations = digest(&declarations)?;
         let mut argv: Vec<String> = serde_json::from_value(m["command"].clone())
             .map_err(|e| Error::Setup(e.to_string()))?;
         for arg in &mut argv {
@@ -189,6 +198,7 @@ impl Habitat {
             timeouts,
             simulator,
             judging,
+            summarize_input,
             declarations,
         })
     }
@@ -324,6 +334,11 @@ mod tests {
     fn identity_inputs_and_result_key() {
         let (dir, m, h) = fixture();
         let old = ids(&dir, &m, &h);
+        for fields in [json!([]), json!(["ids", "numbers"])] {
+            let mut changed = m.clone();
+            changed["judging"]["summarize_input"] = fields;
+            assert_changes(old, ids(&dir, &changed, &h), false, true, false);
+        }
         let (other, _, _) = fixture();
         assert_eq!(old, ids(&other, &m, &h));
         for key in [

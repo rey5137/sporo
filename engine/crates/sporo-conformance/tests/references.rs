@@ -18,8 +18,8 @@ fn every_payload_hash_is_accounted_for() {
             result_kind: "ok".into(),
         },
         Fact::Result {
-            result_key: ResultKey(next()),
-            case_hash: next(),
+            batch_hash: next(),
+            cases: vec![next(), next()],
             simulator_id: SimId(next()),
             settings_hash: SettingsHash(next()),
         },

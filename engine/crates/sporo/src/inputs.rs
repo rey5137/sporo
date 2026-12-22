@@ -66,7 +66,7 @@ pub fn fixtures(root: &Path, path: &Path) -> Result<Vec<Case>, String> {
 }
 
 fn store_error(e: Error) -> String {
-    format!(".sporo:1: SP0004 {e:?}")
+    format!(".sporo:1: SP0004 {}", super::store_message(e))
 }
 
 pub fn import(root: &Path, path: &Path, split: Split) -> Result<(), String> {

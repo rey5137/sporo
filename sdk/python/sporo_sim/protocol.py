@@ -87,9 +87,26 @@ def _unique(pairs):
     return obj
 
 
+def _safe_float(token):
+    value = float(token)
+    # Match _encode for non-finite values and floats that JCS prints as unsafe integers.
+    if not math.isfinite(value) or abs(value) >= 1 << 53:
+        _encode(value)
+    return value
+
+
 def _decode(line):
-    data = json.loads(line.decode("utf-8"), object_pairs_hook=_unique)
-    _encode(data)
+    # Validate while parsing. Re-encoding a whole summarize request dominates its round trip.
+    data = json.loads(
+        line.decode("utf-8"),
+        object_pairs_hook=_unique,
+        parse_int=_safe_integer,
+        parse_float=_safe_float,
+        parse_constant=_safe_float,
+    )
+    # Strict UTF-8 excludes lone surrogates except inside JSON unicode escapes.
+    if b"\\u" in line:
+        _encode(data)
     return data
 
 

@@ -23,7 +23,7 @@ struct Sample {
     output: Sha256,
     index: usize,
     key: ResultKey,
-    saved: Sha256,
+    saved: Vec<u8>,
 }
 
 fn sample<T>(items: &mut Vec<T>, seed: u64, n: u32) -> Result<()> {
@@ -93,16 +93,26 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
             if !matches!(row.fact,Fact::Run{ref result_kind,..} if result_kind=="ok") {
                 continue;
             }
+            let (sim, settings) = (r.search.sim, r.search.settings);
+            let mut found = vec![];
+            let mut cases = vec![];
             for (index, &case) in r.rows.iter().enumerate() {
-                let key = ResultKey::derive(row.blob, case, r.search.sim, r.search.settings);
-                if seen.insert(key.0)
-                    && let Some(saved) = self.cached(Key(Kind::Result, key.0))?
-                {
+                let key = ResultKey::derive(row.blob, case, sim, settings);
+                if seen.insert(key.0) {
+                    found.push((index, key));
+                    cases.push(case);
+                }
+            }
+            let results = self
+                .meta
+                .results(self.blobs, row.blob, sim, settings, &cases)?;
+            for ((index, key), saved) in found.into_iter().zip(results) {
+                if let Some(saved) = saved {
                     items.push(Sample {
                         output: row.blob,
                         index,
                         key,
-                        saved: saved.blob,
+                        saved: saved.bytes,
                     });
                 }
             }
@@ -159,7 +169,7 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
                         Ok(values) => {
                             for (&i, value) in group.iter().zip(values) {
                                 let compared = (|| -> Result<bool> {
-                                    Ok(canonical(&value)? == self.blobs.get(samples[i].saved)?)
+                                    Ok(canonical(&value)? == samples[i].saved)
                                 })();
                                 match compared {
                                     Ok(true) => (),
@@ -184,8 +194,10 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         let key = job_key("recheck", season, s.key.0)?;
         let (kind, hash, err) = match result {
             Ok(value) => {
-                let saved = decode(&self.blobs.get(s.saved)?)?;
-                let hash = self.put(json!({"case":case,"stored":saved,"fresh":value}))?;
+                let saved = decode(&s.saved)?;
+                let hash = self.put(json!({
+                    "case":case,"result_key":s.key.0.to_string(),"stored":saved,"fresh":value
+                }))?;
                 (
                     "simulator diverged",
                     hash,

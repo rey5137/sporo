@@ -12,7 +12,7 @@ files = ["locm/run.py", "../mvp0/sporo0/config.py", "../mvp0/sporo0/__init__.py"
 
 [judging]                       # summarize, measures, checks: hashed into MeasureId
 files = ["locm/measures.py"]
-
+summarize_input = ["ids", "numbers"]
 [units]
 tags = { play_style = ["combo", "fast", "slow"] }
 

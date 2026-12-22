@@ -69,6 +69,7 @@ struct Spy {
     exceptional: Option<f64>,
     growth_error: Mutex<Option<GrowthError>>,
     large: bool,
+    template: u8,
     sim: u8,
     measure: u8,
     fail: AtomicBool,
@@ -90,7 +91,7 @@ impl Grower for Spy {
         SandboxSettings::new(500, 1)
     }
     fn template(&self) -> TemplateHash {
-        TemplateHash(Sha256([1; 32]))
+        TemplateHash(Sha256([1 + self.template; 32]))
     }
     fn seed(&self, _: &Plan, _: &Value) -> std::result::Result<Seed, String> {
         let path = "items.1.x".to_string();
@@ -360,6 +361,114 @@ fn completion_order() {
         expected.compare(&calm(order))
     }
 }
+/// AC-M1-05, AC-M1-17. A new input set can reuse a previous smoke batch.
+#[test]
+fn changed_input_set_reuses_cases() {
+    let (mut m, mut b) = (Sqlite::memory().unwrap(), Memory::default());
+    let spy = Spy::default();
+    import(&mut m, &mut b, 5);
+    drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0).unwrap();
+    let first = std::mem::take(&mut *spy.batches.lock().unwrap());
+    import(&mut m, &mut b, 7);
+    drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0).unwrap();
+    let later = spy.batches.lock().unwrap();
+    let reused: Vec<_> = later
+        .iter()
+        .filter(|(out, _)| first.iter().any(|(old, _)| old == out))
+        .collect();
+    assert!(!reused.is_empty());
+    for (_, cases) in reused {
+        assert_eq!(cases, &[6, 7]);
+    }
+}
+
+/// AC-M1-12, AC-M1-13. A score key ignores run keys and batch boundaries. A restored score must
+/// reach the runs and batches of its latest save, never the collected ones of its first.
+#[test]
+fn restored_score_sources() {
+    for new_template in [true, false] {
+        let (mut m, mut b) = (Sqlite::memory().unwrap(), Memory::default());
+        let mut spy = Spy::default();
+        let search = |m: &mut Sqlite, b: &mut Memory, spy: &Spy, version: &str| {
+            let mut engine = Engine {
+                meta: m,
+                blobs: b,
+                queue: &mut Queue::default(),
+                grower: spy,
+                simulator: spy,
+                now: 0,
+            };
+            let p = plan(1);
+            let r = engine.prepare(&p, b"6", version).unwrap();
+            engine.run(&r).unwrap();
+        };
+        let version = if new_template {
+            import(&mut m, &mut b, 7);
+            search(&mut m, &mut b, &spy, "1");
+            spy.template = 1;
+            "1"
+        } else {
+            for n in [6, 7] {
+                import(&mut m, &mut b, n);
+                search(&mut m, &mut b, &spy, "1");
+            }
+            "2"
+        };
+        let scores = |m: &Sqlite| {
+            let keys = m.keys().unwrap().into_iter();
+            keys.filter(|k| k.0 == Kind::Score).collect::<Vec<_>>()
+        };
+        let before = scores(&m);
+        m.collect(&mut b, 1, 0).unwrap();
+        assert_eq!(scores(&m), []);
+        search(&mut m, &mut b, &spy, version);
+
+        let restored = scores(&m);
+        assert!(restored.iter().any(|k| before.contains(k)));
+        let cases = m.train_hashes(1).unwrap();
+        let cases = cases
+            .iter()
+            .map(|h| m.read(Key(Kind::Input, h.0), 1).unwrap().blob)
+            .collect::<Vec<_>>();
+        let context = Sha256::digest(b"root");
+        sporo_conformance::candidate(&mut m, &mut b, context, b"root");
+        let mut kept = vec![];
+        for key in restored {
+            let links = m.read(key, 1).unwrap().links;
+            for link in &links {
+                assert!(m.read(*link, 1).is_ok(), "{link:?}");
+            }
+            let elite = Fact::Elite {
+                elite_id: key.1,
+                niche: "n".into(),
+                season: context,
+                rank: 0,
+                cand_id: context,
+            };
+            let root = m.save(&mut b, &elite, b"elite", &[key], None, 1).unwrap();
+            m.status(&b, root, Status::Saved, Status::Current, 1)
+                .unwrap();
+            kept.push((key, links));
+        }
+        m.collect(&mut b, 2, 0).unwrap();
+        for (key, links) in kept {
+            let row = m.read(key, 2).unwrap();
+            assert_eq!(row.links, links);
+            let Fact::Score { run_set_hash, .. } = row.fact else {
+                unreachable!()
+            };
+            let set = sporo_core::wire::decode(&b.get(run_set_hash).unwrap()).unwrap();
+            let output = store::reference(set["candidate"].as_str().unwrap()).unwrap();
+            let sim = SimId(store::reference(set["sim"].as_str().unwrap()).unwrap());
+            let settings =
+                SettingsHash(store::reference(set["settings"].as_str().unwrap()).unwrap());
+            for found in m.results(&b, output, sim, settings, &cases).unwrap() {
+                assert!(links.contains(&found.unwrap().batch));
+            }
+        }
+    }
+}
+
 /// AC-M1-05, AC-M1-17. Stages, gate order, selection by tag and cache boundaries.
 #[test]
 fn stages_and_rescore() {
@@ -368,12 +477,57 @@ fn stages_and_rescore() {
     let mut spy = Spy::default();
     let counts = |m: &Sqlite| {
         let keys = m.keys().unwrap();
-        [Kind::Run, Kind::Result, Kind::Score].map(|k| keys.iter().filter(|key| key.0 == k).count())
+        [Kind::Run, Kind::Result, Kind::Score].map(|k| {
+            keys.iter()
+                .filter(|key| key.0 == k)
+                .map(|key| match m.read(*key, 0).unwrap().fact {
+                    Fact::Result { cases, .. } => cases.len(),
+                    _ => 1,
+                })
+                .sum::<usize>()
+        })
     };
     let id = drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0).unwrap();
     let [runs, results, scores] = counts(&m);
     assert!(runs > 1);
     assert_eq!(results, runs * 7);
+    // AC-M1-17. The input set and two outputs determine both ordered lists of result keys.
+    let inputs = m
+        .train_hashes(0)
+        .unwrap()
+        .iter()
+        .map(|h| h.0.to_string())
+        .collect::<Vec<_>>();
+    let input_set = Sha256::digest(&canonical(&json!(inputs)).unwrap());
+    let outputs = spy
+        .checked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|n| Sha256::digest(&canonical(&json!(n)).unwrap()).to_string())
+        .collect::<BTreeSet<_>>();
+    let mut scored = BTreeSet::new();
+    for key in m.keys().unwrap().into_iter().filter(|k| k.0 == Kind::Score) {
+        let row = m.read(key, 0).unwrap();
+        let Fact::Score { run_set_hash, .. } = row.fact else {
+            unreachable!()
+        };
+        let bytes = b.get(run_set_hash).unwrap();
+        let set = sporo_core::wire::decode(&bytes).unwrap();
+        let output = set["candidate"].as_str().unwrap();
+        scored.insert(output.to_owned());
+        assert_eq!(
+            bytes,
+            canonical(&json!({
+                "baseline":Sha256::digest(b"6").to_string(), "candidate":output,
+                "inputs":input_set.to_string(), "sim":Sha256::digest(&[spy.sim]).to_string(),
+                "settings":Sha256::digest(&[99]).to_string()
+            }))
+            .unwrap()
+        );
+        assert_eq!(row.links.iter().filter(|k| k.0 == Kind::Result).count(), 2);
+    }
+    assert_eq!(scored, outputs);
     assert_eq!(scores, runs);
     assert_eq!(spy.grows.lock().unwrap().len(), runs);
     assert_eq!(spy.checked.lock().unwrap().len(), runs);
@@ -511,8 +665,14 @@ fn resume_stage_b() {
     let results = recovered
         .rows
         .iter()
-        .filter(|r| r.kind == Kind::Result)
-        .count();
+        .map(|r| {
+            if let Fact::Result { cases, .. } = &r.fact {
+                cases.len()
+            } else {
+                0
+            }
+        })
+        .sum::<usize>();
     assert_eq!(
         spy.batches
             .lock()
@@ -673,6 +833,16 @@ impl Progress for Watch<'_, Sqlite> {
     }
 }
 impl MetaStore for Watch<'_, Sqlite> {
+    fn results(
+        &self,
+        b: &dyn BlobStore,
+        output: Sha256,
+        sim: SimId,
+        settings: SettingsHash,
+        cases: &[Sha256],
+    ) -> store::Result<Vec<Option<store::StoredResult>>> {
+        self.0.results(b, output, sim, settings, cases)
+    }
     fn save_batch(
         &mut self,
         b: &mut dyn BlobStore,
@@ -1501,6 +1671,41 @@ fn diverges_in_second_season() {
         m.collect(&mut b, 99, 0).unwrap();
         let record = sporo_core::wire::decode(&b.get(decisions[0].result).unwrap()).unwrap();
         assert_eq!(record["case"], case.as_str());
+        let result = store::reference(record["result_key"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            job_key("recheck", season, result).unwrap(),
+            decisions[0].job
+        );
+        // The recorded key is the D-21 hash of one stored output and case.
+        let rows = m
+            .keys()
+            .unwrap()
+            .into_iter()
+            .map(|k| m.read(k, 99).unwrap());
+        let (runs, batches): (Vec<_>, Vec<_>) = rows
+            .filter(|r| matches!(r.kind, Kind::Run | Kind::Result))
+            .partition(|r| r.kind == Kind::Run);
+        let mut found = vec![];
+        for batch in batches {
+            let Fact::Result {
+                cases,
+                simulator_id: sim,
+                settings_hash: settings,
+                ..
+            } = batch.fact
+            else {
+                unreachable!()
+            };
+            for (output, case) in runs.iter().flat_map(|r| cases.iter().map(|c| (r.blob, *c))) {
+                if ResultKey::derive(output, case, sim, settings).0 == result {
+                    found = m.results(&b, output, sim, settings, &[case]).unwrap();
+                }
+            }
+        }
+        assert_eq!(
+            found[0].as_ref().unwrap().bytes,
+            canonical(&record["stored"]).unwrap()
+        );
         assert_eq!(record["fresh"], "changed");
         assert_ne!(record["stored"], record["fresh"]);
         spy.diverge.store(false, Ordering::SeqCst);
@@ -1948,20 +2153,20 @@ fn result_batch_boundaries() {
     let sim = SimId(Sha256::digest(shared[0]));
     let settings = SettingsHash(Sha256::digest(shared[1]));
     for n in [0, 1, 5, 137] {
-        let rows: Vec<_> = (0..n)
+        let cases: Vec<_> = (0..n)
             .map(|i| {
-                let case = b.put(format!("case-{n}-{i}").as_bytes()).unwrap();
                 (
-                    Fact::Result {
-                        result_key: ResultKey::derive(output, case, sim, settings),
-                        case_hash: case,
-                        simulator_id: sim,
-                        settings_hash: settings,
-                    },
+                    b.put(format!("case-{n}-{i}").as_bytes()).unwrap(),
                     format!("result-{n}-{i}").into_bytes(),
                 )
             })
             .collect();
+        let rows = if n == 0 {
+            vec![]
+        } else {
+            vec![store::result_batch(output, sim, settings, &cases)]
+        };
+        let hashes: Vec<_> = cases.iter().map(|(h, _)| *h).collect();
         for fail in [true, false] {
             sporo_store_fs::test_syncs(fail);
             commits.store(0, Ordering::SeqCst);
@@ -1971,6 +2176,10 @@ fn result_batch_boundaries() {
             assert_eq!(saved.is_ok(), ok);
             assert_eq!(commits.load(Ordering::SeqCst), usize::from(ok && n > 0));
             assert_eq!(syncs, usize::from(ok && n > 0));
+            let found = m.results(&b, output, sim, settings, &hashes).unwrap();
+            for (found, (_, bytes)) in found.iter().zip(&cases) {
+                assert_eq!(found.as_ref().map(|v| &v.bytes), ok.then_some(bytes));
+            }
             for (fact, _) in &rows {
                 assert_eq!(m.read(fact.key(), 0).is_ok(), ok);
             }
@@ -2029,4 +2238,38 @@ fn restart_at_batch_commit() {
     for cut in [BatchCut::Blobs, BatchCut::Rows] {
         expected.compare(&run(Some(cut)));
     }
+}
+
+/// AC-M1-18. A cached sixth case splits the last batch without changing the sample.
+#[test]
+fn recheck_across_batches() {
+    let sample = |split| {
+        let (mut m, mut b) = (Sqlite::memory().unwrap(), Memory::default());
+        let spy = Spy::default();
+        if split {
+            import(&mut m, &mut b, 6);
+            checked(&mut m, &mut b, &spy, &Serial, 4).unwrap();
+            spy.batches.lock().unwrap().clear();
+        }
+        import(&mut m, &mut b, 7);
+        checked(&mut m, &mut b, &spy, &Serial, 4).unwrap();
+        let played = std::mem::take(&mut *spy.batches.lock().unwrap());
+        let expected = if split { vec![7] } else { vec![6, 7] };
+        assert!(played.iter().any(|(_, cases)| *cases == expected));
+        let mut engine = Engine {
+            meta: &mut m,
+            blobs: &mut b,
+            queue: &mut Queue::default(),
+            grower: &spy,
+            simulator: &spy,
+            now: 0,
+        };
+        let p = plan(1);
+        let run = engine.prepare(&p, b"6", "1").unwrap();
+        assert_eq!(engine.step_with(&run, 0, &Serial), Ok(Stage::Scored));
+        let draw = spy.batches.into_inner().unwrap();
+        assert!(!draw.is_empty());
+        draw
+    };
+    assert_eq!(sample(false), sample(true));
 }

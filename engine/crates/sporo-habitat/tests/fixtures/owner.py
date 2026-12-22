@@ -10,7 +10,7 @@ root = Path(__file__).parent
 mode = sys.argv[1]
 sys.path[:0] = [str(root), sys.argv[2]]
 
-import sporo_sim as sdk  # noqa: E402
+import sporo_sim as sdk
 
 # Python locale coercion and macOS CoreFoundation can add these after exec.
 assert not (set(os.environ) - {"LC_CTYPE", "__CF_USER_TEXT_ENCODING"}), sorted(os.environ)
@@ -198,6 +198,10 @@ def records(cases):
     result = {}
     for row in cases:
         assert set(row) == {"case", "input", "result", "units"}
+        if mode == "project":
+            assert row["input"] == {"player": row["result"]["player"]}
+        if mode == "empty-input":
+            assert row["input"] == {}
         for unit in row["units"]:
             result[unit["id"]] = row["result"]
     if mode == "duplicate":

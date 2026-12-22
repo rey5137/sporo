@@ -157,27 +157,26 @@ pub fn metadata<M: MetaStore + Progress>(factory: impl Fn() -> M) {
     );
     assert_eq!(m.read(k, 0).unwrap().fact, run);
     let context = b.put(b"bundle").unwrap();
-    let result = Fact::Result {
-        result_key: ResultKey::derive(
+    let single = |v| {
+        result_batch(
             Sha256::digest(b"run"),
-            context,
             SimId(context),
             SettingsHash(context),
-        ),
-        case_hash: context,
-        simulator_id: SimId(context),
-        settings_hash: SettingsHash(context),
+            &[(context, vec![v])],
+        )
     };
+    let (result, bytes) = single(b'a');
     for _ in 0..2 {
-        m.save(&mut b, &result, b"a", &[k], None, 0).unwrap();
+        m.save(&mut b, &result, &bytes, &[k], None, 0).unwrap();
     }
+    let (_, changed) = single(b'b');
     assert_eq!(
-        m.save(&mut b, &result, b"b", &[k], None, 0),
+        m.save(&mut b, &result, &changed, &[k], None, 0),
         Err(Error::Conflict)
     );
     let row = m.read(result.key(), 0).unwrap();
     assert!(row.links.is_empty());
-    assert_eq!(b.get(row.blob).unwrap(), b"a");
+    assert_eq!(b.get(row.blob).unwrap(), bytes);
     let fossil = Fact::Fossil {
         fossil_id: h,
         cand_id: h,
@@ -191,7 +190,7 @@ pub fn metadata<M: MetaStore + Progress>(factory: impl Fn() -> M) {
         .unwrap();
     m.collect(&mut b, 0, 3).unwrap();
     m.collect(&mut b, 2, 3).unwrap();
-    assert!(b.get(Sha256::digest(b"b")).is_ok());
+    assert!(b.get(Sha256::digest(&changed)).is_ok());
     m.collect(&mut b, 3, 3).unwrap();
     assert_eq!(b.list().unwrap().len(), 3);
     assert!(b.get(Sha256::digest(b"run")).is_ok());
@@ -301,21 +300,18 @@ pub fn units<M: MetaStore + Progress>(factory: impl Fn() -> M) {
     let mut expected = vec![h, h, output, output];
     for data in [b"a", b"b"] {
         let r = Sha256::digest(data);
-        let result_key = ResultKey::derive(output, r, SimId(r), SettingsHash(r));
-        let fact = Fact::Result {
-            result_key,
-            case_hash: r,
-            simulator_id: SimId(r),
-            settings_hash: SettingsHash(r),
-        };
+        b.put(data).unwrap();
+        let (fact, bytes) = result_batch(output, SimId(r), SettingsHash(r), &[(r, data.to_vec())]);
         links.push(
-            m.save(&mut b, &fact, data, &[Key(Kind::Run, h)], None, 0)
+            m.save(&mut b, &fact, &bytes, &[Key(Kind::Run, h)], None, 0)
                 .unwrap(),
         );
-        expected.extend([r, r]);
+        let blob = Sha256::digest(&bytes);
+        expected.extend([r, blob]);
+        expected.extend([r, blob]);
         for _ in 0..2 {
             assert_eq!(
-                m.save_units(&mut b, rows, &[result_key], 0),
+                m.save_units(&mut b, rows, &[fact.key()], 0),
                 Ok(Key(Kind::Units, h))
             );
             expected.extend([h, h]);
@@ -323,7 +319,13 @@ pub fn units<M: MetaStore + Progress>(factory: impl Fn() -> M) {
     }
     let key = Key(Kind::Units, h);
     let row = m.read(key, 0).unwrap();
-    assert!(row.links.is_empty());
+    assert_eq!(
+        row.links
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>(),
+        links.iter().copied().collect()
+    );
     assert_eq!(row.kind, Kind::Units);
     assert_eq!(m.read(input.key(), 0).unwrap().kind, Kind::Input);
     assert_eq!(m.load_units(&b, h, 0).unwrap(), rows);
@@ -351,7 +353,7 @@ pub fn units<M: MetaStore + Progress>(factory: impl Fn() -> M) {
     m.collect(&mut b, 6, 0).unwrap();
     assert_eq!(m.load_units(&b, h, 6).unwrap(), rows);
     for k in links {
-        assert_eq!(m.read(k, 6), Err(Error::Missing));
+        assert!(m.read(k, 6).is_ok());
     }
 }
 pub fn decisions<D: DecisionLog>(factory: impl Fn() -> D, mut q: impl JobQueue) {
@@ -525,7 +527,13 @@ pub fn simulator<S: sporo_core::season::Simulator>(
 }
 
 /// AC-M1-12, AC-M1-17. All blobs precede publication, including on retry.
-pub fn batches<M: MetaStore>(mut m: M) {
+pub fn batches<M: MetaStore + Progress>(factory: impl Fn() -> M) {
+    for keep_first in [true, false] {
+        overlapping_batches(factory(), keep_first);
+    }
+}
+
+fn overlapping_batches<M: MetaStore + Progress>(mut m: M, keep_first: bool) {
     let mut b = Recording(Memory::default(), RefCell::default(), false);
     let output = b.put(b"run").unwrap();
     let run = Fact::Run {
@@ -539,57 +547,135 @@ pub fn batches<M: MetaStore>(mut m: M) {
     let sim = SimId(b.put(b"sim").unwrap());
     let settings = SettingsHash(b.put(b"settings").unwrap());
     let cases = [b"one", b"two", b"new"].map(|c| b.put(c).unwrap());
-    let rows = cases.map(|case| {
-        (
-            Fact::Result {
-                result_key: ResultKey::derive(output, case, sim, settings),
-                case_hash: case,
-                simulator_id: sim,
-                settings_hash: settings,
-            },
-            case.to_string().into_bytes(),
+    let results = |m: &M, b: &Recording<Memory>| m.results(b, output, sim, settings, &cases);
+    let pack = |items: &[(usize, u8)]| {
+        result_batch(
+            output,
+            sim,
+            settings,
+            &items
+                .iter()
+                .map(|&(i, v)| (cases[i], vec![v]))
+                .collect::<Vec<_>>(),
         )
-    });
+    };
+    let first = pack(&[(0, 1), (1, 2)]);
+    let shared: &[&[u8]] = &[b"sim", b"settings"];
     b.1.take();
     m.save_batch(&mut b, &[], &[b"unused"], &links, 0).unwrap();
     assert!(b.1.take().is_empty());
     b.2 = true;
-    assert!(m.save_batch(&mut b, &rows, &[], &links, 0).is_err());
-    for (fact, _) in &rows {
-        assert_eq!(m.read(fact.key(), 0), Err(Error::Missing));
-    }
+    assert!(
+        m.save_batch(&mut b, std::slice::from_ref(&first), shared, &links, 0)
+            .is_err()
+    );
+    assert_eq!(results(&m, &b).unwrap(), [None, None, None]);
+    assert_eq!(m.read(first.0.key(), 0), Err(Error::Missing));
     b.2 = false;
     for _ in 0..2 {
-        m.save_batch(&mut b, &rows[..2], &[b"sim", b"settings"], &links, 0)
+        b.1.take();
+        m.save_batch(&mut b, std::slice::from_ref(&first), shared, &links, 0)
             .unwrap();
         let trace = b.1.take();
-        let hashes = [0, 1].map(|i| Sha256::digest(&rows[i].1));
-        assert_eq!(trace[..4], [hashes[0], hashes[1], sim.0, settings.0]);
-        let mut checked = trace[4..].to_vec();
-        let mut expected = [hashes[0], hashes[1], cases[0], cases[1], sim.0, settings.0];
-        checked.sort();
+        let blob = Sha256::digest(&first.1);
+        assert_eq!(trace[..3], [blob, sim.0, settings.0]);
+        let mut checked = trace[3..].to_vec();
+        let mut expected = vec![blob, sim.0, settings.0, cases[0], cases[1]];
         expected.sort();
+        checked.sort();
         assert_eq!(checked, expected);
-        for ((fact, _), hash) in rows.iter().zip(hashes) {
-            assert_eq!(m.read(fact.key(), 0).unwrap().blob, hash);
-        }
+        assert_eq!(m.read(first.0.key(), 0).unwrap().blob, blob);
     }
-    let original = m.read(rows[0].0.key(), 0).unwrap();
-    for change_case in [None, Some(cases[1]), Some(Sha256::digest(b"unknown"))] {
-        let mut conflict = rows[0].clone();
-        if let Some(changed) = change_case {
-            let Fact::Result { case_hash, .. } = &mut conflict.0 else {
+    let snapshot = results(&m, &b).unwrap();
+    let original = m.read(first.0.key(), 0).unwrap();
+    let fresh = pack(&[(2, 3)]);
+    for change in [None, Some(cases[1]), Some(Sha256::digest(b"unknown"))] {
+        let mut conflict = first.clone();
+        if let Some(changed) = change {
+            let Fact::Result { cases, .. } = &mut conflict.0 else {
                 unreachable!()
             };
-            *case_hash = changed;
+            cases[0] = changed;
         } else {
             conflict.1.push(0);
         }
         assert_eq!(
-            m.save_batch(&mut b, &[rows[2].clone(), conflict], &[], &links, 0),
+            m.save_batch(&mut b, &[fresh.clone(), conflict], &[], &links, 0),
             Err(Error::Conflict)
         );
-        assert_eq!(m.read(rows[2].0.key(), 0), Err(Error::Missing));
-        assert_eq!(m.read(rows[0].0.key(), 0).unwrap(), original);
+        assert_eq!(m.read(fresh.0.key(), 0), Err(Error::Missing));
+        assert_eq!(m.read(first.0.key(), 0).unwrap(), original);
+        assert_eq!(results(&m, &b).unwrap(), snapshot);
     }
+    for conflict in [
+        pack(&[(2, 3), (2, 4)]),
+        pack(&[(2, 3), (0, 4)]),
+        pack(&[(0, 4), (1, 2)]),
+    ] {
+        assert_eq!(
+            m.save_batch(&mut b, &[conflict], shared, &links, 0),
+            Err(Error::Conflict)
+        );
+        assert_eq!(results(&m, &b).unwrap(), snapshot);
+    }
+    let second = pack(&[(2, 3), (1, 2), (1, 2)]);
+    for _ in 0..2 {
+        m.save_batch(&mut b, std::slice::from_ref(&second), shared, &links, 0)
+            .unwrap();
+        assert_eq!(
+            results(&m, &b)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.unwrap().bytes)
+                .collect::<Vec<_>>(),
+            [vec![1], vec![2], vec![3]]
+        );
+    }
+
+    // The same cases under another simulator are other results, not a conflict (R-STO-07).
+    let other = SimId(b.put(b"other sim").unwrap());
+    let row = result_batch(output, other, settings, &[(cases[0], vec![9])]);
+    m.save_batch(&mut b, &[row], shared, &links, 0).unwrap();
+    let found = m.results(&b, output, other, settings, &cases).unwrap();
+    assert_eq!(found[0].as_ref().unwrap().bytes, [9]);
+    assert_eq!(found[1..], [None, None]);
+    assert_eq!(results(&m, &b).unwrap()[0].as_ref().unwrap().bytes, [1]);
+
+    // AC-M1-13. Either surviving batch must still serve the overlap.
+    let (keep, drop, missing) = if keep_first {
+        (&first, &second, 2)
+    } else {
+        (&second, &first, 0)
+    };
+    let unit = m.save_units(&mut b, b"[]", &[keep.0.key()], 0).unwrap();
+    let h = unit.1;
+    candidate(&mut m, &mut b, h, b"bundle");
+    let root = m
+        .save(
+            &mut b,
+            &Fact::Elite {
+                elite_id: h,
+                niche: "n".into(),
+                season: h,
+                rank: 1,
+                cand_id: h,
+            },
+            b"elite",
+            &[unit],
+            None,
+            0,
+        )
+        .unwrap();
+    m.status(&b, root, Status::Saved, Status::Current, 0)
+        .unwrap();
+    m.collect(&mut b, 1, 0).unwrap();
+    assert_eq!(m.read(drop.0.key(), 1), Err(Error::Missing));
+    let found = results(&m, &b).unwrap();
+    assert_eq!(found[missing], None);
+    assert_eq!(found[1].as_ref().unwrap().batch, keep.0.key());
+    assert_eq!(found[1].as_ref().unwrap().bytes, [2]);
+    m.status(&b, root, Status::Current, Status::Retired, 1)
+        .unwrap();
+    m.collect(&mut b, 2, 0).unwrap();
+    assert!(results(&m, &b).unwrap().iter().all(Option::is_none));
 }

@@ -17,6 +17,9 @@ fn diagnostic(error: Error) -> String {
         Error::Precheck(case) => format!("SP0072 simulator failed precheck on case {case}"),
         Error::Baseline(reason) => format!("SP0073 baseline: {reason}"),
         Error::Abandoned(run) => format!("SP0071 run abandoned (run {run})"),
+        Error::Store(e @ store::Error::UnknownLayout(_)) => {
+            format!("SP0074 {}", super::store_message(e))
+        }
         Error::Infra(reason) => format!("SP0074 infrastructure failure: {reason}"),
         other => format!("SP0074 search stopped: {other:?}"),
     }

@@ -14,7 +14,7 @@ pub fn import(root: &Path, path: &Path) -> Result<(), String> {
     fs::create_dir_all(&dir).map_err(|e| error(e.to_string()))?;
     Sqlite::open(dir.join("store.sqlite"))
         .and_then(|mut s| s.import_history(&rows))
-        .map_err(|e| error(format!("{e:?}")))
+        .map_err(|e| error(super::store_message(e)))
 }
 
 #[derive(serde::Deserialize)]

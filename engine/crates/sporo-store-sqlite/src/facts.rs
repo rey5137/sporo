@@ -22,22 +22,8 @@ pub(super) fn project(db: &Connection, id: i64, blob: Sha256, fact: &Fact) -> Re
                 trace_hash.to_string()
             ],
         ),
-        Fact::Result {
-            result_key,
-            case_hash,
-            simulator_id,
-            settings_hash,
-        } => db
-            .prepare_cached("INSERT INTO results VALUES (?,?,?,?,?,?)")
-            .map_err(super::db)?
-            .execute(params![
-                id,
-                result_key.0.to_string(),
-                blob.to_string(),
-                case_hash.to_string(),
-                simulator_id.0.to_string(),
-                settings_hash.0.to_string()
-            ]),
+        // The output hash comes from the producer, checked under the writer lock.
+        Fact::Result { .. } => return Ok(()),
         Fact::Units { table_hash } => db.execute(
             "INSERT INTO unit_records VALUES (?,?)",
             params![id, table_hash.to_string()],

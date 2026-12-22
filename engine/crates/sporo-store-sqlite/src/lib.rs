@@ -1,13 +1,14 @@
 //! SQLite metadata and decision history (R-STO-01..07, R-IFC-09).
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior::Immediate, params};
 use sporo_core::{
-    hash::{JobKey, ResultKey, Sha256},
+    hash::{JobKey, SettingsHash, Sha256, SimId},
     store::*,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
+mod batches;
 mod facts;
 pub mod inputs;
 pub mod promotion;
@@ -50,14 +51,14 @@ impl Sqlite {
             .map_err(db)?;
         if empty {
             tx.execute_batch(include_str!("layout.sql")).map_err(db)?;
-            tx.execute("INSERT INTO layout VALUES(1,?)", [Layout::V1 as i64])
+            tx.execute("INSERT INTO layout VALUES(1,?)", [Layout::V2 as i64])
                 .map_err(db)?;
             let mut stmt = tx
                 .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .map_err(db)?;
             for table in stmt.query_map([], |r| r.get::<_, String>(0)).map_err(db)? {
                 let t = table.map_err(db)?;
-                if matches!(t.as_str(), "layout" | "orphans") {
+                if matches!(t.as_str(), "layout" | "orphans" | "result_index") {
                     continue;
                 }
                 // REPLACE can bypass DELETE triggers on other connections. Guard every
@@ -68,6 +69,10 @@ impl Sqlite {
                     "blob_references" => "OR (fact=NEW.fact AND hash=NEW.hash)",
                     "result_runs" => "OR (fact=NEW.fact AND run_key=NEW.run_key)",
                     "unit_sources" => "OR (fact=NEW.fact AND result_set=NEW.result_set)",
+                    "result_groups" => {
+                        "OR (output_hash=NEW.output_hash AND simulator_id=NEW.simulator_id
+                             AND settings_hash=NEW.settings_hash)"
+                    }
                     "input_cases" => "OR case_id=NEW.case_id",
                     "input_units" => "OR unit_id=NEW.unit_id",
                     "decisions" => "OR id=NEW.id",
@@ -140,7 +145,8 @@ fn select_rows(c: &Connection, key: Option<Key>) -> Result<BTreeMap<Key, Row>> {
         .prepare(&format!(
             "SELECT f.kind,f.digest,blob_hash,status,expires_at,e.kind,e.digest,f.payload
          FROM facts f LEFT JOIN edges e ON e.source=f.id
-         WHERE collected=0{filter} ORDER BY f.kind,f.digest,e.kind,e.digest"
+         AND (f.kind NOT IN ({units},{score}) OR NOT EXISTS(
+            SELECT 1 FROM facts t WHERE t.kind=e.kind AND t.digest=e.digest AND t.collected=1)) WHERE f.collected=0{filter} ORDER BY f.kind,f.digest,e.kind,e.digest",units=Kind::Units as u8,score=Kind::Score as u8
         ))
         .map_err(db)?;
     let mut rows = match key {
@@ -155,8 +161,7 @@ fn select_rows(c: &Connection, key: Option<Key>) -> Result<BTreeMap<Key, Row>> {
             .get(r.get::<_, usize>(3).map_err(db)?)
             .ok_or(Error::Corrupt)?;
         let row = out.entry(Key(k, hash(1)?)).or_insert(Row {
-            fact: serde_json::from_slice(&r.get::<_, Vec<u8>>(7).map_err(db)?)
-                .map_err(|_| Error::Corrupt)?,
+            fact: batches::decode(Key(k, hash(1)?), &r.get::<_, Vec<u8>>(7).map_err(db)?)?,
             kind: k,
             blob: hash(2)?,
             status,
@@ -167,48 +172,27 @@ fn select_rows(c: &Connection, key: Option<Key>) -> Result<BTreeMap<Key, Row>> {
             row.links.push(Key(kind(target)?, hash(6)?))
         }
     }
-    Ok(out)
-}
-fn record_sources(c: &Connection, id: i64, fact: &Fact, links: &[Key]) -> Result<()> {
-    match fact {
-        Fact::Result {
-            result_key,
-            case_hash,
-            simulator_id,
-            settings_hash,
-        } => {
-            if links.is_empty() {
-                return Err(Error::Corrupt);
-            }
-            for Key(kind, run) in links {
-                if *kind != Kind::Run {
-                    return Err(Error::Corrupt);
-                }
-                let output: String = c
-                    .prepare_cached("SELECT blob_hash FROM facts WHERE kind=? AND digest=?")
-                    .map_err(db)?
-                    .query_row(params![Kind::Run as u8, run.to_string()], |r| r.get(0))
-                    .optional()
-                    .map_err(db)?
-                    .ok_or(Error::Missing)?;
-                let expected = ResultKey::derive(
-                    reference(&output)?,
-                    *case_hash,
-                    *simulator_id,
-                    *settings_hash,
-                );
-                if expected != *result_key {
-                    return Err(Error::Corrupt);
-                }
-                c.prepare_cached(
-                    "INSERT INTO result_runs SELECT ?1,?2 WHERE NOT EXISTS
-                     (SELECT 1 FROM result_runs WHERE fact=?1 AND run_key=?2)",
-                )
-                .map_err(db)?
-                .execute(params![id, run.to_string()])
-                .map_err(db)?;
+    // Only live sources participate in reachability. Historical provenance survives collection.
+    if key.is_none_or(|k| k.0 == Kind::Run) {
+        let mut sources = c
+            .prepare(
+                "SELECT r.run_key,f.digest FROM result_runs r JOIN facts f ON f.id=r.fact
+            WHERE f.collected=0 AND (?1 IS NULL OR r.run_key=?1) ORDER BY r.run_key,f.digest",
+            )
+            .map_err(db)?;
+        let mut links = sources.query([key.map(|k| k.1.to_string())]).map_err(db)?;
+        while let Some(row) = links.next().map_err(db)? {
+            let hash = |i: usize| reference(&row.get::<_, String>(i).map_err(db)?);
+            if let Some(run) = out.get_mut(&Key(Kind::Run, hash(0)?)) {
+                run.links.push(Key(Kind::Result, hash(1)?));
             }
         }
+    }
+    Ok(out)
+}
+// Equal content can come back from other producers, so each save adds its own sources (R-STO-04).
+fn record_sources(c: &Connection, id: i64, fact: &Fact, links: &[Key]) -> Result<()> {
+    match fact {
         Fact::Units { .. } => {
             if links.iter().any(|link| link.0 != Kind::Result) {
                 return Err(Error::Corrupt);
@@ -223,7 +207,16 @@ fn record_sources(c: &Connection, id: i64, fact: &Fact, links: &[Key]) -> Result
             )
             .map_err(db)?;
         }
-        _ => {}
+        Fact::Score { .. } => (),
+        _ => return Ok(()),
+    }
+    for &Key(kind, hash) in links {
+        c.execute(
+            "INSERT INTO edges SELECT ?1,?2,?3 WHERE NOT EXISTS
+              (SELECT 1 FROM edges WHERE source=?1 AND kind=?2 AND digest=?3)",
+            params![id, kind as u8, hash.to_string()],
+        )
+        .map_err(db)?;
     }
     Ok(())
 }
@@ -239,8 +232,8 @@ fn check_publication(c: &Connection, b: &dyn BlobStore, key: Key, now: i64) -> R
     Ok(())
 }
 
-enum PrimaryBlob {
-    Batch(Sha256),
+enum PrimaryBlob<'a> {
+    Batch(Sha256, &'a [u8]),
     Existing(Sha256),
     Written(Sha256),
 }
@@ -274,15 +267,16 @@ impl Sqlite {
         tx: &Connection,
         b: &dyn BlobStore,
         fact: &Fact,
-        primary: PrimaryBlob,
+        primary: PrimaryBlob<'_>,
         links: &[Key],
         expiry: Option<i64>,
         now: i64,
     ) -> Result<()> {
         let Key(k, h) = fact.key();
-        let (PrimaryBlob::Existing(blob) | PrimaryBlob::Written(blob) | PrimaryBlob::Batch(blob)) =
-            primary;
-        let payload = serde_json::to_vec(fact).map_err(|_| Error::Corrupt)?;
+        let (PrimaryBlob::Existing(blob)
+        | PrimaryBlob::Written(blob)
+        | PrimaryBlob::Batch(blob, _)) = primary;
+        let payload = batches::payload(fact)?;
         let old = Self::existing(tx, fact.key(), blob, &payload)?;
         if matches!(k, Kind::Input | Kind::Pain | Kind::Call) != expiry.is_some() {
             return Err(Error::Corrupt);
@@ -308,8 +302,9 @@ impl Sqlite {
         for &hash in &blobs {
             // Import verified the digest returned by put. Never reopen promotion bytes (INV-2).
             match primary {
-                PrimaryBlob::Batch(_) => continue, // Verified together under this writer lock.
+                PrimaryBlob::Batch(..) => continue, // Verified together under this writer lock.
                 PrimaryBlob::Written(_) if hash == blob => continue,
+                _ if k == Kind::Result && hash == blob => continue,
                 _ => {
                     b.get(hash)?;
                 }
@@ -320,6 +315,15 @@ impl Sqlite {
         {
             return Err(Error::InvalidTransition);
         }
+        let result_data = if k == Kind::Result {
+            batches::clear_timers(tx, &blobs)?;
+            Some(match primary {
+                PrimaryBlob::Batch(_, bytes) => std::borrow::Cow::Borrowed(bytes),
+                _ => std::borrow::Cow::Owned(b.get(blob)?),
+            })
+        } else {
+            None
+        };
         let restoring = old.is_some_and(|(_, collected)| collected);
         let id = if let Some((id, collected)) = old {
             if collected {
@@ -337,13 +341,22 @@ impl Sqlite {
                 tx.execute("INSERT INTO season_progress(fact) VALUES (?)", [id])
                     .map_err(db)?;
             }
+            if let Fact::Result {
+                simulator_id,
+                settings_hash,
+                ..
+            } = fact
+            {
+                // Case hashes are packed in the payload and traversed by references().
+                blobs.retain(|h| *h == blob || *h == simulator_id.0 || *h == settings_hash.0);
+            }
             for hash in blobs {
                 tx.prepare_cached("INSERT INTO blob_references VALUES(?,?)")
                     .map_err(db)?
                     .execute(params![id, hash.to_string()])
                     .map_err(db)?;
             }
-            if !matches!(k, Kind::Result | Kind::Units) {
+            if !matches!(k, Kind::Result | Kind::Units | Kind::Score) {
                 dependencies.extend(links);
             }
             dependencies.sort();
@@ -357,7 +370,11 @@ impl Sqlite {
             }
             id
         };
-        record_sources(tx, id, fact, links)?;
+        if let Some(data) = result_data {
+            batches::publish(tx, b, id, fact, &data, links, old.is_some() && !restoring)?;
+        } else {
+            record_sources(tx, id, fact, links)?;
+        }
         // An interrupted unlink can leave a timer from a different fact sharing these bytes.
         tx.prepare_cached("DELETE FROM orphans WHERE blob_hash IN (SELECT hash FROM blob_references WHERE fact=?)").map_err(db)?.execute(
             [id]).map_err(db)?;
@@ -370,6 +387,19 @@ impl Sqlite {
     }
 }
 impl MetaStore for Sqlite {
+    fn results(
+        &self,
+        b: &dyn BlobStore,
+        output: Sha256,
+        sim: SimId,
+        settings: SettingsHash,
+        cases: &[Sha256],
+    ) -> Result<Vec<Option<StoredResult>>> {
+        let tx = self.0.unchecked_transaction().map_err(db)?;
+        let results = batches::lookup(&tx, b, output, sim, settings, cases)?;
+        tx.commit().map_err(db)?;
+        Ok(results)
+    }
     fn save_batch(
         &mut self,
         b: &mut dyn BlobStore,
@@ -401,13 +431,21 @@ impl MetaStore for Sqlite {
             // A changed reference can itself be missing. As for a single insert,
             // report a conflicting immutable row before a missing blob.
             for ((fact, _), &hash) in rows.iter().zip(&hashes) {
-                let payload = serde_json::to_vec(fact).map_err(|_| Error::Corrupt)?;
+                let payload = batches::payload(fact)?;
                 Self::existing(&tx, fact.key(), hash, &payload)?;
             }
             return Err(error);
         }
-        for ((fact, _), hash) in rows.iter().zip(hashes) {
-            Self::insert_in(&tx, b, fact, PrimaryBlob::Batch(hash), links, None, now)?;
+        for ((fact, bytes), hash) in rows.iter().zip(hashes) {
+            Self::insert_in(
+                &tx,
+                b,
+                fact,
+                PrimaryBlob::Batch(hash, bytes),
+                links,
+                None,
+                now,
+            )?;
         }
         tx.commit().map_err(db)
     }
@@ -562,6 +600,12 @@ impl MetaStore for Sqlite {
                         [&key],
                     )
                     .map_err(db)?;
+                    // A case can be swept before its unrooted result file. Its raw hash
+                    // is packed into the batch payload instead of a reference per case.
+                    for id in batches::referencing_cases(&tx, h)? {
+                        tx.execute("UPDATE facts SET collected=1 WHERE id=?", [id])
+                            .map_err(db)?;
+                    }
                     // Commit the tombstone before unlink. A surviving file is retried on the next scan.
                     tx.commit().map_err(db)?;
                     let guard = self.0.transaction_with_behavior(Immediate).map_err(db)?;
@@ -573,7 +617,10 @@ impl MetaStore for Sqlite {
                             |r| r.get(0),
                         )
                         .map_err(db)?;
-                    if !restored && !retained(&guard, now)?.contains(&h) {
+                    if !restored
+                        && batches::referencing_cases(&guard, h)?.is_empty()
+                        && !retained(&guard, now)?.contains(&h)
+                    {
                         b.remove(h)?;
                     }
                     guard

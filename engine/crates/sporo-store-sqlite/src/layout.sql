@@ -11,8 +11,18 @@ CREATE TRIGGER immutable_facts BEFORE UPDATE OF id,kind,digest,blob_hash,payload
  BEGIN SELECT RAISE(ABORT,'immutable fact'); END;
 CREATE TABLE runs(fact INTEGER PRIMARY KEY REFERENCES facts(id), run_key TEXT NOT NULL, output_hash TEXT NOT NULL,
     fuel INTEGER NOT NULL, result_kind TEXT NOT NULL, trace_hash TEXT NOT NULL);
-CREATE TABLE results(fact INTEGER PRIMARY KEY REFERENCES facts(id), result_key TEXT NOT NULL, result_hash TEXT NOT
-    NULL, case_hash TEXT NOT NULL, simulator_id TEXT NOT NULL, settings_hash TEXT NOT NULL);
+-- D-77. With a case hash a group gives the D-21 key. Leading with it keeps one output's rows on neighbouring pages.
+CREATE TABLE result_groups(id INTEGER PRIMARY KEY, output_hash TEXT NOT NULL, simulator_id TEXT NOT NULL,
+    settings_hash TEXT NOT NULL, UNIQUE(output_hash,simulator_id,settings_hash));
+CREATE TABLE results(fact INTEGER PRIMARY KEY REFERENCES facts(id),
+    group_id INTEGER NOT NULL REFERENCES result_groups(id));
+CREATE TABLE result_index(group_id INTEGER NOT NULL REFERENCES result_groups(id),
+    case_hash BLOB NOT NULL CHECK(length(case_hash)=32), batch INTEGER NOT NULL REFERENCES results(fact),
+    position INTEGER NOT NULL, PRIMARY KEY(group_id,case_hash,batch)) WITHOUT ROWID;
+CREATE TRIGGER drop_collected_results AFTER UPDATE OF collected ON facts WHEN NEW.collected=1
+ AND EXISTS(SELECT 1 FROM results WHERE fact=NEW.id)
+ BEGIN DELETE FROM result_index WHERE batch=NEW.id
+    AND group_id=(SELECT group_id FROM results WHERE fact=NEW.id); END;
 CREATE TABLE unit_records(fact INTEGER PRIMARY KEY REFERENCES facts(id), table_hash TEXT NOT NULL);
 CREATE TABLE inputs(fact INTEGER PRIMARY KEY REFERENCES facts(id), input_hash TEXT NOT NULL, origin TEXT NOT NULL,
     day TEXT NOT NULL, niche TEXT NOT NULL, split TEXT NOT NULL CHECK(split IN ('train','promotion')));

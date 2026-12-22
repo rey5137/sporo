@@ -533,6 +533,48 @@ fn python_round_trip_shared_vectors() {
     assert_eq!(run(), run());
 }
 
+/// AC-M1-05, AC-M1-06. The owner sees precisely the declared fields.
+#[test]
+fn summarize_input_projection() {
+    use sporo_habitat::{Case, Habitat, ProcessSimulator};
+    for (mode, fields) in [
+        ("project", json!(["player"])),
+        ("empty-input", json!([])),
+        ("missing", json!(["absent"])),
+    ] {
+        let p = Project::new(mode);
+        let dir = p.0.join("habitats");
+        let bytes = fs::read(dir.join("bot_matches.sim.toml")).unwrap();
+        let mut data = sporo_plan::manifest(&bytes, "bot_matches")
+            .unwrap()
+            .data()
+            .clone();
+        data["judging"]["summarize_input"] = fields;
+        let habitat = Habitat::read(&dir, &data).unwrap();
+        let cases: [Case; 1] = [serde_json::from_value(json!({
+            "case":format!("{:064x}",1),"seed":"7","input":{"player":1,"other":null},
+            "units":[{"id":"unit-1","tags":{"play_style":"fast"}}]
+        }))
+        .unwrap()];
+        if mode == "missing" {
+            let err = habitat.validate(&cases).unwrap_err().to_string();
+            assert!(
+                err.contains("SP0051") && err.contains("absent") && err.contains(&cases[0].case)
+            );
+            continue;
+        }
+        let run = || {
+            let mut sim =
+                ProcessSimulator::start(&habitat, &json!({"creatures":{}}), &cases[0].case)
+                    .unwrap();
+            let table = sim.summarize(&cases, &[json!({"player":1})]).unwrap();
+            sim.finish().unwrap();
+            table.canonical_rows().unwrap()
+        };
+        assert_eq!(run(), run());
+    }
+}
+
 #[test]
 fn records_are_sorted_selections_preserve_duplicates_and_nonfinite_values_survive() {
     use sporo_core::streams::{Stream, case_rng_key};
@@ -1149,6 +1191,40 @@ fn run_refusals() {
         assert!(p.cli(&["run", "abandon", id], false).contains("SP0070"));
     }
     assert_eq!(before, p.hashes());
+}
+
+/// AC-M1-06. Preparing a run checks every stored case before it stores a fact or starts the simulator.
+#[test]
+fn run_missing_summary_field() {
+    for field in ["player", "absent"] {
+        let p = Project::search("ok");
+        let edit = |name: &str, from: &str, to: String| {
+            let path = p.0.join("habitats").join(name);
+            let text = fs::read_to_string(&path).unwrap();
+            assert_eq!(text.matches(from).count(), 1);
+            fs::write(path, text.replace(from, &to)).unwrap();
+        };
+        let selected = format!("summarize_input = [\"{field}\"]\n[units]");
+        edit("bot_matches.sim.toml", "[units]", selected);
+        let marker = "root = Path(__file__).parent";
+        let touch = format!("{marker}\n(root.parent / \".sporo\" / \"started\").touch()");
+        edit("owner.py", marker, touch);
+        let before = p.hashes();
+        let text = p.cli(&["run", "setup.toml"], field == "player");
+        let started = p.0.join(".sporo/started").exists();
+        if field == "player" {
+            assert!(started);
+            continue;
+        }
+        assert!(
+            text.contains("SP0051")
+                && text.contains(&format!("case {:064x} missing", 1))
+                && text.contains("field absent"),
+            "{text}"
+        );
+        assert!(!started);
+        assert_eq!(p.hashes(), before);
+    }
 }
 
 /// AC-M1-31. A real process timeout uses the adapter's retry budget on the pool.

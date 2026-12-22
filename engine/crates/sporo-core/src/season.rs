@@ -157,6 +157,9 @@ pub trait Simulator {
     type Session<'a>: Session<Error = Self::Error>
     where
         Self: 'a;
+    fn validate_cases(&self, _cases: &[Case]) -> Result<(), Self::Error> {
+        Ok(())
+    }
     fn identity(&self, baseline: &Value, case: &str) -> Result<Identity, Self::Error>;
     fn start(
         &self,

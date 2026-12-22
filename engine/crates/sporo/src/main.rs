@@ -4,6 +4,25 @@ mod promotion;
 mod search;
 use sporo_plan::{Error, HELP, manifest, project, setup};
 use std::{env, fs, path::Path, process::ExitCode};
+fn store_message(e: sporo_core::store::Error) -> String {
+    match e {
+        sporo_core::store::Error::UnknownLayout(version) => format!(
+            "unsupported store layout {version}, expected layout {}. Use a new store.",
+            sporo_core::store::Layout::V2 as i64
+        ),
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn old_store_diagnostic() {
+    // AC-M1-36. All commands opening a store share this message.
+    assert_eq!(
+        store_message(sporo_core::store::Error::UnknownLayout(1)),
+        "unsupported store layout 1, expected layout 2. Use a new store."
+    );
+}
+
 fn read(p: &Path) -> Result<Vec<u8>, String> {
     fs::read(p).map_err(|e| format!("{}:1: SP0004 {e}", p.display()))
 }

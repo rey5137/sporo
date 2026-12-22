@@ -14,10 +14,14 @@ fn blob_before_row_first_write_expiry_and_sweep() {
 /// AC-M1-36
 #[test]
 fn layout_round_trip_and_unknown_version() {
+    let old = Connection::open_in_memory().unwrap();
+    old.execute_batch("CREATE TABLE layout(version INTEGER); INSERT INTO layout VALUES(1);")
+        .unwrap();
+    assert!(matches!(Sqlite::connect(old), Err(Error::UnknownLayout(1))));
     let factory = || Sqlite::memory().unwrap();
 
     let store = Sqlite::connect(factory().0).unwrap();
-    assert_eq!(store.layout(), Ok(Layout::V1));
+    assert_eq!(store.layout(), Ok(Layout::V2));
     store.0.execute("UPDATE layout SET version=42", []).unwrap();
     assert!(matches!(
         Sqlite::connect(store.0),
@@ -56,18 +60,19 @@ fn required_fields_and_immutable_projections() {
         result_kind: "ok".into(),
     };
     m.save(&mut b, &run, b"out", &[], None, 0).unwrap();
-    let result = result(b"out", b.put(b"k").unwrap());
-    m.save(&mut b, &result, b"result", &[run.key()], None, 0)
+    let (result, bytes) = result(b"out", b.put(b"k").unwrap());
+    m.save(&mut b, &result, &bytes, &[run.key()], None, 0)
         .unwrap();
     let ok: bool =
         m.0.query_row(
-            "SELECT run_key=?1 AND output_hash=?2 AND fuel=12 AND result_kind='ok'
-         AND case_hash=?1 AND simulator_id=?1 AND settings_hash=?1 AND result_hash=?3
-         FROM runs CROSS JOIN results",
+            "SELECT run_key=?1 AND runs.output_hash=?2 AND fuel=12 AND result_kind='ok'
+         AND g.output_hash=?2 AND simulator_id=?1 AND settings_hash=?1 AND case_hash=?3 AND position=0
+         FROM runs CROSS JOIN results r JOIN result_groups g ON g.id=r.group_id
+         JOIN result_index i ON i.group_id=g.id AND i.batch=r.fact",
             params![
                 h.to_string(),
                 Sha256::digest(b"out").to_string(),
-                Sha256::digest(b"result").to_string()
+                h.0.as_slice()
             ],
             |r| r.get(0),
         )
@@ -75,7 +80,9 @@ fn required_fields_and_immutable_projections() {
     assert!(ok);
     for sql in [
         "UPDATE facts SET blob_hash='bad'",
-        "UPDATE results SET result_hash='bad'",
+        "UPDATE results SET group_id=2",
+        "UPDATE result_groups SET settings_hash='bad'",
+        "INSERT OR REPLACE INTO result_groups SELECT 2,output_hash,simulator_id,settings_hash FROM result_groups",
         "INSERT OR REPLACE INTO runs SELECT fact,run_key,output_hash,500,result_kind,trace_hash FROM runs",
         "UPDATE runs SET fuel=1",
         "DELETE FROM results",
@@ -93,8 +100,14 @@ fn required_fields_and_immutable_projections() {
 fn immutable_summary_sources() {
     let mut m = Sqlite::memory().unwrap();
     let mut b = Memory::default();
-    let a = ResultKey(Sha256::digest(b"a"));
-    let z = ResultKey(Sha256::digest(b"z"));
+    let mut batch = |data: &[u8]| {
+        let h = b.put(data).unwrap();
+        let producer = m.save(&mut b, &run(h, data), data, &[], None, 0).unwrap();
+        let (fact, bytes) = result(data, h);
+        m.save(&mut b, &fact, &bytes, &[producer], None, 0).unwrap()
+    };
+    let a = batch(b"a");
+    let z = batch(b"z");
     for set in [vec![a], vec![z], vec![a, z], vec![z, a]] {
         m.save_units(&mut b, b"[]", &set, 0).unwrap();
     }
@@ -281,25 +294,13 @@ fn collected_dependency() {
     let case_hash = b.put(b"case").unwrap();
     let simulator_id = SimId(b.put(b"simulator").unwrap());
     let settings_hash = SettingsHash(b.put(b"settings").unwrap());
-    use Field::Hash;
-    let r = Fact::Result {
-        result_key: ResultKey(
-            hash_tuple(
-                "sporo/result/v1",
-                &[
-                    Hash(Sha256::digest(b"x")),
-                    Hash(case_hash),
-                    Hash(simulator_id.0),
-                    Hash(settings_hash.0),
-                ],
-            )
-            .unwrap(),
-        ),
-        case_hash,
+    let (r, bytes) = result_batch(
+        h,
         simulator_id,
         settings_hash,
-    };
-    m.save(&mut b, &r, b"result", &[k], None, 0).unwrap();
+        &[(case_hash, b"result".to_vec())],
+    );
+    m.save(&mut b, &r, &bytes, &[k], None, 0).unwrap();
     sporo_conformance::candidate(&mut m, &mut b, h, b"f");
     let root = m
         .save(
@@ -446,7 +447,7 @@ fn result_provenance() {
     for order in [[b"a", b"b"], [b"b", b"a"]] {
         let mut m = Sqlite::memory().unwrap();
         let mut b = Memory::default();
-        let result = result(b"same output", b.put(b"context").unwrap());
+        let (result, bytes) = result(b"same output", b.put(b"context").unwrap());
         for data in order {
             let r = m
                 .save(
@@ -458,7 +459,7 @@ fn result_provenance() {
                     0,
                 )
                 .unwrap();
-            m.save(&mut b, &result, b"x", &[r], None, 0).unwrap();
+            m.save(&mut b, &result, &bytes, &[r], None, 0).unwrap();
         }
         let mut expected = [b"a", b"b"].map(|d| Sha256::digest(d).to_string());
         expected.sort();
@@ -611,8 +612,8 @@ fn pinned_season_retains_verified_blobs() {
 fn restored_result_verifies_new_producer_and_preserves_history() {
     let mut m = Sqlite::memory().unwrap();
     let mut b = Memory::default();
-    let h = Sha256::digest(b"result");
-    let r = result(b"output", h);
+    let h = b.put(b"result").unwrap();
+    let (r, bytes) = result(b"output", h);
     let a = m
         .save(
             &mut b,
@@ -623,12 +624,13 @@ fn restored_result_verifies_new_producer_and_preserves_history() {
             0,
         )
         .unwrap();
-    m.save(&mut b, &r, b"result", &[a], None, 0).unwrap();
+    m.save(&mut b, &r, &bytes, &[a], None, 0).unwrap();
     m.collect(&mut b, 0, 0).unwrap();
+    b.put(b"result").unwrap();
     let producer = run(Sha256::digest(b"b"), b"output");
     let current = producer.key();
     assert_eq!(
-        m.save(&mut b, &r, b"result", &[current], None, 0),
+        m.save(&mut b, &r, &bytes, &[current], None, 0),
         Err(Error::Missing)
     );
     sporo_conformance::candidate(&mut m, &mut b, h, b"bundle");
@@ -645,7 +647,7 @@ fn restored_result_verifies_new_producer_and_preserves_history() {
         Err(Error::Missing)
     );
     m.save(&mut b, &producer, b"output", &[], None, 0).unwrap();
-    m.save(&mut b, &r, b"result", &[current], None, 0).unwrap();
+    m.save(&mut b, &r, &bytes, &[current], None, 0).unwrap();
     m.status(&b, root, Status::Saved, Status::Proposed, 0)
         .unwrap();
     m.collect(&mut b, 1, 0).unwrap();
@@ -781,24 +783,13 @@ fn input_split_is_closed() {
     );
 }
 
-fn result(output: &[u8], context: Sha256) -> Fact {
-    use Field::Hash;
-    let key = hash_tuple(
-        "sporo/result/v1",
-        &[
-            Hash(Sha256::digest(output)),
-            Hash(context),
-            Hash(context),
-            Hash(context),
-        ],
+fn result(output: &[u8], context: Sha256) -> (Fact, Vec<u8>) {
+    result_batch(
+        Sha256::digest(output),
+        SimId(context),
+        SettingsHash(context),
+        &[(context, b"result".to_vec())],
     )
-    .unwrap();
-    Fact::Result {
-        result_key: ResultKey(key),
-        case_hash: context,
-        simulator_id: SimId(context),
-        settings_hash: SettingsHash(context),
-    }
 }
 
 fn fossil(m: &mut Sqlite, b: &mut Memory, links: &[Key]) -> Key {
@@ -939,8 +930,8 @@ fn regression_surviving_result() {
         )
         .unwrap();
     m.collect(&mut b, 0, 3).unwrap();
-    let r = result(b"same", b.put(b"context").unwrap());
-    m.save(&mut b, &r, b"result", &[a], None, 0).unwrap();
+    let (r, bytes) = result(b"same", b.put(b"context").unwrap());
+    m.save(&mut b, &r, &bytes, &[a], None, 0).unwrap();
     m.collect(&mut b, 3, 3).unwrap();
     assert_eq!(m.read(a, 3), Err(Error::Missing));
     assert!(m.read(r.key(), 3).is_ok());
@@ -954,7 +945,7 @@ fn regression_surviving_result() {
             3,
         )
         .unwrap();
-    m.save(&mut b, &r, b"result", &[other], None, 3).unwrap();
+    m.save(&mut b, &r, &bytes, &[other], None, 3).unwrap();
     let root = fossil(&mut m, &mut b, &[r.key()]);
     m.status(&b, root, Status::Saved, Status::Proposed, 3)
         .unwrap();
@@ -972,20 +963,62 @@ fn regression_restored_units() {
         let producer = m
             .save(&mut b, &run(Sha256::digest(data), data), data, &[], None, 0)
             .unwrap();
-        let r = result(data, b.put(b"context").unwrap());
-        m.save(&mut b, &r, data, &[producer], None, 0).unwrap();
-        let table = m
-            .save_units(&mut b, b"[]", &[ResultKey(r.key().1)], 0)
-            .unwrap();
+        let (r, bytes) = result(data, b.put(b"context").unwrap());
+        m.save(&mut b, &r, &bytes, &[producer], None, 0).unwrap();
+        let table = m.save_units(&mut b, b"[]", &[r.key()], 0).unwrap();
         if data == b"b" {
             let root = fossil(&mut m, &mut b, &[table]);
             m.status(&b, root, Status::Saved, Status::Proposed, 0)
                 .unwrap();
         }
         m.collect(&mut b, 0, 0).unwrap();
-        assert_eq!(m.read(r.key(), 0), Err(Error::Missing));
+        assert_eq!(m.read(r.key(), 0).is_ok(), data == b"b");
         assert_eq!(m.read(table, 0).is_ok(), data == b"b");
     }
+}
+
+/// AC-M1-12, AC-M1-13. Each save adds its sources. Collected ones drop out, unknown ones still refuse.
+#[test]
+fn score_sources() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let h = b.put(b"set").unwrap();
+    let score = Fact::Score {
+        score_key: ScoreKey(h),
+        run_set_hash: h,
+        judge_version: "1".into(),
+        score_plan_hash: ScorePlanHash(h),
+        gates: "pass".into(),
+        vector: "[]".into(),
+    };
+    let mut links = vec![];
+    for data in [b"a", b"b"] {
+        m.collect(&mut b, 0, 0).unwrap();
+        b.put(b"set").unwrap();
+        let producer = m
+            .save(&mut b, &run(Sha256::digest(data), data), data, &[], None, 0)
+            .unwrap();
+        links.push(producer);
+        for _ in 0..2 {
+            m.save(&mut b, &score, b"calls", &[producer], None, 0)
+                .unwrap();
+            assert_eq!(m.read(score.key(), 0).unwrap().links, [producer]);
+        }
+    }
+    let root = fossil(&mut m, &mut b, &[score.key()]);
+    m.status(&b, root, Status::Saved, Status::Proposed, 0)
+        .unwrap();
+    m.collect(&mut b, 0, 0).unwrap();
+    assert_eq!(m.read(links[0], 0), Err(Error::Missing));
+    assert!(m.read(links[1], 0).is_ok());
+
+    m.status(&b, root, Status::Proposed, Status::Retired, 0)
+        .unwrap();
+    let unknown = Key(Kind::Run, Sha256::digest(b"unknown"));
+    m.save(&mut b, &score, b"calls", &[unknown], None, 0)
+        .unwrap();
+    let refused = m.status(&b, root, Status::Retired, Status::Proposed, 0);
+    assert_eq!(refused, Err(Error::Missing));
 }
 
 /// AC-M1-13
@@ -1035,15 +1068,15 @@ fn regression_mismatched_output() {
     let y = m
         .save(&mut b, &run(Sha256::digest(b"b"), b"y"), b"y", &[], None, 0)
         .unwrap();
-    let r = result(b"x", b.put(b"context").unwrap());
+    let (r, bytes) = result(b"x", b.put(b"context").unwrap());
     assert_eq!(
-        m.save(&mut b, &r, b"result", &[x, y], None, 0),
+        m.save(&mut b, &r, &bytes, &[x, y], None, 0),
         Err(Error::Corrupt)
     );
     assert_eq!(m.read(r.key(), 0), Err(Error::Missing));
-    m.save(&mut b, &r, b"result", &[x], None, 0).unwrap();
+    m.save(&mut b, &r, &bytes, &[x], None, 0).unwrap();
     assert_eq!(
-        m.save(&mut b, &r, b"result", &[y], None, 0),
+        m.save(&mut b, &r, &bytes, &[y], None, 0),
         Err(Error::Corrupt)
     );
 }
@@ -1095,18 +1128,18 @@ fn publication_retry_after_producer_collection() {
         )
         .unwrap();
     m.collect(&mut b, 0, 3).unwrap();
-    let r = result(b"out", b.put(b"context").unwrap());
-    m.save(&mut b, &r, b"result", &[a], None, 0).unwrap();
+    let (r, bytes) = result(b"out", b.put(b"context").unwrap());
+    m.save(&mut b, &r, &bytes, &[a], None, 0).unwrap();
     m.collect(&mut b, 3, 3).unwrap();
     assert_eq!(m.read(a, 3), Err(Error::Missing));
     assert_eq!(b.get(Sha256::digest(b"out")), Err(Error::Missing));
     let saved = m.read(r.key(), 3).unwrap();
-    assert_eq!(m.save(&mut b, &r, b"result", &[a], None, 3), Ok(r.key()));
+    assert_eq!(m.save(&mut b, &r, &bytes, &[a], None, 3), Ok(r.key()));
     assert_eq!(m.read(r.key(), 3).unwrap(), saved);
     assert_eq!(m.read(a, 3), Err(Error::Missing));
-    let wrong = result(b"other", Sha256::digest(b"context"));
+    let (wrong, bytes) = result(b"other", Sha256::digest(b"context"));
     assert_eq!(
-        m.save(&mut b, &wrong, b"result", &[a], None, 3),
+        m.save(&mut b, &wrong, &bytes, &[a], None, 3),
         Err(Error::Corrupt)
     );
 }
@@ -1445,7 +1478,7 @@ fn immutable_season_progress() {
 /// AC-M1-12, AC-M1-17
 #[test]
 fn result_batches_are_atomic() {
-    sporo_conformance::batches(Sqlite::memory().unwrap());
+    sporo_conformance::batches(|| Sqlite::memory().unwrap());
 }
 
 /// AC-M1-12, AC-M1-17. An expired orphan can be reused and swept before publication.
@@ -1493,4 +1526,92 @@ fn collection_between_batch_write_and_publication() {
             assert_eq!(writer.read(fact.key(), 1), Err(Error::Missing));
         }
     }
+
+    let path = "file:result-collection?mode=memory&cache=shared";
+    let mut writer = Sqlite::open(path).unwrap();
+    let mut b = Swept {
+        blobs: Memory::default(),
+        collector: Sqlite::open(path).unwrap(),
+    };
+    let h = b.put(b"context").unwrap();
+    let producer = writer
+        .save(&mut b.blobs, &run(h, b"out"), b"out", &[], None, 0)
+        .unwrap();
+    let row = result(b"out", h);
+    b.put(&row.1).unwrap();
+    b.collector.collect(&mut b.blobs, 0, 1).unwrap();
+    assert_eq!(
+        writer.save_batch(&mut b, &[row], &[], &[producer], 1),
+        Err(Error::Missing)
+    );
+    let found = writer.results(&b, Sha256::digest(b"out"), SimId(h), SettingsHash(h), &[h]);
+    assert_eq!(found, Ok(vec![None]));
+}
+
+/// AC-M1-12. Only the compact index grows by a row per distinct case.
+#[test]
+fn constant_rows_per_batch() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let counts = |m: &Sqlite| {
+        let mut q=m.0.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name!='result_index' ORDER BY name").unwrap();
+        q.query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|t| {
+                m.0.query_row(&format!("SELECT count(*) FROM {}", t.unwrap()), [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let deltas = [1, 3475].map(|n| {
+        // A new output each time, so both batches also add their group.
+        let data = format!("out {n}").into_bytes();
+        let h = b.put(&data).unwrap();
+        let producer = m.save(&mut b, &run(h, &data), &data, &[], None, 0).unwrap();
+        let cases: Vec<_> = (0..n)
+            .map(|i| (b.put(format!("{i}-{n}").as_bytes()).unwrap(), vec![1]))
+            .collect();
+        let row = result_batch(h, SimId(h), SettingsHash(h), &cases);
+        let before = counts(&m);
+        m.save_batch(&mut b, &[row], &[], &[producer], 0).unwrap();
+        counts(&m)
+            .into_iter()
+            .zip(before)
+            .map(|(a, b)| a - b)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(deltas[0], deltas[1]);
+    assert_eq!(
+        m.0.query_row("SELECT count(*) FROM result_index", [], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        3476
+    );
+}
+
+/// AC-M1-13. A packed case can have its own grace period, independent of the batch blob.
+#[test]
+fn packed_case_grace_period() {
+    let mut m = Sqlite::memory().unwrap();
+    let mut b = Memory::default();
+    let case = b.put(b"case alone").unwrap();
+    m.collect(&mut b, 0, 10).unwrap();
+    let h = b.put(b"out").unwrap();
+    let producer = m
+        .save(&mut b, &run(h, b"out"), b"out", &[], None, 1)
+        .unwrap();
+    let row = result_batch(h, SimId(h), SettingsHash(h), &[(case, vec![1])]);
+    m.save_batch(&mut b, &[row], &[], &[producer], 1).unwrap();
+    let find = |m: &Sqlite, b: &Memory| {
+        let found = m.results(b, h, SimId(h), SettingsHash(h), &[case]).unwrap();
+        found[0].is_some()
+    };
+    m.collect(&mut b, 10, 10).unwrap();
+    assert!(find(&m, &b));
+    assert_eq!(b.get(case).unwrap(), b"case alone");
+    m.collect(&mut b, 20, 10).unwrap();
+    assert!(!find(&m, &b));
+    assert_eq!(b.get(case), Err(Error::Missing));
 }

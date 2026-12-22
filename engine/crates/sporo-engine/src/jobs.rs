@@ -37,7 +37,7 @@ pub fn plan(stage: Stage, baseline: GenomeHash, slots: &[Sha256]) -> Option<(Sta
 struct Evaluation {
     run: Key,
     output: Sha256,
-    results: Vec<ResultKey>,
+    sources: BTreeSet<Key>,
     set: Vec<u8>,
     score: ScoreKey,
 }
@@ -232,26 +232,17 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         self.read(key)
     }
     fn evaluation(&self, r: &Run, row: &Row) -> Result<Evaluation> {
-        let side = |output| {
-            let results: Vec<_> = r
-                .rows
-                .iter()
-                .map(|&case| ResultKey::derive(output, case, r.search.sim, r.search.settings))
-                .collect();
-            let data = json!({
-                "output": Sha256::to_string(&output),
-                "results": results.iter().map(|k| k.0.to_string()).collect::<Vec<_>>()
-            });
-            (results, data)
-        };
-        let (_, baseline) = side(self.grown(r, r.seed.genome.hash())?.blob);
-        let (results, candidate) = side(row.blob);
-        let set = canonical(&json!({"baseline":baseline,"candidate":candidate}))?;
+        let baseline = self.grown(r, r.seed.genome.hash())?;
+        let set = canonical(&json!({
+            "baseline":baseline.blob.to_string(),"candidate":row.blob.to_string(),
+            "inputs":r.search.inputs.0.to_string(),"sim":r.search.sim.0.to_string(),
+            "settings":r.search.settings.0.to_string()
+        }))?;
         let score = score_key(Sha256::digest(&set), r.search.measures, r.score_plan, JUDGE);
         Ok(Evaluation {
             run: row.fact.key(),
             output: row.blob,
-            results,
+            sources: [baseline.fact.key(), row.fact.key()].into(),
             set,
             score,
         })
@@ -290,7 +281,7 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
                 vector,
             },
             &canonical(&Value::Array(calls))?,
-            &[],
+            &e.sources.iter().copied().collect::<Vec<_>>(),
         )?;
         let row = self.read(key)?;
         Ok((row.blob, gate(&row)?))
@@ -472,18 +463,24 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         if matches!(job, Work::Grow(_)) || output.1.is_some() {
             return Ok((Task::Cached(output), None));
         }
-        let e = self.evaluation(r, &row)?;
+        let mut e = self.evaluation(r, &row)?;
         if baseline && precheck {
             self.precheck(r, e.output, pool)?;
         }
         if let Some(score) = self.cached(Key(Kind::Score, e.score.0))? {
             return Ok((Task::Cached((score.blob, gate(&score)?)), None));
         }
-        let mut cached = Vec::new();
-        for key in &e.results {
-            cached.push(match self.cached(Key(Kind::Result, key.0))? {
-                Some(row) => Some(decode(&self.blobs.get(row.blob)?)?),
-                None => None,
+        let mut cached = Vec::with_capacity(r.rows.len());
+        let (sim, settings) = (r.search.sim, r.search.settings);
+        for saved in self
+            .meta
+            .results(self.blobs, e.output, sim, settings, &r.rows)?
+        {
+            cached.push(if let Some(result) = saved {
+                e.sources.insert(result.batch);
+                Some(decode(&result.bytes)?)
+            } else {
+                None
             });
         }
         let tuned = decode(&self.blobs.get(e.output)?)?;
@@ -501,20 +498,16 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
             Some(e),
         ))
     }
-    fn batch(&mut self, r: &Run, e: &Evaluation, batch: Batch) -> Result<()> {
+    fn batch(&mut self, r: &Run, e: &mut Evaluation, batch: Batch) -> Result<()> {
         let mut rows = Vec::with_capacity(batch.len());
         for (i, value) in batch {
-            let fact = Fact::Result {
-                result_key: e.results[i],
-                case_hash: r.rows[i],
-                simulator_id: r.search.sim,
-                settings_hash: r.search.settings,
-            };
-            rows.push((fact, canonical(&value)?));
+            rows.push((r.rows[i], canonical(&value)?));
         }
+        let packed = store::result_batch(e.output, r.search.sim, r.search.settings, &rows);
+        e.sources.insert(packed.0.key());
         self.meta.save_batch(
             self.blobs,
-            &rows,
+            &[packed],
             &[&r.identity.simulator, &r.identity.settings],
             &[e.run],
             self.now,
@@ -594,7 +587,7 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
                         match event {
                             Event::Batch(batch) => {
                                 if !errors.contains_key(&i)
-                                    && let Err(err) = self.batch(r, e.as_ref().unwrap(), batch)
+                                    && let Err(err) = self.batch(r, e.as_mut().unwrap(), batch)
                                 {
                                     errors.insert(i, err);
                                 }

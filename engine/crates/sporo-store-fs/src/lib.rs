@@ -304,3 +304,27 @@ fn staging_and_reuse() {
     assert_eq!(fs::read_dir(&path).unwrap().count(), 3);
     fs::remove_dir_all(path).unwrap();
 }
+
+/// AC-M1-12. Large batch verification checks each file, including the last chunk.
+#[test]
+fn verify_case_files() {
+    let path = std::env::temp_dir().join(format!("sporo-verify-{}", std::process::id()));
+    let mut folder = Folder::open(path.clone()).unwrap();
+    let h = folder.put(b"case").unwrap();
+    let mut keys = vec![h; 129];
+    folder.verify(&keys).unwrap();
+    let other = Sha256::digest(b"other");
+    keys[128] = other;
+    assert_eq!(folder.verify(&keys), Err(Error::Missing));
+    let dest = path.join(other.to_string());
+    fs::write(&dest, b"changed").unwrap();
+    assert_eq!(folder.verify(&keys), Err(Error::Corrupt));
+    #[cfg(unix)]
+    {
+        fs::remove_file(&dest).unwrap();
+        fs::write(path.join("target"), b"other").unwrap();
+        std::os::unix::fs::symlink("target", dest).unwrap();
+        assert_eq!(folder.verify(&keys), Err(Error::Corrupt));
+    }
+    fs::remove_dir_all(path).unwrap();
+}

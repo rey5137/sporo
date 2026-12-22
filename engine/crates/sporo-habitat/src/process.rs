@@ -83,6 +83,39 @@ fn pipe() -> Result<(Stdio, UnixStream, UnixStream)> {
     Ok((Stdio::from(OwnedFd::from(remote)), local, cancel))
 }
 
+// D-78. Avoid constructing a second tree for a large summary when serde_json already
+// writes the canonical form. Strings use the same escaping as the core JSON writer.
+fn already_canonical(value: &Value) -> bool {
+    match value {
+        Value::Number(n) => n.as_i64().is_some_and(|i| i.unsigned_abs() < 1 << 53),
+        Value::Array(items) => items.iter().all(already_canonical),
+        Value::Object(map) => {
+            map.keys()
+                .map(|k| k.encode_utf16())
+                .is_sorted_by(|a, b| a.clone().cmp(b.clone()).is_lt())
+                && map.values().all(already_canonical)
+        }
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn summary_wire_bytes() {
+    use serde_json::json;
+    // AC-M1-04, AC-M1-06. Preserve JCS ordering and numeric refusals.
+    let row = json!({"input":{"ids":["🦀","\"\n"],"numbers":[0,-2]},"units":[],"result":null});
+    assert!(already_canonical(&row));
+    assert_eq!(serde_json::to_vec(&row).unwrap(), canonical(&row).unwrap());
+    for special in [
+        json!(1.0),
+        json!(9007199254740992_u64),
+        json!({"\u{e000}":1,"🦀":2}),
+    ] {
+        assert!(!already_canonical(&special));
+    }
+}
+
 fn infra(e: impl ToString) -> Error {
     Error::InfraError(e.to_string())
 }
@@ -212,7 +245,11 @@ impl Process {
             .checked_add(1)
             .ok_or_else(|| infra("sequence overflow"))?;
         msg["seq"] = seq.into();
-        let mut bytes = canonical(&msg)?;
+        let mut bytes = if msg["op"] == "summarize" && already_canonical(&msg) {
+            serde_json::to_vec(&msg).map_err(infra)?
+        } else {
+            canonical(&msg)?
+        };
         bytes.push(b'\n');
         if bytes.len() > MAX_LINE {
             return Err(infra("request over 64 MiB"));

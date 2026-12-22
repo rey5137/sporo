@@ -81,6 +81,16 @@ impl Habitat {
         let mut units = BTreeMap::new();
         for c in cases {
             c.validate_structure().map_err(Error::Case)?;
+            if let Some(fields) = &self.summarize_input {
+                for field in fields {
+                    if c.input.get(field).is_none() {
+                        return Err(Error::Setup(format!(
+                            "case {} missing summarize_input field {field}",
+                            c.case
+                        )));
+                    }
+                }
+            }
             for unit in &c.units {
                 if unit.tags.len() != tags.len()
                     || unit.tags.iter().any(|(k, v)| {
@@ -293,18 +303,33 @@ impl<'a> ProcessSimulator<'a> {
             .flat_map(|c| &c.units)
             .map(|u| (u.id.as_str(), &u.tags))
             .collect();
-        let rows: Vec<_> = cases
-            .iter()
-            .zip(results)
-            .map(|(c, r)| json!({"case":c.case,"input":c.input,"result":r,"units":c.units}))
-            .collect();
+        let fields = &self.habitat.summarize_input;
+        let message = || {
+            let rows = cases
+                .iter()
+                .zip(results)
+                .map(|(c, r)| {
+                    let input = match fields {
+                        None => c.input.clone(),
+                        Some(fields) => Value::Object(
+                            fields
+                                .iter()
+                                .map(|k| (k.clone(), c.input[k].clone()))
+                                .collect(),
+                        ),
+                    };
+                    let mut row = json!({"case":c.case,"result":r,"units":c.units});
+                    row["input"] = input;
+                    row
+                })
+                .collect();
+            let mut msg = json!({"op":"summarize"});
+            msg["cases"] = Value::Array(rows);
+            msg
+        };
         let ms = self.habitat.timeouts.call_ms;
         self.retry(4, |p| {
-            let records = values(
-                p.call(json!({"op":"summarize","cases":rows}), ms)?,
-                "records",
-                units.len(),
-            )?;
+            let records = values(p.call(message(), ms)?, "records", units.len())?;
             let mut sorted = BTreeMap::new();
             for r in records {
                 let id = r["unit"].as_str().ok_or_else(|| bad("missing unit"))?;
@@ -412,6 +437,9 @@ impl sporo_core::measure::MeasureSet for ProcessSimulator<'_> {
 impl Simulator for Habitat {
     type Error = Error;
     type Session<'a> = ProcessSimulator<'a>;
+    fn validate_cases(&self, cases: &[Case]) -> Result<()> {
+        self.validate(cases)
+    }
     fn identity(&self, baseline: &Value, case: &str) -> Result<Identity> {
         let session = ProcessSimulator::start(self, baseline, case)?;
         let id = session.ids.clone().unwrap();

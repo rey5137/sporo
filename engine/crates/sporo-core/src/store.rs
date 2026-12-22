@@ -22,13 +22,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, PartialEq, Eq)]
 #[repr(i64)]
 pub enum Layout {
-    V1 = 1,
+    V2 = 2,
 }
 impl TryFrom<i64> for Layout {
     type Error = Error;
     fn try_from(v: i64) -> Result<Self> {
         match v {
-            1 => Ok(Self::V1),
+            2 => Ok(Self::V2),
             _ => Err(Error::UnknownLayout(v)),
         }
     }
@@ -112,10 +112,10 @@ pub enum Fact {
         fuel: i64,
         result_kind: String,
     },
-    /// Supply producing runs as links so equal results share one payload.
+    /// D-77. Producing runs are supplied as links, outside the batch identity.
     Result {
-        result_key: ResultKey,
-        case_hash: Sha256,
+        batch_hash: Sha256,
+        cases: Vec<Sha256>,
         simulator_id: SimId,
         settings_hash: SettingsHash,
     },
@@ -214,11 +214,15 @@ pub fn references(fact: &Fact) -> (Vec<Sha256>, Vec<Key>) {
         Units { .. } => (vec![], vec![]),
         Input { row_hash, .. } => (vec![*row_hash], vec![]),
         Result {
-            case_hash,
+            cases,
             simulator_id,
             settings_hash,
             ..
-        } => (vec![*case_hash, simulator_id.0, settings_hash.0], vec![]),
+        } => {
+            let mut blobs = vec![simulator_id.0, settings_hash.0];
+            blobs.extend(cases);
+            (blobs, vec![])
+        }
         Call {
             input_hash,
             senses_hash,
@@ -290,7 +294,7 @@ impl Fact {
         match self {
             Self::After { season, .. } => Key(Kind::After, *season),
             Self::Run { run_key, .. } => Key(Kind::Run, run_key.0),
-            Self::Result { result_key, .. } => Key(Kind::Result, result_key.0),
+            Self::Result { batch_hash, .. } => Key(Kind::Result, *batch_hash),
             Self::Units { table_hash, .. } => Key(Kind::Units, *table_hash),
             Self::Input { input_hash, .. } => Key(Kind::Input, input_hash.0),
             Self::Call { call_id, .. } => Key(Kind::Call, *call_id),
@@ -343,6 +347,60 @@ impl Row {
         )
     }
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredResult {
+    pub batch: Key,
+    pub bytes: Vec<u8>,
+}
+
+/// D-77. Fixed width identities, followed by length-framed canonical results.
+/// The prefix binds the file to its ordered cases even when all values are identical.
+pub fn result_batch(
+    output: Sha256,
+    sim: SimId,
+    settings: SettingsHash,
+    rows: &[(Sha256, Vec<u8>)],
+) -> (Fact, Vec<u8>) {
+    let cases: Vec<_> = rows.iter().map(|r| r.0).collect();
+    let batch_hash = batch_id(output, sim, settings, &cases);
+    let mut data = batch_hash.0.to_vec();
+    for (_, bytes) in rows {
+        data.extend((bytes.len() as u64).to_be_bytes());
+        data.extend(bytes);
+    }
+    (
+        Fact::Result {
+            batch_hash,
+            cases,
+            simulator_id: sim,
+            settings_hash: settings,
+        },
+        data,
+    )
+}
+
+pub fn batch_id(output: Sha256, sim: SimId, settings: SettingsHash, cases: &[Sha256]) -> Sha256 {
+    let mut data = b"sporo/result-batch/v1".to_vec();
+    for h in [output, sim.0, settings.0].iter().chain(cases) {
+        data.extend(h.0);
+    }
+    Sha256::digest(&data)
+}
+
+pub fn batch_values(data: &[u8], id: Sha256) -> Result<Vec<&[u8]>> {
+    let mut rest = data.strip_prefix(&id.0).ok_or(Error::Corrupt)?;
+    let mut out = Vec::new();
+    while !rest.is_empty() {
+        let (size, tail) = rest.split_at_checked(8).ok_or(Error::Corrupt)?;
+        let n = usize::try_from(u64::from_be_bytes(size.try_into().unwrap()))
+            .map_err(|_| Error::Corrupt)?;
+        let (value, tail) = tail.split_at_checked(n).ok_or(Error::Corrupt)?;
+        out.push(value);
+        rest = tail;
+    }
+    Ok(out)
+}
+
 pub trait MetaStore {
     fn layout(&self) -> Result<Layout>;
     fn insert(
@@ -363,6 +421,16 @@ pub trait MetaStore {
         next: Status,
         now: i64,
     ) -> Result<()>;
+    /// Resolve cases of one output in request order, reading each distinct result blob once.
+    /// The arguments are the fields of each case's result key (R-STO-07).
+    fn results(
+        &self,
+        b: &dyn BlobStore,
+        output: Sha256,
+        sim: SimId,
+        settings: SettingsHash,
+        cases: &[Sha256],
+    ) -> Result<Vec<Option<StoredResult>>>;
     fn keys(&self) -> Result<Vec<Key>>;
     fn collect(&mut self, b: &mut dyn BlobStore, now: i64, grace: u64) -> Result<()>;
     /// R-STO-03. Write shared and primary blobs first, then commit all rows or none.
@@ -401,20 +469,16 @@ pub trait MetaStore {
         &mut self,
         b: &mut dyn BlobStore,
         rows: &[u8],
-        results: &[ResultKey],
+        batches: &[Key],
         now: i64,
     ) -> Result<Key> {
-        let links = results
-            .iter()
-            .map(|r| Key(Kind::Result, r.0))
-            .collect::<Vec<_>>();
         self.save(
             b,
             &Fact::Units {
                 table_hash: Sha256::digest(rows),
             },
             rows,
-            &links,
+            batches,
             None,
             now,
         )

@@ -186,6 +186,7 @@ Batching changes nothing a case sees: each case is still one call with no state 
 manifest lists the simulator files and version. Hash the files, version and settings into the simulator id (SimId). The settings
 include the language, its version and the SDK version reported at handshake (D-66). SimId enters every result's key
 (`engine/21` R-STO-07). Changing a listed file runs the simulations again and reuses the bodies' outputs.
+The optional list of input fields for summary belongs only to MeasureId (D-78).
 
 **R-CORE-20** `MVP1` **Checked every season.** Besides the check before the first season (R-CORE-16), each season
 rechecks 1% of distinct results rounded up (at least 20 or all if fewer), including reused results, before scoring.

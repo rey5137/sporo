@@ -64,6 +64,14 @@ def test_invalid_wire(line):
         _decode(line)
 
 
+def test_summary_wire_validation():
+    """AC-M1-04, AC-M1-06. Keep the same wire checks without a second full encoding."""
+    for literal in (b"1e20", b"-9007199254740992.0", b"Infinity", b"-Infinity", b'"\\udfff"'):
+        with pytest.raises(ValueError):
+            _decode(b'{"op":"summarize","cases":[{"input":' + literal + b"}]}")
+    assert _decode(b'[1e21, 9007199254740991, 0.25, "\\ud83d\\ude00"]') == [1e21, 2**53 - 1, 0.25, "😀"]
+
+
 def test_protocol_and_hash_mismatches():
     session = _Session()
     with pytest.raises(_Fault, match="protocol"):
