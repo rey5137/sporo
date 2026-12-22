@@ -83,13 +83,23 @@ Spec: `mvp1/31` (R-M1-01..07, AC-M1-01..38), `delivery/62` §1 and `reference/92
 | MVP1.15 | fossil and bundle | Implement RFC 0003. Include MeasureId, SimId, guarantee, template hash, pins and versions. Round-trip the bundle and test the proposed fossil write. | AC-M1-20, AC-M1-37 |
 | MVP1.16 | `sporo-engine` replay | Replay a stored season from the stores and decisions log without rebuilding or calling the simulator or measures. Refuse a different engine version. | AC-M1-21 |
 | MVP1.17 | `sporo why`, `diff`, `debug` | Explain a decision from its trace, compare behaviour and debug one case. Hide promotion details. | AC-M1-22 |
-| MVP1.18 | measurements, card run, CI | Commit D-40 constants with host and path removed. Derive defaults, run the short card setup (25 seasons, D-76) with one and four workers and compare a short golden run on every runner. | AC-M1-11, AC-M1-23, AC-M1-24, AC-M1-28 |
+| MVP1.18 | measurements, card run, CI | Commit D-40 constants with host and path removed. Derive defaults, run the short card setup (25 seasons, D-76) with one and four workers in a separate CI workflow started by hand and compare a short golden run on every runner. | AC-M1-11, AC-M1-23, AC-M1-24, AC-M1-28 |
 | MVP1.19 | `habitats/economy/` design | Time-box a search for a permissively licensed game to simulate from source. Otherwise document independent baseline tuning. Freeze the player model, measures, targets, gates, baseline and promotion generator with hashes in one commit before any search. | AC-M1-38 |
 | MVP1.20 | `habitats/economy/`, `examples/economy.toml` | Use only the protocol and SDK. Enforce the PR path check. Beat the frozen baseline and report its raw measures and the best of N random genomes on the same budget. | AC-M1-25 |
 | MVP1.21 | `sporo-plan`, `examples/`, `CHANGELOG.md` | Add language Level 1 under its RFC. Compile both examples to the same plans as TOML. Publish the changelog for SemVer 0.1.0. | AC-M1-26, AC-M1-27 |
 
 For a criterion shared across slices, test the part introduced by each slice. For example, MVP1.3 checks
 compilation of the card setup and MVP1.18 checks the run itself.
+
+**Card search in CI (MVP1.18).** The search runs on GitHub's standard Linux runners, outside the checks of each push.
+
+- Start it by hand (`workflow_dispatch`). GitHub offers that only once the workflow file is on `main`; before that, start it
+  by a push to a branch kept for it.
+- Run one job with one worker and one with four. A last job compares elites, scores and organ states byte for byte.
+- Pin the exact Python version, which is part of SimId (D-66).
+- Upload each job's store, also when the job fails or runs out of time, so that a later job or a local run can resume it.
+- Never run the promotion test there. It spends the set (D-60) and a runner's disk is discarded. Run it once on the
+  downloaded store and keep that store.
 
 **Model:** opus/high for MVP1.1, MVP1.2, MVP1.4, MVP1.6, MVP1.8, MVP1.10, MVP1.11, MVP1.12, MVP1.13, MVP1.14,
 MVP1.15, MVP1.16 and MVP1.19. Use sonnet/medium for the rest. Review MVP1.5 at high.
