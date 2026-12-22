@@ -36,3 +36,4 @@ runs the parity test of R-M0-15. A change merges only with CI green.
 
 **R-QA-08** `MVP0` The same seed must give the same result on every CI runner: a test that passes on one Python version
 or operating system and fails on another is a determinism bug, never a flaky test.
+`MVP1` The golden runs of the engine pin CPython 3.12.10 and compare with committed fixtures (D-85).

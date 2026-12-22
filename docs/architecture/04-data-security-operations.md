@@ -223,10 +223,10 @@ that ran it; a season is pinned to one machine type; other types are used only a
 
 ### 10.2 Sizing
 
-The rough estimate of `engine/26` §3 is a hypothesis until measured (D-40). The architecture's part is to make the
+`engine/26` §3 has the first measured sizes (D-40, D-85). The architecture's part is to keep
 measurement cheap: each job records fuel, wall time, the stage it stopped at and the cache hits, as events (§10.3).
-The first numbers to measure in MVP 1: sandbox start cost with copy-on-write setup off, cost per case of a real
-simulator under each adapter of §6.3, and the share of runs answered from the cache.
+MVP 1 has measured the sandbox start and the cost per case of a real
+simulator in a Python process. The share of runs answered from the cache is still to measure.
 
 ### 10.3 Observability
 

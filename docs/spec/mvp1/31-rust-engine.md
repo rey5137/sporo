@@ -84,7 +84,8 @@ to its birth niche in child order. Use cell `min(changed * 10 / baseline_items, 
 use one unnamed archive scored overall. Propose the best overall elite across niches.
 
 **R-M1-05** `MVP1` **Run.** Run the baseline as a genome through the same template, sandbox, simulator and
-judge as the children. Workers run in a thread pool sized by `--workers N` or available parallelism.
+judge as the children. Workers run in a thread pool sized by `--workers N`, or by default from the measured sizes
+(D-85).
 Apply D-75 for checks, restarts, reporting and `sporo run abandon`. A timeout is an infrastructure failure (D-61). For promotion spawn
 `sporo-judge-runner` with its own simulator working directory and sole access to promotion inputs and the vault.
 Ask it to check the set before the first season and to test the best candidate after the last (D-79).
@@ -157,6 +158,6 @@ version from stored data and decisions.
 - **R-SEC-04 and R-SCL-06.** The private judge runs in a separate process already in MVP 1. Workers are threads.
   Cache compiled machine code in memory only (D-59).
 - **R-QA-07.** Keep all MVP 0 jobs. On each pull request and push to `main`, run `cargo fmt --check`,
-  `cargo clippy` and `cargo test` on Linux x86_64 and macOS arm64. Test the Python SDK on Python 3.12 and 3.13
-  on both platforms. Rebuild the template with the pinned toolchain and compare it with the committed WASM.
+  `cargo clippy` and `cargo test` on Ubuntu 24.04 x86_64 and arm64 and on macOS arm64. Test the Python SDK on Python
+  3.12 and 3.13 on both platforms. Rebuild the template with the pinned toolchain and compare it with the committed WASM.
   Check the short golden run on every runner. Extend the local verification script with the engine and SDK checks.

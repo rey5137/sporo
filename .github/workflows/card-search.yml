@@ -1,0 +1,93 @@
+name: Card search
+
+# The full card run with one and with four workers, outside the checks of each push (AC-M1-24, D-85). GitHub
+# offers a manual start only once this file is on main; before that, push to the branch `card-search`.
+on:
+  workflow_dispatch:
+    inputs:
+      resume_run_id:
+        description: Id of an earlier run whose stores this search goes on from
+        required: false
+        type: string
+  push:
+    branches: [card-search]
+
+permissions:
+  contents: read
+
+jobs:
+  search:
+    name: Search (${{ matrix.workers }} workers)
+    # Not ubuntu-latest: setup-python has no 3.12.10 for Ubuntu 26.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        workers: [1, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12.10'
+      - run: rustup toolchain install stable --profile minimal
+      # The whole workspace: sporo-judge-runner must be next to sporo
+      - run: cargo build --release --workspace --locked
+        working-directory: engine
+      # The search gets the train rows only. The promotion test is never run here (D-60)
+      - name: Export the inputs
+        run: |
+          python3 -I habitats/locm/export.py
+          rm habitats/locm/out/promotion.jsonl
+      - name: Take the earlier store
+        if: inputs.resume_run_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: store-${{ matrix.workers }}
+          path: .sporo
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ github.token }}
+      - name: Import the train rows
+        run: engine/target/release/sporo inputs import --split train habitats/locm/out/train.jsonl
+      - run: engine/target/release/sporo plan show examples/cardgame_short.toml
+      # Shorter than the job, so the store is still uploaded
+      - name: Search
+        shell: bash
+        run: |
+          timeout --kill-after=1m 320m \
+            engine/target/release/sporo run examples/cardgame_short.toml --workers ${{ matrix.workers }} \
+            | tee "$RUNNER_TEMP/run.log"
+          grep -qF 'promotion not tested: no fresh promotion inputs' "$RUNNER_TEMP/run.log"
+      - name: Keep the store
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: store-${{ matrix.workers }}
+          path: .sporo/
+          include-hidden-files: true
+          if-no-files-found: error
+
+  compare:
+    name: Compare one and four workers
+    needs: search
+    if: ${{ !cancelled() }}
+    # The same image as the search
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: store-1
+          path: ${{ runner.temp }}/store-1
+      - uses: actions/download-artifact@v8
+        with:
+          name: store-4
+          path: ${{ runner.temp }}/store-4
+      - name: Compare elites, scores and organ states
+        shell: bash
+        run: |
+          python3 -I .github/scripts/compare_stores.py "$RUNNER_TEMP/store-1" "$RUNNER_TEMP/store-4" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

@@ -797,7 +797,7 @@ Items 3 through 5 were decided by the owner on 2026-12-22.
    Workers grow, simulate and judge through ports. They have no
    store, blob, queue or log handles. Ring 2 calls the core pool port. Ring 4 supplies scoped threads.
    Within a step, equal genomes wait for the first job and reuse its work.
-2. `--workers N` takes a positive integer and defaults to available parallelism. Counts and delivery
+2. `--workers N` takes a positive integer and defaults to available parallelism (narrowed by D-85). Counts and delivery
    order enter no hash, row or result. On failure stop dispatch, drain and save running work and return
    the earliest failure in job order. A panic is an error and releases the claim.
 3. Between testing and scoring, ignore batch boundaries and enumerate distinct (output, case)
@@ -1058,6 +1058,34 @@ the TOML file. A bundle is made on request.
    bytes. Expiry is the one exception, because an expired row refuses.
 → R-ARC-04, R-ARC-07, R-ARC-08, R-SEA-12, INV-1, INV-2, R-SEC-08, AC-M1-22.
 
+**D-85 — Measured sizes, the pinned Python, the golden runs and the card search workflow (Q-12).**
+
+1. **Measurements.** `engine/measurements.toml` holds them in integer microseconds, with the OS, the CPU type and the
+   core count and no host or path. `cargo bench -p sporo --bench measure` writes it from the card habitat, the
+   number-tuning template and the train rows, taking the best of several repeats.
+2. **Defaults.** One job stays one child (R-SCL-04): a child's sandbox and simulator starts are under a quarter of its
+   worker time, and each child needs its own simulator process, so a larger job would share none of them. The default
+   of `--workers` is `min(available parallelism, 1 + worker time / driver time)`, at least 1, both per child. Driver
+   time is loading the job and saving its batches and score. The formula is a chosen trade-off: it is the first count
+   at which a child's share of the worker time is below the driver time (124 ms against 142 ms, so 7). The driver works
+   in waves (one job per worker, then wait for all), so a child takes about driver time + worker time / workers.
+   Estimated from the committed numbers, not timed, that is 266 ms at 7 workers and 156 ms at 60. More workers still
+   help, by less each time, at the cost of cores and memory. The binary reads the committed file, and `--workers N`
+   sets another count. This narrows the default of D-75 item 2.
+3. **Python.** Golden runs, the card search and the measurements use CPython 3.12.10, the last 3.12 that
+   `actions/setup-python` offers on macOS arm64 and Ubuntu 24.04. It has none for Ubuntu 26.04, so CI names
+   `ubuntu-24.04`. SimId includes the version the SDK reports (D-66).
+4. **Golden runs.** Two, each with one and with four workers, compared byte for byte with a fixture on Ubuntu 24.04
+   x86_64 and arm64 and on macOS arm64: a made-up project that writes a proposed fossil, and a tiny cut of the card
+   setup with no promotion rows. Fixtures hold seasons and organ states, elites and scores, with blobs by hash, and no
+   field with a clock value. They change only by hand, with `SPORO_WRITE_GOLDEN=1`, which also fails the test.
+5. **Card search.** `.github/workflows/card-search.yml` runs `examples/cardgame_short.toml` with one and with four
+   workers on Ubuntu 24.04, keeps each store as an artifact and compares the two with
+   `.github/scripts/compare_stores.py`. It is started by hand, or by a push to the branch `card-search`, and can go on
+   from an earlier run's stores. The promotion set is deleted before the search, so the promotion test is never run
+   there (D-60).
+→ R-SCL-04, D-40, D-66, D-75, AC-M1-23, AC-M1-24, AC-M1-28, FF-4.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.
@@ -1075,7 +1103,7 @@ Q-21 is open. A new question gets the next free number.
 | **Q-9** | Whether componentize-py builds are reproducible. | D-44 (a default; a test before Python candidates) |
 | **Q-10** | The promotion test: the test, the confidence, the minimum gain, the set size, the paired unit, several niches and repeated runs. | D-35 |
 | **Q-11** | Whether the nature word or the plain word comes first in learner mode. | D-45 |
-| **Q-12** | Real sizes for jobs and workers, until measured. | D-40 |
+| **Q-12** | Real sizes for jobs and workers, until measured. | D-40, D-85 (measured) |
 | **Q-13** | 20 programs over a few nights is a small search. Sporo may never beat OR-Tools on routing. | D-46 |
 | **Q-14** | Web domains and a legal trademark check for the name. | D-47 (a check before the first release) |
 | **Q-15** | What a niche holds in MVP 0, what a pyribs archive per niche is, and whether one fossil or one per niche is proposed. | D-33 |

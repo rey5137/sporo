@@ -5,6 +5,7 @@ mod inspect;
 mod judge;
 mod promotion;
 mod search;
+mod workers;
 use sporo_plan::{Error, HELP, manifest, project, setup};
 use std::{env, fs, path::Path, process::ExitCode};
 fn store_message(e: sporo_core::store::Error) -> String {
@@ -94,7 +95,7 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         && cmd == "run"
     {
         let workers = match rest {
-            [] => std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN),
+            [] => workers::default_count(),
             [flag, n] if flag == "--workers" => n
                 .to_str()
                 .and_then(|n| n.parse().ok())

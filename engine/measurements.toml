@@ -1,0 +1,17 @@
+# AC-M1-23, D-40. Best of 5 or more repeats, in microseconds, with python3 3.12.10 in PATH.
+# Made in engine/ by: cargo bench -p sporo --bench measure > measurements.toml
+os = "macos"
+arch = "aarch64"
+cores = 11
+
+[measured]
+sandbox_compile_us = 45265
+sandbox_start_us = 1382
+simulator_start_us = 84513
+batch_round_trip_us = 188
+first_check_20_cases_us = 233470
+train_cases_us = 724333
+child_worker_us = 868835
+child_driver_us = 141758
+train_cases = 3480
+cases_per_second = 4804

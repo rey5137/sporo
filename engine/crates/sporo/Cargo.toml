@@ -27,3 +27,7 @@ serde = { version = "1", features = ["derive"] }
 [dev-dependencies]
 sporo-conformance = { path = "../sporo-conformance" }
 sporo-store-sqlite = { path = "../sporo-store-sqlite", features = ["test-support"] }
+
+[[bench]]
+name = "measure"
+harness = false

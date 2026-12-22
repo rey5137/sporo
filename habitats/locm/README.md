@@ -42,3 +42,25 @@ Import history separately so train import never needs promotion access. The immu
 Train retains seed 1. The public seed 2 set is spent. Seed 3 is the first fresh set with no private log
 (`eab1d00f2c6d6bd97f6c8a886273c09413571602e9cf2fe25f134ca596f4c919`).
 Each row carries its MVP 0 set hash. Unit ids hash the ordered card bytes since deck numbers restart in each set.
+
+## The card search in CI
+
+The workflow "Card search" runs `examples/cardgame_short.toml` with one and with four workers and compares the two
+stores (D-85). Start it by hand, or push the branch `card-search` while the workflow is not on `main`. Its promotion
+file is deleted before the search, so no promotion test runs there. Each job uploads its `.sporo/` as `store-1` or
+`store-4`, also when it fails or runs out of time. To go on from those stores, start it by hand with the run's id as
+`resume_run_id`.
+
+Test the downloaded store once, locally, with CPython 3.12.10 (`python3` in `PATH`; it is part of the run's identity)
+and the same commit. Put the artifact's files in `.sporo/` of a clean checkout, then import the promotion rows and run.
+The finished search is not repeated, and only the promotion test is added:
+
+```sh
+cargo build --release --workspace --manifest-path engine/Cargo.toml
+python3 -I habitats/locm/export.py
+engine/target/release/sporo promotion import-log --public-only
+engine/target/release/sporo inputs import --split promotion habitats/locm/out/promotion.jsonl
+engine/target/release/sporo run examples/cardgame_short.toml
+```
+
+The test spends the set, so keep that store.

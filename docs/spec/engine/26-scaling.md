@@ -47,9 +47,23 @@ libraries prebuilt, and each season has a build cap.
 
 ## 3. Size check
 
-A rough estimate for stage 1: 1 000 children × 200 inputs × 20 ms is about 67 CPU-minutes, so about 5 minutes on 16
-cores. It must be measured, because turning off copy-on-write memory setup makes each fresh sandbox slower. Measuring it
-is an MVP 1 exit item (D-40).
+Measured on an Apple arm64 machine with 11 cores under a heavy outside load (`engine/measurements.toml`, D-85):
+
+| What | Time |
+|---|---|
+| Compile the template component, once | 45 ms |
+| Start a fresh sandbox | 1.4 ms |
+| Start a simulator process with its handshake | 85 ms |
+| One batch of one case | 0.19 ms |
+| The first check, 20 cases in two fresh processes | 233 ms |
+| All 3480 train cases (about 4800 cases per second) | 724 ms |
+| One child, worker time | 869 ms |
+| The same child, serial driver time | 142 ms |
+
+So one child is one job. The driver works in waves, so a child takes about driver time + worker time / workers:
+estimated from these numbers, not timed, 266 ms at 7 workers and 156 ms at 60. The default stops at 7, a chosen
+trade-off (D-85). A season of 60 children costs about one CPU
+minute, far from the earlier guess of 20 ms per case.
 
 `herd` does not scale the engine. It runs between the owner's devices, next to the runtime; rumors reach the engine
 through the outcome feed.

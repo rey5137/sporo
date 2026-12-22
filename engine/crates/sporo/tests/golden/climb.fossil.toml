@@ -1,0 +1,104 @@
+[engine_fossil]
+format = 1
+id = "7515911ab7e813042d64af1e8a35c54e9047c4f18b0b5a557f1222c9dbf7853f"
+engine = "0.1.0"
+derivation = 1
+run = "7bce7e3b99ec1a1d9edcf50e6bf345e211c9e8d5fef68efbc20adaac2aecee7e"
+candidate = "868151c4aeb3d3d5b4653ac0826a0ca29254c6c3f1b722ac2a6372efbc65f8c2"
+plan = "d5dbdb81b68312fed3261c3a44e3d3cef1ba0eb395dd81a7fe279fd0844b8b5a"
+template = "00caaf995dca91df1fbe9f139c4ca2757a9d9f208184b4b335aa4fe7e52c8c94"
+genome = "294a432f63352253ca76bf4f5d190152d0e58b2f0085262bd792b314b79ef40f"
+body = "b539d3b99071b3dcbe8350a26cbd1da855ff4fa2a20daff54d2df9b2b56c66fd"
+senses = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+senses_mode = "frozen"
+
+[birth]
+project_seed = "42"
+season = 1
+season_seed = "9eae4cd3abe92e1793194e830eb7d1bbc8ce59eac09653691750f266ce33d1f3"
+niche = "fast"
+child = 1
+kind = "bred"
+parents = ["6a6a976f0faf76151cea2be5098285dbbffdfb42e96a0c4aa7b89728910717d9", "fcc92f6dfeb37d7691a1a46853815374a97c5b4a2aae5e088a6523dad6b7ab64"]
+
+[simulator]
+name = "bot_matches"
+sim_id = "7e7c135022c618dfeff730a1398f42befaa633644ec00387470b918ff223d668"
+settings = "db68b3c5fb192ccf969e2001b4beed17cc9468ac45d200865c68a4e337c03dfd"
+language = "python"
+language_version = "test"
+sdk_version = "1"
+guarantee = "checked"
+
+[sandbox]
+settings = "00955c6aa5eb4c38eb5736dc46ac4fe6cc39c74b5140d09c2b6bf467d2ada010"
+runtime = "wasmtime"
+runtime_version = "52.0.0"
+toolchain = "1.100.1"
+world = "sporo:body/number-tuning@0.1.0"
+fuel = "10000000"
+memory_pages = 64
+table_elements = 10000
+
+[judge]
+version = 1
+measure_id = "37d6b72190399262de7408c70378cf6d9b85a007ae05de000b8e9ef84d6c877a"
+score_plan = "5db07c5f30c1d4fd33fa1221efdd89ca85a325defefdd1c32fa0f6099eb93f0b"
+
+[train]
+inputs = "4bd1048ada66680106945d5a0dcfe526263b3d84c1ca364780b9f1c347d3a1eb"
+
+[[train.scores]]
+score = { bits = "f64:3fe7f8545fe15180", text = "0.7490636704119851" }
+lines = [
+  { measure = "gap", scope = "all", direction = "less", baseline = { bits = "f64:4020051eb851eb85", text = "8.01" }, candidate = { bits = "f64:4000147ae147ae14", text = "2.01" }, gain = { bits = "f64:3fe7f8545fe15180", text = "0.7490636704119851" } },
+]
+
+[[train.scores]]
+niche = "combo"
+score = { bits = "f64:3fe7f8545fe15180", text = "0.7490636704119851" }
+lines = [
+  { measure = "gap", scope = "all", direction = "less", baseline = { bits = "f64:4020051eb851eb85", text = "8.01" }, candidate = { bits = "f64:4000147ae147ae14", text = "2.01" }, gain = { bits = "f64:3fe7f8545fe15180", text = "0.7490636704119851" } },
+]
+
+[[train.scores]]
+niche = "fast"
+score = { bits = "f64:3fe7f8545fe15180", text = "0.7490636704119851" }
+lines = [
+  { measure = "gap", scope = "all", direction = "less", baseline = { bits = "f64:4020051eb851eb85", text = "8.01" }, candidate = { bits = "f64:4000147ae147ae14", text = "2.01" }, gain = { bits = "f64:3fe7f8545fe15180", text = "0.7490636704119851" } },
+]
+
+[[train.scores]]
+niche = "slow"
+score = { bits = "f64:3fe7f8545fe15180", text = "0.7490636704119851" }
+lines = [
+  { measure = "gap", scope = "all", direction = "less", baseline = { bits = "f64:4020051eb851eb85", text = "8.01" }, candidate = { bits = "f64:4000147ae147ae14", text = "2.01" }, gain = { bits = "f64:3fe7f8545fe15180", text = "0.7490636704119851" } },
+]
+
+[promotion]
+inputs = "8227a53742582613d85a120e4430d043515b7a6d165ed9d4108e1de7e7472b4b"
+settings = "cc029f2c7b0318c2793c29c01e7592f8fea8271527ba1ca3ce602abaf37c20dd"
+test = "24d4fd09d7e0087381afb9466e5b4e9642a06ad8095043d060e1351225f3f149"
+resamples = 10000
+lower_index = 500
+minimum_gain = { bits = "f64:3fa999999999999a", text = "0.05" }
+units_per_stratum = 20
+units_total = 60
+units = 60
+verdict = "pass"
+lower = { bits = "f64:3fe7e5bea349dea0", text = "0.7467950047711902" }
+whole = { bits = "f64:3fe7e8cac050ee34", text = "0.7471669918226724" }
+
+[changes]
+"creatures.1.attack" = [1, 7]
+"creatures.1.defense" = [1, 3]
+
+[blobs]
+plan = "4a0be61571a1567f6c1c265748aec9b703ae0b743d32b789646b60ef6565e317"
+baseline = "61948095e087b70c4c326315b1c95f98fadd77eb6e82842446afc7d169e1868e"
+genome = "52eb06ebe12a38c6a5cfa3015643c0c625cfab0a13565643e07f8fde0ae8421b"
+template_manifest = "c71f83b72e284d63dadc496d12c7d10ba67ce6c1aeb30984c98d0fe48a2d2e68"
+template_component = "42d350421b4cb4cbd53e9f5fee573a151e554642c90a7fc22cdc6e942d1470e8"
+simulator = "7e7c135022c618dfeff730a1398f42befaa633644ec00387470b918ff223d668"
+simulator_settings = "db68b3c5fb192ccf969e2001b4beed17cc9468ac45d200865c68a4e337c03dfd"
+output = "c3d119f3a2977e1010b148229459067b3455da78563faf369cbce6336aa4bd8c"
