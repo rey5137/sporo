@@ -86,9 +86,9 @@ equal values must stay distinct (two children with the same genes).
 
 | Thing | Name | Made from |
 |---|---|---|
-| Plan | `plan_hash` | canonical plan bytes; also `body_plan_hash`, `score_plan_hash` for its parts |
+| Plan | `plan_hash` | canonical plan bytes, `body_plan_hash`, `score_plan_hash` and `baseline_document_hash` for the encoded baseline blob |
 | Template | `template_hash` | the component's bytes; the manifest hashes separately |
-| Genome | `genome_hash` | canonical genes plus `body_plan_hash` |
+| Genome | `genome_hash` | canonical genes only |
 | Source of a code gene | `source_hash` | the source text bytes |
 | Build | `build_key` | source, compiler, flags (R-ARC-03) |
 | Body | `body_hash` | everything that decides behaviour: template, genes as data, filled slots (D-22) |
@@ -146,6 +146,7 @@ this same function called once.
                                               \--infra error, tries = 3--> failed (decision row)
 ```
 
+A driver error releases the claim. Resuming a failed job requeues it with its attempt number intact.
 A finish with an old attempt number is refused (R-SCL-01). A result is insert-if-missing (R-SCL-02).
 
 **Candidate** (derived; the candidates table holds the family tree only):

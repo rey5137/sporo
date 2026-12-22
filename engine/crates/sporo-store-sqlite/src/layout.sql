@@ -10,7 +10,7 @@ CREATE TABLE decisions(id TEXT PRIMARY KEY,season TEXT NOT NULL,job_key TEXT NOT
 CREATE TRIGGER immutable_facts BEFORE UPDATE OF id,kind,digest,blob_hash,payload,expires_at ON facts
  BEGIN SELECT RAISE(ABORT,'immutable fact'); END;
 CREATE TABLE runs(fact INTEGER PRIMARY KEY REFERENCES facts(id), run_key TEXT NOT NULL, output_hash TEXT NOT NULL,
-    fuel INTEGER NOT NULL, result_kind TEXT NOT NULL);
+    fuel INTEGER NOT NULL, result_kind TEXT NOT NULL, trace_hash TEXT NOT NULL);
 CREATE TABLE results(fact INTEGER PRIMARY KEY REFERENCES facts(id), result_key TEXT NOT NULL, result_hash TEXT NOT
     NULL, case_hash TEXT NOT NULL, simulator_id TEXT NOT NULL, settings_hash TEXT NOT NULL);
 CREATE TABLE unit_records(fact INTEGER PRIMARY KEY REFERENCES facts(id), table_hash TEXT NOT NULL);
@@ -39,9 +39,8 @@ CREATE TABLE ai_calls(fact INTEGER PRIMARY KEY REFERENCES facts(id), call_id TEX
 CREATE TABLE builds(fact INTEGER PRIMARY KEY REFERENCES facts(id), build_key TEXT NOT NULL, toolchain_id TEXT NOT
     NULL, body_hash TEXT NOT NULL, log_hash TEXT NOT NULL);
 CREATE TABLE plans(fact INTEGER PRIMARY KEY REFERENCES facts(id), plan_hash TEXT NOT NULL, body_plan_hash TEXT NOT
-    NULL, score_plan_hash TEXT NOT NULL, sporo_version TEXT NOT NULL);
-CREATE TABLE genomes(fact INTEGER PRIMARY KEY REFERENCES facts(id), genome_hash TEXT NOT NULL, body_plan_hash TEXT
-    NOT NULL, genes TEXT NOT NULL);
+    NULL, baseline_document_hash TEXT NOT NULL, score_plan_hash TEXT NOT NULL);
+CREATE TABLE genomes(fact INTEGER PRIMARY KEY REFERENCES facts(id), genome_hash TEXT NOT NULL, genes TEXT NOT NULL);
 CREATE TABLE scores(fact INTEGER PRIMARY KEY REFERENCES facts(id), score_key TEXT NOT NULL, run_set_hash TEXT NOT
     NULL, judge_version TEXT NOT NULL, score_plan_hash TEXT NOT NULL, gates TEXT NOT NULL, vector TEXT NOT NULL);
 CREATE TABLE jobs(job_key TEXT PRIMARY KEY, kind TEXT,state TEXT,attempt INTEGER,lease_until INTEGER,result_hash TEXT);
@@ -58,3 +57,9 @@ CREATE TABLE blob_references(fact INTEGER REFERENCES facts(id), hash TEXT NOT NU
 CREATE INDEX references_by_fact ON blob_references(fact);
 CREATE TABLE result_runs(fact INTEGER REFERENCES results(fact), run_key TEXT NOT NULL,
  PRIMARY KEY(fact,run_key));
+CREATE TABLE season_progress(fact INTEGER PRIMARY KEY REFERENCES seasons(fact), stage INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE season_states(fact INTEGER PRIMARY KEY REFERENCES facts(id), season_id TEXT UNIQUE NOT NULL,
+ state_hash TEXT NOT NULL);
+CREATE TRIGGER forward_only BEFORE UPDATE ON season_progress
+ WHEN NEW.fact != OLD.fact OR NEW.stage != OLD.stage + 1 OR NEW.stage > 7
+ BEGIN SELECT RAISE(ABORT,'invalid season transition'); END;

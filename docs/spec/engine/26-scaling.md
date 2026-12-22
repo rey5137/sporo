@@ -24,13 +24,15 @@ Postgres when Sporo needs more than one machine.
 `UPDATE ... WHERE job_key = ? AND attempt = ?`, so a slow worker that wakes late cannot overwrite a newer attempt.
 
 **R-SCL-02** `MVP1` **Write once.** Results and AI answers use insert-if-missing: the first write wins, and a job done
-twice cannot leave two different answers.
+twice cannot leave two different answers. For every fact kind, inserting the same key, primary blob hash and
+payload again succeeds. A different blob hash or payload for that key returns a conflict and leaves the
+original row unchanged. Stop the drive on conflict without a candidate failure or infrastructure decision.
 
 **R-SCL-03** `MVP2` **Money is reserved with the claim.** The AI budget is reserved in the same transaction that claims
 an AI job, so two workers cannot spend it twice.
 
 **R-SCL-04** `MVP1` **Big jobs.** One job is one child through all its test stages, because a smoke run takes less time
-than a trip to the database. Results are written in batches.
+than a trip to the database. Run smoke and remaining cases in batches. Save results by case key (D-74).
 
 **R-SCL-05** `MVP2` **Warm build workers.** Code-road builds are the real bottleneck. Build workers keep the vendored
 libraries prebuilt, and each season has a build cap.

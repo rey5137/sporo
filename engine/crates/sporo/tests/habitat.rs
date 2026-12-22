@@ -899,3 +899,84 @@ fn ac_m1_14_baseline_gates() {
         assert!(err.contains("baseline") && err.contains(reason), "{err}");
     }
 }
+
+/// AC-M1-17. A real template, process and both persistent adapters.
+#[test]
+fn real_season() {
+    use sporo_core::{
+        hash::SandboxSettings,
+        season::{Progress, Stage, season_id},
+        store::{Fact, Kind, MetaStore, Split},
+    };
+    use sporo_store_sqlite::{
+        Sqlite,
+        inputs::{InputBatch, InputRow},
+    };
+    let run = || {
+        let p = Project::sample("good", &["fast", "slow", "combo"]);
+        let dir = p.0.join("habitats");
+        let manifest = sporo_plan::manifest(
+            &fs::read(dir.join("bot_matches.sim.toml")).unwrap(),
+            "bot_matches",
+        )
+        .unwrap();
+        let simulator = sporo_habitat::Habitat::read(&dir, manifest.data()).unwrap();
+        let template =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../templates/number-tuning");
+        let text = fs::read_to_string(p.0.join("setup.toml"))
+            .unwrap()
+            .replace("population = 20", "population = 3")
+            .replace("seasons = 100", "seasons = 1");
+        let setup = sporo_plan::setup(text.as_bytes()).unwrap();
+        let baseline = fs::read(p.0.join(setup.baseline())).unwrap();
+        let plan = setup
+            .compile(
+                &fs::read_to_string(template.join("template.toml")).unwrap(),
+                &manifest,
+                &baseline,
+            )
+            .unwrap();
+        let document = json!({"creatures":{"1":{"cost":2,"attack":1,"defense":1}}});
+        let mut sandbox =
+            sporo_sandbox::Sandbox::new(SandboxSettings::new(10_000_000, 64)).unwrap();
+        let grower = sporo_grow::Grow::load(&template, &mut sandbox).unwrap();
+        let mut meta = Sqlite::open(p.0.join("store")).unwrap();
+        let mut blobs = sporo_store_fs::Folder::open(p.0.join("blobs")).unwrap();
+        let mut batch = InputBatch::new(Split::Train);
+        for (n, line) in fs::read_to_string(p.0.join("cases.jsonl"))
+            .unwrap()
+            .lines()
+            .enumerate()
+        {
+            batch
+                .add(InputRow::new(n + 1, line.as_bytes()).unwrap())
+                .unwrap();
+        }
+        meta.import_inputs(&mut blobs, &batch).unwrap();
+        let case = fs::read_to_string(p.0.join("cases.jsonl")).unwrap();
+        let mut first = serde_json::from_str(case.lines().next().unwrap()).unwrap();
+        let (case, _) = sporo_core::input::Case::parse_row(&mut first).unwrap();
+        sporo_conformance::grower(&grower, &plan, &document);
+        sporo_conformance::simulator(&simulator, &document, &case);
+        let mut queue = sporo_queue_mem::Queue::default();
+        let mut engine = sporo_engine::Engine {
+            meta: &mut meta,
+            blobs: &mut blobs,
+            queue: &mut queue,
+            grower: &grower,
+            simulator: &simulator,
+            now: 0,
+        };
+        let r = engine.prepare(&plan, &baseline, "1").unwrap();
+        engine.run(&r).unwrap();
+        assert_eq!(meta.stage(season_id(r.id(), 0)), Ok(Stage::Closed));
+        let keys = meta.keys().unwrap();
+        assert!(keys.iter().any(|k| k.0 == Kind::Elite));
+        assert!(
+            keys.iter()
+                .any(|k| matches!(meta.read(*k,0).unwrap().fact,Fact::Run{fuel,..} if fuel>0))
+        );
+        keys
+    };
+    assert_eq!(run(), run());
+}

@@ -2,18 +2,24 @@
 use super::*;
 pub(super) fn project(db: &Connection, id: i64, blob: Sha256, fact: &Fact) -> Result<()> {
     match fact {
+        Fact::After { season, state } => db.execute(
+            "INSERT INTO season_states VALUES (?,?,?)",
+            params![id, season.to_string(), state.0.to_string()],
+        ),
         Fact::Run {
+            trace_hash,
             run_key,
             fuel,
             result_kind,
         } => db.execute(
-            "INSERT INTO runs VALUES (?,?,?,?,?)",
+            "INSERT INTO runs VALUES (?,?,?,?,?,?)",
             params![
                 id,
                 run_key.0.to_string(),
                 blob.to_string(),
                 fuel,
-                result_kind
+                result_kind,
+                trace_hash.to_string()
             ],
         ),
         Fact::Result {
@@ -195,30 +201,21 @@ pub(super) fn project(db: &Connection, id: i64, blob: Sha256, fact: &Fact) -> Re
         Fact::Plan {
             plan_hash,
             body_plan_hash,
+            baseline_document_hash,
             score_plan_hash,
-            sporo_version,
         } => db.execute(
             "INSERT INTO plans VALUES (?,?,?,?,?)",
             params![
                 id,
                 plan_hash.0.to_string(),
                 body_plan_hash.0.to_string(),
+                baseline_document_hash.to_string(),
                 score_plan_hash.0.to_string(),
-                sporo_version
             ],
         ),
-        Fact::Genome {
-            genome_hash,
-            body_plan_hash,
-            genes,
-        } => db.execute(
-            "INSERT INTO genomes VALUES (?,?,?,?)",
-            params![
-                id,
-                genome_hash.0.to_string(),
-                body_plan_hash.0.to_string(),
-                genes
-            ],
+        Fact::Genome { genome_hash, genes } => db.execute(
+            "INSERT INTO genomes VALUES (?,?,?)",
+            params![id, genome_hash.0.to_string(), genes],
         ),
         Fact::Score {
             score_key,

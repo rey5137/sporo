@@ -1,7 +1,7 @@
 //! Payload coverage for storage and cleanup (R-STO-03..05).
 use sporo_core::{hash::*, store::*};
 
-/// AC-M1-12, AC-M1-13, AC-M1-29, AC-M1-35. Allocate a distinct digest for each field,
+/// AC-M1-12, AC-M1-13, AC-M1-17, AC-M1-29, AC-M1-35. Allocate a distinct digest for each field,
 /// including each parent. Only the fact's own identity may be absent from its references.
 #[test]
 fn every_payload_hash_is_accounted_for() {
@@ -13,6 +13,7 @@ fn every_payload_hash_is_accounted_for() {
     let facts = [
         Fact::Run {
             run_key: RunKey(next()),
+            trace_hash: next(),
             fuel: 1,
             result_kind: "ok".into(),
         },
@@ -87,12 +88,11 @@ fn every_payload_hash_is_accounted_for() {
         Fact::Plan {
             plan_hash: PlanHash(next()),
             body_plan_hash: BodyPlanHash(next()),
+            baseline_document_hash: next(),
             score_plan_hash: ScorePlanHash(next()),
-            sporo_version: "1".into(),
         },
         Fact::Genome {
             genome_hash: GenomeHash(next()),
-            body_plan_hash: BodyPlanHash(next()),
             genes: "{}".into(),
         },
         Fact::Score {
@@ -103,11 +103,36 @@ fn every_payload_hash_is_accounted_for() {
             gates: "[]".into(),
             vector: "[]".into(),
         },
+        Fact::After {
+            season: next(),
+            state: StateHash(next()),
+        },
     ];
     assert_eq!(facts.each_ref().map(|f| f.key().0), Kind::ALL);
     let mut expected = (1..=count).map(|i| Sha256([i; 32]));
     for fact in facts {
         let (mut hashes, keys) = references(&fact);
+        // An unrelated open season retains even otherwise unreferenced search facts.
+        let key = fact.key();
+        let row = Row {
+            kind: key.0,
+            fact: fact.clone(),
+            blob: key.1,
+            links: keys.clone(),
+            status: Status::Saved,
+            expires_at: None,
+        };
+        let rows = [(key, row)].into();
+        let keep = reachable(&rows, 0, &[Sha256([255; 32])].into());
+        let search = !matches!(key.0, Kind::Pain | Kind::Call | Kind::AiCall | Kind::Fossil);
+        assert_eq!(keep.contains(&key.1), search, "{:?}", key.0);
+        if search {
+            assert!(hashes.iter().all(|h| keep.contains(h)));
+        }
+        assert_eq!(
+            reachable(&rows, 0, &Default::default()).contains(&key.1),
+            key.0 == Kind::Input
+        );
         hashes.extend(keys.into_iter().map(|key| key.1));
         hashes.sort();
         assert_eq!(Some(fact.key().1), expected.next(), "{:?}", fact.key().0);

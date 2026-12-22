@@ -9,26 +9,30 @@ owner's yes, and fast and live mode.
 
 ## 1. The season as a state machine
 
-**R-SEA-01** `MVP1` The season row is a small state machine. Any process may move it one step forward with
+**R-SEA-01** `MVP1` Progress is separate from the immutable season row (D-74). Any process may move it one step forward with
 compare-and-set, so there is no leader to lose. Each step becomes jobs with hash keys; after a crash a step runs again
-and finds its finished jobs by key (`engine/26`).
+and finds its finished jobs by key (`engine/26`). Plan the next season before closing this one.
 
 ## 2. The eight steps
 
 **R-SEA-02** `MVP0` **Start.** `season_seed = hash(project_seed, season_no)` (`engine/24` R-DET-02). The scheduler
 freezes the input set, loads each organ's saved state, and asks each senses organ for its part. Rumors and outcomes
 that arrived before the cut-off go into the senses snapshot, which gets its own hash.
+In MVP 1 freeze the train set and empty senses at planning. Start runs the baseline job before birth (D-74).
 
 **R-SEA-03** `MVP0` **Birth.** For each niche, the breeder picks parents from that niche's best list. Most children
 come from gene mixing and mutation, with no AI. A few fresh children come straight from the seed, to keep variety.
+Record parent candidate ids, using the niche’s founding child for a fresh child (D-74).
 From MVP 2, AI children are asynchronous: a request sent in one season joins the first season after its answer
 arrives, and that joined season is recorded so replay still works (`engine/27`).
 
 **R-SEA-04** `MVP1` **Grow.** Each child genome goes to grow. A body already in the cache is reused; otherwise a build
-job runs. A failed build is saved with its log, and that child is out.
+job runs. Parameter growth uses the no-input key and records fuel, trace and output or gate reason (D-74).
+A failed build is saved with its log, and that child is out.
 
-**R-SEA-05** `MVP1` **Test in stages.** One job takes one child through all stages on one worker. Stage A runs 5 quick
-smoke inputs. Stage B runs every candidate on all train inputs (sharded only when there are very many). A case
+**R-SEA-05** `MVP1` **Test in stages.** One job takes one child through all stages on one worker. Stage A runs owner
+checks first, then up to five train cases in case id order. Stage B completes the train set, reusing all known
+results. Only then apply thresholds (D-67). A case
 names its units. Niches select the resulting unit records by tag for scoring (D-56). From MVP 2, stage C runs every
 confirmed pain test on all saved inputs. A failed gate stops the job.
 
@@ -39,9 +43,11 @@ is `sum(weight * gain) / sum(weight)`: the baseline scores 0 and higher is bette
 carries a `scale`, and `n = 1 + value / scale` (D-32, `concept/12` R-LANG-09). Each niche keeps its top K. Ties go to
 the smaller candidate, then to the smaller hash.
 In MVP 1, a negative baseline makes a score line undefined overall or in any niche where it occurs (D-72).
+Record the judge’s measure calls, including gate failures. Rebuild survivors by replay through the judge (D-74).
 
 **R-SEA-07** `MVP1` **Organs look back.** Update niche archives from the results and save them as one blob
-(D-73, `engine/20` R-ARC-06). Use the new state next season only. The same rule applies to `trail`,
+(D-73, `engine/20` R-ARC-06). Observe in niche and child order. Publish ranks from zero and
+retire prior elites idempotently. Use the new state next season only (D-74). The same rule applies to `trail`,
 `temperature`, `metabolism` and `energy` when they arrive.
 
 **R-SEA-08** `MVP3` **Sleep (night only).** Replay saved inputs and pain tests with the best of each niche, and propose

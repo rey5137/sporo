@@ -13,15 +13,17 @@ each a file named by the SHA-256 of its bytes (a local folder at first, S3-compa
 
 | Table | One row is | Main fields |
 |---|---|---|
-| plans | one compiled setup file | plan_hash, body_plan_hash, score_plan_hash, sporo_version |
-| genomes | one set of genes | genome_hash, body_plan_hash, genes (canonical JSON) |
+| plans | one compiled setup file | plan_hash, body_plan_hash, baseline_document_hash, score_plan_hash |
+| genomes | one set of genes | genome_hash, genes (canonical JSON) |
 | builds | one compile | build_key, toolchain_id, body_hash, status, log_hash |
 | candidates | one program in a season (family tree only) | cand_id, genome_hash, body_hash, season, niche, parent_ids |
-| runs | one body on one input | run_key, output_hash, fuel, result kind |
-| results | one simulator result for one run on one case (D-21) | result_key, run_key, case hash, simulator id, simulator settings hash, result_hash |
+| runs | one body on one input | run_key, output_hash, fuel, result kind, trace_hash |
+| results | one simulator result for one run on one case (D-21) | result_key, run_key, case row hash, simulator id, simulator settings hash, result_hash |
 | scores | one body scored on one input set | run set hash, judge_version, score_plan_hash, gate results, score vector |
 | elites | one place in a niche's best list | niche, season, rank, cand_id |
-| seasons | one test round, as a state machine | season_no, seed, state, plan_hash, inputset_hash, senses_hash, organ_state_hash |
+| seasons | immutable start of a round | season_no, seed, plan_hash, inputset_hash, senses_hash, organ_state_hash |
+| season_progress | current step | season_id, state |
+| season_states | archives after observation | season_id, state_hash |
 | decisions | one choice that is not pure | season, kind (AI ok, refused, failed, late; infra retry), subject, result |
 | jobs | one unit of work | job_key, kind, state, attempt, lease_until, result_hash |
 | promotion_tests | one promotion test run (D-23) | candidate, promotion set hash, test settings hash, verdict |
@@ -35,16 +37,17 @@ each a file named by the SHA-256 of its bytes (a local folder at first, S3-compa
 | devices | one enrolled device (for `herd`) | device_key, person, enrolled_by, revoked_at |
 | events | one line of the audit log | time, actor, kind, payload_hash |
 
-In format 1, `seasons.organ_state_hash` directly references the `niches` blob by SHA-256 (D-73).
+In format 1, `seasons.organ_state_hash` directly references the starting `niches` blob by SHA-256 (D-73).
+Current elites link to the resulting season state (D-74).
 
 ## 2. Rules
 
-**R-STO-01** `MVP1` **Rows are never edited,** except status fields. A new fact is a new row. From scaling stage 3 only
+**R-STO-01** `MVP1` **Rows are never edited,** except status fields and the separate progress record (D-74). A new fact is a new row. From scaling stage 3 only
 the scheduler holds write access, so a broken worker cannot change rows (`engine/26`).
 
 **R-STO-02** `MVP1` **Keys are hashes of exactly what decides the result.** `run_key` = hash(body_hash, input_hash,
-senses_hash, sandbox settings hash, runtime version). A score is keyed by its runs plus the judge version and the score
-plan. So an elite that lives on into the next season is not run again, and changing a `thrive` weight re-scores without
+senses_hash, sandbox settings hash, runtime version). A score is keyed by its run set, MeasureId, score plan and
+judge version (D-74). So an elite that lives on into the next season is not run again, and changing a `thrive` weight re-scores without
 re-running.
 
 **R-STO-03** `MVP1` **Blob first, row second.** A blob is written before the row that points to it.
@@ -52,6 +55,10 @@ re-running.
 **R-STO-04** `MVP1` **Cleanup is mark and sweep.** Start from the roots (live and proposed fossils, confirmed pains,
 current elites, pinned seasons and unexpired inputs), keep everything they reach, and delete the rest only after
 a grace period of some hours.
+A season with a stored row and progress other than `closed` is open. While any season is open, also keep every
+season, state after a season, candidate, genome, plan, run, result, units, score, elite and build fact across
+all runs, including every blob these facts reference (D-74). This leaves pins unchanged. After the last
+season closes, use the ordinary roots alone. An abandoned open season continues to retain search data.
 
 **R-STO-05** `MVP1` **Real data has an end date.** Real inputs, calls and pains carry a finite `expires_at`.
 Replay works until that date. Imported and simulator inputs also require `expires_at` but use `i64::MAX` for no end
@@ -64,9 +71,9 @@ ownership records and the digest of each unit's tags after input expiry.
 Import a file atomically. Refuse a changed case, a split change or a row that disagrees with the requested split.
 An identical case in the same split is a no-op (D-70, INV-2).
 
-**R-STO-07** `MVP1` **Simulator results have their own key.** `result_key` = hash(run output hash, case hash, simulator
-id, simulator settings hash; D-66 defines both). A score is keyed by its results, so a changed simulator re-scores without re-running a
-body and can never change a score silently (D-21).
+**R-STO-07** `MVP1` **Simulator results have their own key.** `result_key` = hash(run output hash, case row hash,
+simulator id, simulator settings hash). D-66 defines both simulator hashes. D-74 keys a score by the ordered results
+and outputs of baseline and child, so a changed simulator re-scores without re-running a body (D-21).
 
 **R-STO-08** `MVP1` **Every promotion test is counted.** A `promotion_tests` row records each test run against a
 promotion set: candidate, set hash, test settings and verdict. Promotion outputs live in a vault area of the blob store

@@ -258,6 +258,7 @@ impl Manifest {
 }
 
 pub struct Grow {
+    settings: SandboxSettings,
     manifest: Manifest,
     template: Template,
     hash: TemplateHash,
@@ -287,6 +288,7 @@ impl Grow {
         Ok(Self {
             manifest,
             template,
+            settings: sandbox.settings(),
             hash,
         })
     }
@@ -299,6 +301,15 @@ impl Grow {
         plan: &Plan,
         baseline: &Json,
         genome: &Genome,
+    ) -> std::result::Result<Body, GrowError> {
+        self.checked(plan, baseline, genome, &mut Usage::default())
+    }
+    fn checked(
+        &self,
+        plan: &Plan,
+        baseline: &Json,
+        genome: &Genome,
+        usage: &mut Usage,
     ) -> std::result::Result<Body, GrowError> {
         let parent = self
             .manifest
@@ -320,9 +331,17 @@ impl Grow {
                 )));
             }
         }
-        self.execute(baseline, genome)
+        self.metered(baseline, genome, usage)
     }
     fn execute(&self, baseline: &Json, genome: &Genome) -> std::result::Result<Body, GrowError> {
+        self.metered(baseline, genome, &mut Usage::default())
+    }
+    fn metered(
+        &self,
+        baseline: &Json,
+        genome: &Genome,
+        usage: &mut Usage,
+    ) -> std::result::Result<Body, GrowError> {
         let items = self
             .manifest
             .items(baseline)
@@ -331,8 +350,13 @@ impl Grow {
             .manifest
             .genes(baseline, genome)
             .map_err(GrowError::InvalidInput)?;
-        let (output, trace) = match self.template.tune(&items, &genes).outcome {
-            Outcome::Ok((result, trace)) => (result.map_err(GrowError::FailedGate)?, trace),
+        let run = self.template.tune(&items, &genes);
+        usage.fuel = run.fuel_used;
+        let (output, trace) = match run.outcome {
+            Outcome::Ok((result, trace)) => {
+                usage.trace = trace.clone();
+                (result.map_err(GrowError::FailedGate)?, trace)
+            }
             Outcome::InfraError(e) => return Err(GrowError::Infrastructure(e.to_string())),
             other => return Err(GrowError::FailedGate(format!("{other:?}"))),
         };
@@ -436,3 +460,45 @@ fn fixtures(grow: &Grow) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+use sporo_core::season::{Grower, Growth, GrowthError, Seed};
+#[derive(Default)]
+struct Usage {
+    fuel: Option<u64>,
+    trace: Vec<Sha256>,
+}
+impl Grower for Grow {
+    fn template(&self) -> TemplateHash {
+        self.hash
+    }
+    fn settings(&self) -> SandboxSettings {
+        self.settings
+    }
+    fn seed(&self, plan: &Plan, baseline: &Json) -> Result<Seed> {
+        Ok(Seed {
+            genome: self.manifest.baseline_genome(plan, baseline)?,
+            bounds: self.manifest.gene_bounds(plan, baseline)?,
+        })
+    }
+    fn grow(
+        &self,
+        plan: &Plan,
+        baseline: &Json,
+        genome: &Genome,
+    ) -> std::result::Result<Growth, GrowthError> {
+        let mut usage = Usage::default();
+        let output = match self.checked(plan, baseline, genome, &mut usage) {
+            Ok(body) => Ok(body.tuned),
+            Err(GrowError::FailedGate(reason)) => Err(reason),
+            Err(GrowError::InvalidInput(e)) => return Err(GrowthError::InvalidInput(e)),
+            Err(GrowError::Infrastructure(e)) => return Err(GrowthError::Infrastructure(e)),
+        };
+        Ok(Growth {
+            output,
+            trace: usage.trace,
+            fuel: usage
+                .fuel
+                .ok_or_else(|| GrowthError::InvalidInput("missing fuel".into()))?,
+        })
+    }
+}

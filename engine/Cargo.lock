@@ -897,11 +897,14 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sporo-conformance",
  "sporo-core",
+ "sporo-engine",
  "sporo-grow",
  "sporo-habitat",
  "sporo-judge",
  "sporo-plan",
+ "sporo-queue-mem",
  "sporo-sandbox",
  "sporo-store-fs",
  "sporo-store-sqlite",
@@ -925,6 +928,20 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "sporo-engine"
+version = "0.1.0"
+dependencies = [
+ "sporo-conformance",
+ "sporo-core",
+ "sporo-judge",
+ "sporo-organs",
+ "sporo-plan",
+ "sporo-queue-mem",
+ "sporo-store-fs",
+ "sporo-store-sqlite",
 ]
 
 [[package]]

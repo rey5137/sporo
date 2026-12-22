@@ -46,7 +46,8 @@ includes a sample number, so asking twice on purpose can still give two differen
 
 **R-DET-06** `MVP1` **The wall clock is only a safety switch.** Wasmtime's epoch timer is not deterministic. A run it
 stops is an infra error and runs again, at most 3 times; it is never scored. A host out-of-memory error is also an
-infra error, not the candidate's fault.
+infra error, not the candidate's fault. After the habitat exhausts D-61 retries the job fails directly.
+Record the failure and stop for resume without a second retry budget (D-74).
 
 **R-DET-07** `MVP1` **Sandbox settings.** Fuel counting (deterministic), NaN canonicalization on, relaxed SIMD off,
 copy-on-write memory setup off, and memory minimum = maximum, because `memory.grow` below the maximum may succeed or

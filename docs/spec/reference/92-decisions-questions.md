@@ -524,6 +524,13 @@ Use D-62 framing for these version 1 tuples, in the field order shown.
 | `sporo/bootstrap/v1` | project seed (`u64`), promotion set (hash), test settings (hash) |
 | `sporo/sandbox/v1` | runtime and exact version (names), fuel counting, NaN canonicalization, relaxed SIMD, copy-on-write memory initialization, epoch interruption (each 0 or 1 as `u64`), fuel limit, fixed memory limit in 64 KiB pages and aggregate table element limit (each `u64`) |
 | `sporo/run/v1` | body, input, senses and sandbox settings (hashes), runtime version (name) |
+| `sporo/search/v1` | plan, template, SimId, MeasureId, simulator settings, sandbox settings, input set (hashes), engine version (name) |
+| `sporo/season-row/v1` | run id (hash), season number (u32) |
+| `sporo/candidate/v1` | season id (hash), niche (name), child number (u32) |
+| `sporo/elite/v1` | season id (hash), niche (name), candidate id (hash) |
+| `sporo/job/v1` | kind (name), season id and subject (hashes) |
+| `sporo/score/v1` | run set, MeasureId and score plan (hashes), judge version (u64) |
+| `sporo/no-input/v1` | no fields |
 
 Sort genes by UTF-8 name bytes and reject duplicate names. The payload holds the two's-complement bits of an `i64`,
 a zero-extended `u32` choice index or the exact IEEE-754 bits of a finite `f64`, including the sign of zero.
@@ -719,6 +726,59 @@ In format 1 only `niches` has state. The season row's `organ_state_hash` is SHA-
 introduce a map from organ names to state hashes.
 
 → R-M1-04, R-ARC-06, R-SEA-03, R-SEA-07, R-ORG-04..08, R-ORG-11, R-IFC-09, AC-M1-16, AC-M1-36.
+
+**D-74 — Season identity, progress and reuse.**
+
+1. The search id in D-63 separates runs whenever any of its eight fields changes. Season, candidate,
+   elite and job identities descend from it. Season seeds still derive from project seed and season number.
+2. Planning inserts an immutable season fact. Its canonical primary object contains `format` 1, `derivation` 1,
+   the search fields and `season_no`. Freeze the same train set for the run, canonical `{}` for senses
+   and the starting niches hash (empty archives for season zero).
+3. A separate immutable fact keyed by season id points to the resulting niches blob. Current elites link to
+   that fact and the next season starts from that blob.
+4. Progress alone moves by transactional compare-and-set through planned, started, born, grown, tested,
+   scored, observed and closed. Reserve slept and proposing. Write blobs, insert missing facts and finish
+   statuses before advancing. A losing driver reads progress again. Plan the following season before
+   closing unless this was the last. Once the final season is closed, preparing and driving the same run
+   writes nothing, even if collection has removed earlier seasons.
+5. The input set is a canonical array of train input hashes in case id order. The listing port reveals
+   no promotion hashes, rows or counts.
+6. Start with a keyed baseline job through grow, simulation and judging. A failed gate names the failure
+   and stops before birth. Season zero child zero reuses that work. Before planning, check the SHA-256
+   of the supplied baseline bytes against the compiled plan's `baseline_hash` and parse them. Keep the raw
+   document for growth. Encode large integers once for simulator identity, checks, measures and recordings.
+7. Parameter growth reads no case. Use the empty no-input tuple and empty senses snapshot. Save canonical
+   tuned output (`ok`) or failure reason (`gate`), actual fuel and the canonical array of rule ids as a trace
+   blob. A simulation uses the output hash and the input's row hash.
+8. Store the exact preimages of body, simulator and settings hashes, including tuple framing where used.
+   The plan fact references the canonical JSON baseline document as a blob after encoding large integers.
+   Its `baseline_document_hash` is the digest in each body preimage. The compiled plan's `baseline_hash`
+   still names the original file bytes.
+   Hash canonical objects containing only `seed` and `baseline_hash` for the body plan and only `must`,
+   `less`, `more` and `niches` for the score plan. Population, breeding and run settings affect neither.
+9. One test job runs owner checks before any simulation, then the first five train cases in order (or all
+   if fewer), then the rest. Use cached results throughout. Apply thresholds only to the full set (D-67).
+10. Before simulation derive the run set from the baseline and candidate output hashes and ordered result
+    keys. Store that canonical blob. The score's primary blob records measure calls and replies,
+    including failures. Save `pass` or the gate reason and the normalized vector. At scoring run the judge
+    again against the recording, refusing missing or different calls. Only the judge creates survivors.
+    Every recorded measure number and every vector component is a string `f64:` followed by exactly
+    16 lowercase hexadecimal digits of its binary64 bits, most significant first. The same encoding
+    preserves signed zero, subnormals, infinities and NaN payloads. D-72's export encoding stays separate.
+11. Observe in niche and child order. Save updated archives, publish each member as Current with rank
+    starting at zero, best first, and retire previous elites. Status writes tolerate repeats. Bred children
+    name parent candidates from the archives. Fresh children descend from season zero child zero of their niche.
+12. After D-61 retries the claimed job goes directly to Failed with an `infra failed` decision. Report the
+    case and stop at the current step. Resume without scoring or dropping the affected child on error.
+    Invalid growth input is an engine fault. Release claims on driver errors. A new drive requeues a
+    Failed job with its attempt number intact, so the next claim produces a distinct decision id.
+13. A season row with progress other than `closed` keeps all search facts across all runs and their
+    referenced blobs reachable (R-STO-04). This includes seasons, their resulting states, candidates,
+    genomes, plans, runs, results, units, scores, elites and builds. Pins keep their usual meaning.
+    Ordinary roots apply after the last season closes. Releasing abandoned runs is deferred.
+14. All fact inserts compare both primary blob hash and payload on duplicate keys (R-SCL-02).
+    A conflict stops the drive without a gate or infrastructure decision. Engine version belongs to
+    search identity and stays off shared plan rows. Genome rows contain only the hash and canonical genes.
 
 ## 2. Questions and how they were settled
 

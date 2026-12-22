@@ -98,6 +98,9 @@ impl CheckedModule {
 }
 
 impl Sandbox {
+    pub fn settings(&self) -> SandboxSettings {
+        self.settings
+    }
     pub fn new(settings: SandboxSettings) -> wasmtime::Result<Self> {
         let engine = Engine::new(&config(settings))?;
         // Wasmtime includes the compiler target triple and ISA flags here.

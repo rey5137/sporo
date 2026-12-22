@@ -46,6 +46,12 @@ pub fn queue<Q: JobQueue>(factory: impl Fn() -> Q) {
     let mut q = factory();
     let h = Sha256::digest(b"job");
     let key = JobKey(Sha256::digest(b"subject"));
+    let exhausted = JobKey(h);
+    q.enqueue(h, exhausted).unwrap();
+    q.apply(h, exhausted, 0, 0, Claim(5)).unwrap();
+    let stopped = q.apply(h, exhausted, 1, 0, InfraExhausted).unwrap();
+    assert_eq!(stopped.job.state, State::Failed);
+    assert_eq!(stopped.obligation.unwrap().kind, "infra failed");
     assert_eq!(q.enqueue(h, key).unwrap(), Job::NEW);
     assert_eq!(q.enqueue(key.0, key), Err(Error::InvalidTransition));
     let first = q.apply(h, key, 0, 0, Claim(5)).unwrap();
@@ -113,11 +119,12 @@ impl BlobStore for Memory {
     }
 }
 
-pub fn metadata<M: MetaStore>(factory: impl Fn() -> M) {
+pub fn metadata<M: MetaStore + Progress>(factory: impl Fn() -> M) {
     let mut m = factory();
     let mut b = Recording(Memory::default(), RefCell::default(), true);
     let h = Sha256::digest(b"key");
     let run = Fact::Run {
+        trace_hash: Sha256::digest(b"run"),
         run_key: RunKey(h),
         fuel: 12,
         result_kind: "ok".into(),
@@ -129,11 +136,15 @@ pub fn metadata<M: MetaStore>(factory: impl Fn() -> M) {
     let k = m.save(&mut b, &run, b"run", &[], None, 0).unwrap();
     assert_eq!(m.read(k, 0).unwrap().fact, run);
     let conflict = Fact::Run {
+        trace_hash: Sha256::digest(b"run"),
         run_key: RunKey(h),
         fuel: 500,
         result_kind: "failed".into(),
     };
-    m.save(&mut b, &conflict, b"run", &[], None, 0).unwrap();
+    assert_eq!(
+        m.save(&mut b, &conflict, b"run", &[], None, 0),
+        Err(Error::Conflict)
+    );
     assert_eq!(m.read(k, 0).unwrap().fact, run);
     let context = b.put(b"bundle").unwrap();
     let result = Fact::Result {
@@ -147,9 +158,13 @@ pub fn metadata<M: MetaStore>(factory: impl Fn() -> M) {
         simulator_id: SimId(context),
         settings_hash: SettingsHash(context),
     };
-    for data in [b"a", b"b"] {
-        m.save(&mut b, &result, data, &[k], None, 0).unwrap();
+    for _ in 0..2 {
+        m.save(&mut b, &result, b"a", &[k], None, 0).unwrap();
     }
+    assert_eq!(
+        m.save(&mut b, &result, b"b", &[k], None, 0),
+        Err(Error::Conflict)
+    );
     let row = m.read(result.key(), 0).unwrap();
     assert!(row.links.is_empty());
     assert_eq!(b.get(row.blob).unwrap(), b"a");
@@ -181,7 +196,7 @@ pub fn metadata<M: MetaStore>(factory: impl Fn() -> M) {
     m.save(&mut b, &run, b"run", &[], None, 4).unwrap();
     assert_eq!(m.read(k, 4).unwrap().blob, Sha256::digest(b"run"));
 }
-pub fn retention<M: MetaStore>(factory: impl Fn() -> M) {
+pub fn retention<M: MetaStore + Progress>(factory: impl Fn() -> M) {
     let mut m = factory();
     let mut b = Memory::default();
     let h = Sha256::digest(b"input");
@@ -243,7 +258,7 @@ pub fn retention<M: MetaStore>(factory: impl Fn() -> M) {
         .unwrap();
     assert_eq!(m.read(call.key(), 6), Err(Error::Expired(h)));
 }
-pub fn units<M: MetaStore>(factory: impl Fn() -> M) {
+pub fn units<M: MetaStore + Progress>(factory: impl Fn() -> M) {
     let mut m = factory();
     let mut b = Recording(Memory::default(), RefCell::default(), false);
     let rows = br#"[{"record":{"wins":2},"tags":{},"unit":"u"}]"#;
@@ -261,6 +276,7 @@ pub fn units<M: MetaStore>(factory: impl Fn() -> M) {
     m.save(
         &mut b,
         &Fact::Run {
+            trace_hash: Sha256::digest(b"run"),
             run_key: RunKey(h),
             fuel: 1,
             result_kind: "ok".into(),
@@ -359,14 +375,32 @@ pub fn decisions<D: DecisionLog>(factory: impl Fn() -> D, mut q: impl JobQueue) 
     }
 }
 
-pub fn candidate(m: &mut impl MetaStore, b: &mut impl BlobStore, h: Sha256, data: &[u8]) {
+use sporo_core::season::{Progress, Stage};
+
+pub fn close(m: &mut impl Progress, h: Sha256) {
+    for pair in Stage::ALL.windows(2) {
+        assert!(m.advance(h, pair[0], pair[1]).unwrap());
+    }
+}
+
+pub fn candidate(
+    m: &mut (impl MetaStore + Progress),
+    b: &mut impl BlobStore,
+    h: Sha256,
+    data: &[u8],
+) {
+    planned(m, b, h, data);
+    close(m, h);
+}
+
+fn planned(m: &mut impl MetaStore, b: &mut impl BlobStore, h: Sha256, data: &[u8]) {
     let blob = Sha256::digest(data);
     for f in [
         Fact::Plan {
             plan_hash: PlanHash(h),
             body_plan_hash: BodyPlanHash(blob),
+            baseline_document_hash: blob,
             score_plan_hash: ScorePlanHash(blob),
-            sporo_version: "1".into(),
         },
         Fact::Season {
             season_id: h,
@@ -379,7 +413,6 @@ pub fn candidate(m: &mut impl MetaStore, b: &mut impl BlobStore, h: Sha256, data
         },
         Fact::Genome {
             genome_hash: GenomeHash(h),
-            body_plan_hash: BodyPlanHash(blob),
             genes: "g".into(),
         },
         Fact::Candidate {
@@ -393,4 +426,84 @@ pub fn candidate(m: &mut impl MetaStore, b: &mut impl BlobStore, h: Sha256, data
     ] {
         m.save(b, &f, data, &[], None, 0).unwrap();
     }
+}
+
+/// AC-M1-17. A status change cannot edit the season fact.
+pub fn progress(mut m: impl MetaStore + sporo_core::season::Progress) {
+    let h = Sha256::digest(b"season");
+    let mut b = Memory::default();
+    planned(&mut m, &mut b, h, b"season");
+    let row = m.read(Key(Kind::Season, h), 0).unwrap();
+    for stage in Stage::ALL {
+        assert_eq!(m.stage(h), Ok(stage));
+        for next in Stage::ALL {
+            if Some(next) != stage.next() {
+                assert_eq!(m.advance(h, stage, next), Err(Error::InvalidTransition))
+            }
+        }
+        if let Some(next) = stage.next() {
+            assert_eq!(m.advance(h, stage, next), Ok(true));
+            assert_eq!(m.advance(h, stage, next), Ok(false));
+        }
+    }
+    assert_eq!(m.read(Key(Kind::Season, h), 0).unwrap(), row);
+    let state = Sha256::digest(b"after");
+    let after = Fact::After {
+        season: h,
+        state: StateHash(state),
+    };
+    assert_eq!(m.insert(&b, &after, h, &[], None, 0), Err(Error::Missing));
+    let k = m.save(&mut b, &after, b"after", &[], None, 0).unwrap();
+    assert_eq!(m.read(k, 0).unwrap().fact, after);
+}
+/// AC-M1-17. The reader has no split selector.
+pub fn train(m: &impl sporo_core::season::TrainInputs, expected: &[InputHash]) {
+    assert_eq!(m.train_hashes(0).unwrap(), expected);
+}
+
+/// AC-M1-17. A baseline job can be recreated after losing the queue.
+pub fn grower(
+    grower: &impl sporo_core::season::Grower,
+    plan: &sporo_core::plan::Plan,
+    document: &sporo_core::measure::Value,
+) {
+    let run = || {
+        let seed = grower.seed(plan, document).unwrap();
+        let growth = grower.grow(plan, document, &seed.genome).unwrap();
+        assert!(growth.fuel > 0);
+        (
+            grower.template(),
+            grower.settings().hash(),
+            seed.genome.hash(),
+            seed.bounds,
+            growth.output.unwrap(),
+            growth.trace,
+            growth.fuel,
+        )
+    };
+    assert_eq!(run(), run());
+}
+
+/// AC-M1-17, AC-M1-35. A session must match the frozen identity and preserve unit order.
+pub fn simulator<S: sporo_core::season::Simulator>(
+    sim: &S,
+    baseline: &sporo_core::measure::Value,
+    case: &sporo_core::input::Case,
+) where
+    S::Error: std::fmt::Debug,
+{
+    use sporo_core::season::Session;
+    let mut id = sim.identity(baseline, &case.case).unwrap();
+    let mut session = sim.start(baseline, &case.case, &id).unwrap();
+    let cases = std::slice::from_ref(case);
+    let results = session.simulate(cases).unwrap();
+    assert_eq!(results.len(), 1);
+    let units = session.summarize(cases, &results).unwrap();
+    assert_eq!(
+        sporo_core::wire::json!(units),
+        sporo_core::wire::json!(case.units)
+    );
+    session.finish().unwrap();
+    id.simulator.push(0);
+    assert!(sim.start(baseline, &case.case, &id).is_err());
 }

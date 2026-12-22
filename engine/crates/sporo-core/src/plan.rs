@@ -80,6 +80,9 @@ impl Plan {
             )
         })
     }
+    pub fn seasons(&self) -> u64 {
+        self.1.run.seasons
+    }
     pub fn population(&self) -> u64 {
         self.1.thrive.population
     }

@@ -104,7 +104,7 @@ pub const HELP: [(&str, &str); 68] = [
     ),
     (
         "SP0050",
-        "Supply train cases with string seeds, declared units and tags.",
+        "Supply a valid baseline with unique JSON keys and train cases with string seeds, declared units and tags.",
     ),
     (
         "SP0051",
@@ -736,11 +736,13 @@ impl Setup {
             }
         }
         // Other baseline shapes are checked by their habitat. Visit table and id keys in byte order.
-        let doc = serde_json::from_slice::<Value>(baseline).ok().or_else(|| {
-            std::str::from_utf8(baseline)
-                .ok()
-                .and_then(|text| toml::from_str::<Value>(text).ok())
-        });
+        let doc = match parse_baseline(baseline) {
+            Ok(doc) => Some(doc),
+            Err(_) if serde_json::from_slice::<Value>(baseline).is_ok() => {
+                return Err(d.err("thrive.baseline", "SP0050", "invalid JSON baseline"));
+            }
+            Err(_) => None,
+        };
         if let Some(Value::Object(tables)) = doc {
             for (table, items) in tables {
                 if let Value::Object(items) = items {
@@ -902,4 +904,26 @@ impl Setup {
         sporo_core::wire::encode_large_integers(&mut s);
         Ok(Plan::read(s.to_string().as_bytes()).expect("validated compiler output"))
     }
+}
+
+/// Preserve signed integers for growth before conversion to the habitat wire format.
+pub fn parse_baseline(bytes: &[u8]) -> std::result::Result<Value, String> {
+    fn finite(v: &toml::Value) -> bool {
+        match v {
+            toml::Value::Float(n) => n.is_finite(),
+            toml::Value::Array(items) => items.iter().all(finite),
+            toml::Value::Table(items) => items.values().all(finite),
+            _ => true,
+        }
+    }
+    if let Ok(v) = serde_json::from_slice(bytes) {
+        sporo_core::json::parse(bytes).map_err(|e| format!("invalid baseline: {e:?}"))?;
+        return Ok(v);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let value = toml::from_str(text).map_err(|e| format!("invalid baseline {e}"))?;
+    if !finite(&value) {
+        return Err("non-finite baseline number".into());
+    }
+    serde_json::to_value(value).map_err(|e| format!("invalid baseline {e}"))
 }

@@ -1,0 +1,20 @@
+[package]
+name = "sporo-engine"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sporo-plan = { path = "../sporo-plan" }
+sporo-core = { path = "../sporo-core" }
+sporo-organs = { path = "../sporo-organs" }
+sporo-judge = { path = "../sporo-judge" }
+
+[dev-dependencies]
+sporo-store-sqlite = { path = "../sporo-store-sqlite", features=["test-support"] }
+sporo-store-fs = { path = "../sporo-store-fs" }
+sporo-queue-mem = { path = "../sporo-queue-mem" }
+sporo-conformance = { path = "../sporo-conformance" }

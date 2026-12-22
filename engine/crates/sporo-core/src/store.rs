@@ -4,10 +4,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
+    Conflict,
     Missing,
     Corrupt,
     Expired(Sha256),
     InvalidTransition,
+    /// The queue confirmed a claim before a subsequent error interrupted the caller.
+    ClaimInterrupted {
+        attempt: u64,
+        cause: Box<Error>,
+    },
     UnknownLayout(i64),
     Backend(String),
 }
@@ -53,6 +59,7 @@ pub enum Kind {
     Plan,
     Genome,
     Score,
+    After,
 }
 impl Kind {
     pub const ALL: &[Self] = &[
@@ -71,6 +78,7 @@ impl Kind {
         Self::Plan,
         Self::Genome,
         Self::Score,
+        Self::After,
     ];
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,8 +92,13 @@ pub enum Split {
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Fact {
+    After {
+        season: Sha256,
+        state: StateHash,
+    },
     Run {
         run_key: RunKey,
+        trace_hash: Sha256,
         fuel: i64,
         result_kind: String,
     },
@@ -164,12 +177,11 @@ pub enum Fact {
     Plan {
         plan_hash: PlanHash,
         body_plan_hash: BodyPlanHash,
+        baseline_document_hash: Sha256,
         score_plan_hash: ScorePlanHash,
-        sporo_version: String,
     },
     Genome {
         genome_hash: GenomeHash,
-        body_plan_hash: BodyPlanHash,
         genes: String,
     },
     Score {
@@ -186,7 +198,9 @@ pub enum Fact {
 pub fn references(fact: &Fact) -> (Vec<Sha256>, Vec<Key>) {
     use Fact::*;
     match fact {
-        Run { .. } | Units { .. } => (vec![], vec![]),
+        After { state, .. } => (vec![state.0], vec![]),
+        Run { trace_hash, .. } => (vec![*trace_hash], vec![]),
+        Units { .. } => (vec![], vec![]),
         Input { row_hash, .. } => (vec![*row_hash], vec![]),
         Result {
             case_hash,
@@ -239,10 +253,14 @@ pub fn references(fact: &Fact) -> (Vec<Sha256>, Vec<Key>) {
         Build { body_hash, .. } => (vec![body_hash.0], vec![]),
         Plan {
             body_plan_hash,
+            baseline_document_hash,
             score_plan_hash,
             ..
-        } => (vec![body_plan_hash.0, score_plan_hash.0], vec![]),
-        Genome { body_plan_hash, .. } => (vec![body_plan_hash.0], vec![]),
+        } => (
+            vec![body_plan_hash.0, *baseline_document_hash, score_plan_hash.0],
+            vec![],
+        ),
+        Genome { .. } => (vec![], vec![]),
         Score {
             run_set_hash,
             score_plan_hash,
@@ -259,6 +277,7 @@ impl Fact {
 
     pub fn key(&self) -> Key {
         match self {
+            Self::After { season, .. } => Key(Kind::After, *season),
             Self::Run { run_key, .. } => Key(Kind::Run, run_key.0),
             Self::Result { result_key, .. } => Key(Kind::Result, result_key.0),
             Self::Units { table_hash, .. } => Key(Kind::Units, *table_hash),
@@ -433,13 +452,32 @@ pub fn expired(rows: &BTreeMap<Key, Row>, now: i64) -> BTreeSet<Key> {
         })
         .collect()
 }
-pub fn reachable(rows: &BTreeMap<Key, Row>, now: i64) -> BTreeSet<Sha256> {
+pub fn reachable(rows: &BTreeMap<Key, Row>, now: i64, open: &BTreeSet<Sha256>) -> BTreeSet<Sha256> {
     let dead = expired(rows, now);
     let mut stack: Vec<_> = rows
         .iter()
         // R-STO-05. Inputs are reusable until expiry, even before any season references them.
         .filter_map(|(&k, r)| {
-            (r.kind == Kind::Input || r.root() || live_owner(rows, r).is_some()).then_some(k)
+            // D-74. A later job can reuse work from any search until the last season closes.
+            let search = matches!(
+                r.kind,
+                Kind::Season
+                    | Kind::After
+                    | Kind::Candidate
+                    | Kind::Genome
+                    | Kind::Plan
+                    | Kind::Run
+                    | Kind::Result
+                    | Kind::Units
+                    | Kind::Score
+                    | Kind::Elite
+                    | Kind::Build
+            );
+            (r.kind == Kind::Input
+                || (search && !open.is_empty())
+                || r.root()
+                || live_owner(rows, r).is_some())
+            .then_some(k)
         })
         .collect();
     let mut seen = BTreeSet::new();
@@ -493,6 +531,8 @@ pub enum Action {
     Finish(Sha256),
     CandidateFault,
     InfraError,
+    InfraExhausted,
+    Requeue,
     Expire,
 }
 impl Job {
@@ -519,15 +559,16 @@ impl Job {
                     .ok_or(Error::InvalidTransition)?;
                 State::Claimed(until)
             }
+            (State::Failed | State::Claimed(_), Action::Requeue) => State::Queued,
             (State::Claimed(end), Action::Expire) if now >= end => State::Queued,
             (State::Claimed(end), _) if now >= end => return Err(Error::InvalidTransition),
             (State::Claimed(_), Action::Finish(hash)) => State::Done(hash),
             (State::Claimed(_), Action::CandidateFault) => State::GateFailure,
             (State::Claimed(_), Action::InfraError) if attempt < 3 => State::Queued,
-            (State::Claimed(_), Action::InfraError) => State::Failed,
+            (State::Claimed(_), Action::InfraError | Action::InfraExhausted) => State::Failed,
             _ => return Err(Error::InvalidTransition),
         };
-        let obligation = if matches!(action, Action::InfraError) {
+        let obligation = if matches!(action, Action::InfraError | Action::InfraExhausted) {
             let kind = if self.state == State::Failed {
                 "infra failed"
             } else {

@@ -163,27 +163,31 @@ pub enum TupleError {
 
 /// Supply the versioned tag without the terminator. The tag fixes the field schema.
 pub fn hash_tuple(tag: &str, fields: &[Field<'_>]) -> Result<Sha256, TupleError> {
+    Ok(Sha256::digest(&tuple_bytes(tag, fields)?))
+}
+
+pub fn tuple_bytes(tag: &str, fields: &[Field<'_>]) -> Result<Vec<u8>, TupleError> {
     if !tag.is_ascii() || tag.as_bytes().contains(&0) {
         return Err(TupleError::InvalidTag);
     }
-    let mut hash = sha2::Sha256::new();
-    hash.update(tag.as_bytes());
-    hash.update([0]);
+    let mut hash = Vec::new();
+    hash.extend(tag.as_bytes());
+    hash.extend([0]);
     for field in fields {
         match field {
-            Field::U32(n) => hash.update(n.to_be_bytes()),
-            Field::U64(n) => hash.update(n.to_be_bytes()),
+            Field::U32(n) => hash.extend(n.to_be_bytes()),
+            Field::U64(n) => hash.extend(n.to_be_bytes()),
             Field::Name(name) => {
                 let len = u8::try_from(name.len()).map_err(|_| TupleError::NameTooLong)?;
-                hash.update([len]);
-                hash.update(name.as_bytes());
+                hash.extend([len]);
+                hash.extend(name.as_bytes());
             }
             // D-70 uses the entire remaining tuple for a single canonical row.
-            Field::Bytes(bytes) => hash.update(bytes),
-            Field::Hash(digest) => hash.update(digest.0),
+            Field::Bytes(bytes) => hash.extend_from_slice(bytes),
+            Field::Hash(digest) => hash.extend(digest.0),
         }
     }
-    Ok(Sha256(hash.finalize().into()))
+    Ok(hash)
 }
 
 /// D-71. The host hashes the path supplied by the trace import.
@@ -204,17 +208,18 @@ impl TemplateHash {
 }
 impl BodyHash {
     pub fn derive(template: TemplateHash, baseline: Sha256, genome: GenomeHash) -> Self {
-        Self(
-            hash_tuple(
-                "sporo/body/v1",
-                &[
-                    Field::Hash(template.0),
-                    Field::Hash(baseline),
-                    Field::Hash(genome.0),
-                ],
-            )
-            .expect("fixed hash fields"),
+        Self(Sha256::digest(&Self::bytes(template, baseline, genome)))
+    }
+    pub fn bytes(template: TemplateHash, baseline: Sha256, genome: GenomeHash) -> Vec<u8> {
+        tuple_bytes(
+            "sporo/body/v1",
+            &[
+                Field::Hash(template.0),
+                Field::Hash(baseline),
+                Field::Hash(genome.0),
+            ],
         )
+        .expect("fixed hash fields")
     }
 }
 

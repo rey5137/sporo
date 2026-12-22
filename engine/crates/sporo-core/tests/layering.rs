@@ -9,7 +9,13 @@ use std::{
     process::Command,
 };
 
-const PURE_CRATES: &[&str] = &["sporo-core", "sporo-plan", "sporo-judge", "sporo-organs"];
+const PURE_CRATES: &[&str] = &[
+    "sporo-core",
+    "sporo-plan",
+    "sporo-judge",
+    "sporo-organs",
+    "sporo-engine",
+];
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const TRANSITIVE: &[&str] = &[
     "block-buffer",
@@ -120,6 +126,22 @@ fn core_has_only_pure_external_dependencies() {
     check_dependencies(&metadata).unwrap();
     check_plan(&metadata).unwrap();
     check_adapters(&metadata);
+    let mut bad = metadata.clone();
+    let engine = bad["packages"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|p| p["name"] == "sporo-engine")
+        .unwrap();
+    engine["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"name":"sporo-queue-mem","kind":null}));
+    assert_eq!(
+        check_plan(&bad).unwrap_err(),
+        "L-11: prohibited engine dependency sporo-queue-mem"
+    );
+    assert!(PURE_CRATES.contains(&"sporo-engine"));
     // AC-M1-29. Only the CLI composes these two adapters for input import.
     let cli = metadata["packages"]
         .as_array()
@@ -228,6 +250,21 @@ fn check_plan(metadata: &Value) -> Result<(), String> {
             .find(|p| p["name"] == name && workspace.contains(&p["id"]))
             .unwrap()
     };
+    let engine = member("sporo-engine");
+    for dep in engine["dependencies"].as_array().unwrap() {
+        if dep["kind"] == "dev" {
+            continue;
+        }
+        let name = dep["name"].as_str().unwrap();
+        if !matches!(
+            name,
+            "sporo-core" | "sporo-plan" | "sporo-organs" | "sporo-judge"
+        ) || dep["path"].as_str().map(Path::new)
+            != Some(crate_dir().parent().unwrap().join(name).as_path())
+        {
+            return Err(format!("L-11: prohibited engine dependency {name}"));
+        }
+    }
     let plan = member("sporo-plan");
     let core = member("sporo-core");
     // AC-M1-14, AC-M1-16, L-3. Include optional and test-only declarations.
@@ -471,6 +508,17 @@ fn check_tokens(tokens: TokenStream) -> Result<(), String> {
             TokenTree::Ident(ident) => {
                 let name = ident.to_string();
                 let word = name.strip_prefix("r#").unwrap_or(&name);
+                if matches!(
+                    word,
+                    "sporo_grow"
+                        | "sporo_habitat"
+                        | "sporo_store_sqlite"
+                        | "sporo_store_fs"
+                        | "sporo_queue_mem"
+                        | "sporo_sandbox"
+                ) {
+                    return Err(format!("L-11: named adapter {word}"));
+                }
                 if FORBIDDEN.contains(&word) {
                     return Err(format!("L-2: prohibited API {word}"));
                 }
@@ -501,6 +549,10 @@ fn pure_crates_avoid_forbidden_apis() {
 /// AC-M1-03 L-2. Cover paths, grouped imports, macros and calls.
 #[test]
 fn purity_check_rejects_planted_apis() {
+    assert_eq!(
+        check_purity("use sporo_habitat::Habitat;").unwrap_err(),
+        "L-11: named adapter sporo_habitat"
+    );
     for api in [
         "std::fs::read",
         "use std::{fmt, net};",

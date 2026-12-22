@@ -390,3 +390,20 @@ pub fn promotion_counts(
     }
     Ok(Some(counts))
 }
+
+impl sporo_core::season::TrainInputs for Sqlite {
+    fn train_hashes(&self, now: i64) -> Result<Vec<InputHash>> {
+        let mut stmt = self
+            .0
+            .prepare(
+                "SELECT c.input_hash FROM input_cases c JOIN inputs i ON i.input_hash=c.input_hash
+ JOIN facts f ON f.id=i.fact WHERE c.split='train' AND i.split='train' AND f.collected=0
+ AND (f.expires_at>? OR f.expires_at=9223372036854775807) ORDER BY c.case_id",
+            )
+            .map_err(db)?;
+        stmt.query_map([now], |r| r.get::<_, String>(0))
+            .map_err(db)?
+            .map(|hash| reference(&hash.map_err(db)?).map(InputHash))
+            .collect()
+    }
+}

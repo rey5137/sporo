@@ -22,4 +22,7 @@ toml = "=0.9.2"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+sporo-conformance = { path = "../sporo-conformance" }
+sporo-engine = { path = "../sporo-engine" }
+sporo-queue-mem = { path = "../sporo-queue-mem" }
 sporo-store-sqlite = { path = "../sporo-store-sqlite", features = ["test-support"] }

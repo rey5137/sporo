@@ -3,6 +3,7 @@ use crate::Case;
 use crate::{Error, Habitat, Ids, Result, canonical, identity::Hello, process::Process};
 use serde_json::{Value, json};
 use sporo_core::hash::Sha256;
+use sporo_core::season::{Identity, Session, Simulator};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
@@ -41,7 +42,7 @@ enum Retry {
 pub struct ProcessSimulator<'a> {
     habitat: &'a Habitat,
     process: Option<Process>,
-    ids: Option<Ids>,
+    ids: Option<Identity>,
     load: Value,
     table: Option<Table>,
     case: String,
@@ -100,7 +101,7 @@ impl Habitat {
         }
         Ok(())
     }
-    fn handshake(&self, p: &mut Process) -> Result<Ids> {
+    fn handshake(&self, p: &mut Process) -> Result<Identity> {
         let hello = p.call(json!({"op":"hello","protocol":[1]}), self.timeouts.start_ms)?;
         if !hello.is_object() {
             return Err(bad("expected handshake object"));
@@ -137,7 +138,7 @@ impl Habitat {
             }
         }
         eprintln!("simulator {} on {}", self.argv[0], h.platform);
-        self.ids(&h)
+        self.preimages(&h)
     }
 }
 
@@ -156,13 +157,13 @@ impl<'a> ProcessSimulator<'a> {
         Ok(sim)
     }
     pub fn identity(&self) -> Ids {
-        self.ids.unwrap()
+        Ids::from(self.ids.as_ref().unwrap())
     }
     fn connect(&mut self) -> Result<()> {
         self.process = Some(Process::spawn(self.habitat)?);
         let p = self.process.as_mut().unwrap();
         let ids = self.habitat.handshake(p)?;
-        if self.ids.is_some_and(|old| old != ids) {
+        if self.ids.as_ref().is_some_and(|old| *old != ids) {
             return Err(Error::Setup("identity changed on restart".into()));
         }
         self.ids = Some(ids);
@@ -403,5 +404,42 @@ impl sporo_core::measure::MeasureSet for ProcessSimulator<'_> {
     }
     fn measure_output(&mut self, name: &str, baseline: &Value) -> Result<f64> {
         self.measure_output(name, baseline)
+    }
+}
+
+impl Simulator for Habitat {
+    type Error = Error;
+    type Session<'a> = ProcessSimulator<'a>;
+    fn identity(&self, baseline: &Value, case: &str) -> Result<Identity> {
+        let session = ProcessSimulator::start(self, baseline, case)?;
+        let id = session.ids.clone().unwrap();
+        session.finish()?;
+        Ok(id)
+    }
+    fn start(
+        &self,
+        tuned: &Value,
+        case: &str,
+        expected: &Identity,
+    ) -> Result<ProcessSimulator<'_>> {
+        let session = ProcessSimulator::start(self, tuned, case)?;
+        if session.ids.as_ref() != Some(expected) {
+            return Err(Error::Setup("identity changed during search".into()));
+        }
+        Ok(session)
+    }
+}
+impl Session for ProcessSimulator<'_> {
+    fn simulate(&mut self, cases: &[Case]) -> Result<Vec<Value>> {
+        self.simulate(cases)
+    }
+    fn summarize(&mut self, cases: &[Case], results: &[Value]) -> Result<Vec<crate::Unit>> {
+        let table = self.summarize(cases, results)?;
+        let units = table.units();
+        self.table(table)?;
+        Ok(units)
+    }
+    fn finish(self) -> Result<()> {
+        self.finish()
     }
 }

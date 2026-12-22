@@ -627,3 +627,14 @@ fn baseline_filename() {
     assert!(!out.status.success());
     assert!(err.contains("baseline_cards.toml:40: SP0062"), "{err}");
 }
+
+/// AC-M1-11. A JSON baseline rejected by strict parsing cannot become a plan.
+#[test]
+fn duplicate_baseline_key() {
+    let m = manifest(SIM.as_bytes(), "bot_matches").unwrap();
+    let input = setup(SETUP.as_bytes()).unwrap();
+    let err = input
+        .compile(NUMBER_TUNING, &m, br#"{"creatures":{},"creatures":{}}"#)
+        .unwrap_err();
+    assert_eq!(err.code, "SP0050");
+}

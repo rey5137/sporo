@@ -5,6 +5,7 @@ use sporo_core::hash::{
     Field::{Hash, Name},
     MeasureId, ResultKey, SettingsHash, Sha256, SimId, hash_tuple,
 };
+use sporo_core::season::Identity;
 use std::{
     collections::BTreeMap,
     fs,
@@ -16,6 +17,15 @@ pub struct Ids {
     pub sim: SimId,
     pub measures: MeasureId,
     pub settings: SettingsHash,
+}
+impl From<&Identity> for Ids {
+    fn from(id: &Identity) -> Self {
+        Self {
+            sim: id.sim(),
+            settings: id.settings(),
+            measures: id.measures,
+        }
+    }
 }
 impl Ids {
     pub fn result_key(&self, output: Sha256, case: Sha256) -> ResultKey {
@@ -176,28 +186,32 @@ impl Habitat {
         })
     }
 
-    pub(crate) fn ids(&self, h: &Hello) -> Result<Ids> {
+    #[cfg(test)]
+    fn ids(&self, h: &Hello) -> Result<Ids> {
+        Ok(Ids::from(&self.preimages(h)?))
+    }
+    pub(crate) fn preimages(&self, h: &Hello) -> Result<Identity> {
         let m = &self.manifest;
-        let settings = SettingsHash(digest(&json!({
+        let bytes = canonical(&json!({
             "command": m["command"],
             "language": h.language,
             "language_version": h.language_version,
             "sdk": h.sdk,
             "sdk_version": h.sdk_version,
             "protocol": h.protocol,
-        }))?);
-        let sim = SimId(
-            hash_tuple(
-                "sporo/simid/v1",
-                &[
-                    Name(m["name"].as_str().unwrap()),
-                    Name(m["version"].as_str().unwrap()),
-                    Hash(self.simulator),
-                    Hash(settings.0),
-                ],
-            )
-            .map_err(|e| Error::Setup(format!("{e:?}")))?,
-        );
+        }))?;
+        // D-66, D-74. Preserve the canonical JSON settings preimage alongside the framed simulator id.
+        let settings = SettingsHash(Sha256::digest(&bytes));
+        let simulator = sporo_core::hash::tuple_bytes(
+            "sporo/simid/v1",
+            &[
+                Name(m["name"].as_str().unwrap()),
+                Name(m["version"].as_str().unwrap()),
+                Hash(self.simulator),
+                Hash(settings.0),
+            ],
+        )
+        .map_err(|e| Error::Setup(format!("{e:?}")))?;
         let measures = MeasureId(
             hash_tuple(
                 "sporo/measureid/v1",
@@ -209,10 +223,10 @@ impl Habitat {
             )
             .unwrap(),
         );
-        Ok(Ids {
-            sim,
+        Ok(Identity {
+            simulator,
             measures,
-            settings,
+            settings: bytes,
         })
     }
 }
