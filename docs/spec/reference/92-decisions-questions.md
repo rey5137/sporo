@@ -673,6 +673,53 @@ recomputes gains and verdict, refusing a wrong row count or any gain mismatch.
 
 → R-M1-02..05, R-SEA-06, R-SEA-09, R-STO-08, AC-M1-14, AC-M1-15, AC-M1-33, AC-M1-34.
 
+**D-73 — Supplied streams, variation and saved niche archives.**
+
+MVP 1 uses pure Rust functions in `sporo-organs` for seed, population, breed and niches. The judge owns thrive
+and `sporo-grow` owns growth and maps plan bounds to the same paths as the baseline. Introduce the organ trait
+and registry with the first organ that needs them. The judge and archive share the core's D-72 order and offer
+interface. Only the gate constructs a survivor. Check each offer's genome hash and changed item count against
+its genome. Store either sign of zero as positive zero.
+
+Take a frozen archive per niche in UTF-8 name order. Without declared niches use the empty name and overall
+scores. Number children from zero. Season zero starts each niche with the baseline, no parents or draws, then
+fresh children. In later seasons refuse an empty archive, breed first and reserve the last two slots for fresh
+children. A fresh child has the baseline as its one parent and mutates with `fresh` alone. The caller supplies
+D-58 streams by purpose, niche and child. Organs never derive keys.
+
+Rank the niche's k elites by local score with D-72 ties. Keep the first
+`min(k, max(2, ceil(k * parents_top_pct / 100)))`. Use D-51's `parents` draws and record both hashes in draw
+order, including repeats. In D-71 item order use one `mix` draw of `below(2)` per item, even for equal genes.
+Take every gene in the item from that parent.
+
+For bred children use `mutate`. Require integer genes inside their limits and identical paths in genome and
+bounds. Visit genes by item then gene in byte order. On each `below(100) < mutate_pct`, immediately draw
+`below(2)` (zero down, one up) and `1 + below(S)`, even for S = 1. With no selection draw one index
+`below(gene_count)` then direction and step. Compute
+`S = clamp((max - min) * mutate_pct / 100, 1, 2^32 - 1)` in signed 128-bit integers. Clamp to the bounds.
+An unchanged child takes its slot without another draw.
+
+One update covers one season number and one seed across all niches. The season must be later than every
+incumbent's birth season. Validate the baseline and each offered genome against the plan's path bounds.
+Refuse the whole update on any error, including duplicate slots. Apply offers to their birth niche in child
+order. With N baseline items use cell
+`min(changed * 10 / N, 9)`. Fill an empty cell or replace its holder on a strictly better local rank. Identical
+genomes keep the incumbent or earliest offer. Propose the best overall elite by D-72, breaking identical ties
+by earliest season, niche name and child number.
+
+Save one RFC 8785 object with `format` 1, `organ` equal to `niches` and `archives` keyed by name and cell.
+Each elite carries genes, overall and local scores, changed count and birth (season, seed, niche, child, kind
+and parent hashes). Write large integers as decimal strings. The 32-byte D-63 season seed is a hash encoded
+as exactly 64 lowercase hexadecimal digits. Check format first, then organ, schema, canonical bytes, plan
+names, baseline paths, integer gene bounds, changed counts, cells, finite scores, birth niche, unique birth
+slots and one seed per season across all niches.
+
+In format 1 only `niches` has state. The season row's `organ_state_hash` is SHA-256 of the exact canonical
+`niches` bytes and references that blob directly. A second stateful organ requires a format change to
+introduce a map from organ names to state hashes.
+
+→ R-M1-04, R-ARC-06, R-SEA-03, R-SEA-07, R-ORG-04..08, R-ORG-11, R-IFC-09, AC-M1-16, AC-M1-36.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

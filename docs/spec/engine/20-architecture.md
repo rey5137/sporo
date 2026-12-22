@@ -92,8 +92,9 @@ a simulator (D-17, D-29, `concept/10` §6).
 The organ-to-plug-point table is `concept/11` §1.
 
 **R-ARC-06** `MVP1` Organs are built into the engine (Rust), never loaded at run time. Organ state never lives only in
-memory: each organ's `observe` is a pure function from (old state, season results) to a new state, saved as a blob
-whose hash goes on the season row (`engine/22` §2).
+memory. A pure function takes old state and season results to new state, saved as a blob whose hash goes on
+the season row. MVP 1 updates niche archives directly (D-73). The `observe` method arrives with the first
+organ that needs the shared trait (`engine/22` §2).
 
 ## 4. Command line
 

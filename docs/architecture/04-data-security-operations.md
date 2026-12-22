@@ -15,7 +15,7 @@ to 3 and the observability the owner and the maintainer need.
 |---|---|---|---|---|---|
 | Setup file | TOML in the repo | TOML; Level 1 text | same | Level 2 | full language |
 | Metadata | none (files) | SQLite: plans, genomes, candidates, runs, scores, elites, seasons, decisions, jobs, inputs, fossils, events | + builds, ai_calls, budget, pains | same | Postgres; + calls, deployments, devices |
-| Blobs | files in `data/` and `runs/` | a folder named by hash: inputs, outputs, traces, senses, organ state, archive snapshots, templates | + sources, build logs, AI answers | same | S3-compatible |
+| Blobs | files in `data/` and `runs/` | a folder named by hash: inputs, outputs, traces, senses, organ state (niche archives), templates | + sources, build logs, AI answers | same | S3-compatible |
 | Promotion data | `data/promotion/`, walled by the loader | the vault folder, walled by `PromotionCap` | the vault, walled by a process and a key | same | a walled prefix |
 | Fossils | TOML in `mvp0/fossils/` | a small file in git + blobs | same | same | + engine signature, approval files |
 | Queue | none | memory | memory | memory | Postgres |
@@ -39,8 +39,10 @@ start again; everything the owner commits is outside it.
 ```
 
 The tables are those of `engine/21` §1. This design adds none in MVP 1 except where a proposal says so: a place for
-case results (D-21) and the promotion ledger (D-23). The season row's `organ_state_hash` names one blob: a sorted
-map from organ name to that organ's state hash, so a new organ adds an entry, not a column.
+case results (D-21) and the promotion ledger (D-23). In format 1 the season row's `organ_state_hash` is
+SHA-256 of the canonical `niches` blob. The store follows that reference directly to the archive snapshot.
+Only `niches` has state in MVP 1. Introducing a map when a second organ has state requires a format change
+(D-73).
 
 ### 8.2 Versioning and migration of every format
 
@@ -56,8 +58,7 @@ the runtime.
 | Fossil file | yes | `format` in `[fossil]`; `[pins]` for everything else (§7.5) | RFC | never rewritten; readers accept every released version | **old fossils keep replaying** |
 | Approval file | yes | `format` in the signed bytes | RFC | never rewritten | an old approval stays valid until its date |
 | Canonical JSON, `hash_tuple` | no, but under every hash | `derivation` and encoding versions in the pins | a spec change | a new version lives next to the old | old hashes stay valid |
-| Organ state blob | no | a version in the blob's header | the organ's module | `Organ::migrate` on read; the old blob is kept | old seasons replay with the old blob |
-| Archive snapshot | no | a version in the header | the engine | as organ state | as organ state |
+| Organ state blob (niche archives in MVP 1) | no | `format` in the blob | the organ's module | refuse unknown versions and keep the old blob | old seasons replay with the old blob |
 | Decisions log rows | no | `kind` is an open enum; a row carries a row version | the engine | additive only: a new kind is a new value; an old kind's meaning never changes | old logs replay |
 | Metadata schema | no | `layout` + numbered migrations | the engine | forward-only, additive (a new table or column); a row is never rewritten, because rows are facts (R-STO-01) | read by newer engines |
 | Blob layout | no | `layout` | the engine | `sporo store export / import`, checked by hash (§6.4) | — |

@@ -35,6 +35,8 @@ each a file named by the SHA-256 of its bytes (a local folder at first, S3-compa
 | devices | one enrolled device (for `herd`) | device_key, person, enrolled_by, revoked_at |
 | events | one line of the audit log | time, actor, kind, payload_hash |
 
+In format 1, `seasons.organ_state_hash` directly references the `niches` blob by SHA-256 (D-73).
+
 ## 2. Rules
 
 **R-STO-01** `MVP1` **Rows are never edited,** except status fields. A new fact is a new row. From scaling stage 3 only

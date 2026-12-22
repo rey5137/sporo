@@ -9,7 +9,7 @@ use std::{
     process::Command,
 };
 
-const PURE_CRATES: &[&str] = &["sporo-core", "sporo-plan", "sporo-judge"];
+const PURE_CRATES: &[&str] = &["sporo-core", "sporo-plan", "sporo-judge", "sporo-organs"];
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const TRANSITIVE: &[&str] = &[
     "block-buffer",
@@ -153,7 +153,7 @@ fn core_has_only_pure_external_dependencies() {
         assert!(allowed(dep["name"].as_str().unwrap()), "L-4: {dep}");
     }
     assert!(!allowed("sporo-engine") && !allowed("sporo-plan"));
-    // AC-M1-14, L-3. A path dependency is forbidden even if Cargo never resolves it.
+    // AC-M1-14, AC-M1-16, L-3. A path dependency is forbidden even if Cargo never resolves it.
     let path = Path::new(habitat["manifest_path"].as_str().unwrap())
         .parent()
         .unwrap()
@@ -162,21 +162,23 @@ fn core_has_only_pure_external_dependencies() {
         let dep = serde_json::json!({
             "name":"sporo-habitat", "path":path, "source":null, "optional":optional, "kind":kind
         });
-        let mut planted = metadata.clone();
-        let judge = planted["packages"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|p| p["name"] == "sporo-judge")
-            .unwrap();
-        judge["dependencies"]
-            .as_array_mut()
-            .unwrap()
-            .push(dep.clone());
-        assert_eq!(
-            check_plan(&planted).unwrap_err(),
-            format!("L-3: prohibited judge dependency {dep}")
-        );
+        for name in ["judge", "organs"] {
+            let mut planted = metadata.clone();
+            let package = planted["packages"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|p| p["name"] == format!("sporo-{name}"))
+                .unwrap();
+            package["dependencies"]
+                .as_array_mut()
+                .unwrap()
+                .push(dep.clone());
+            assert_eq!(
+                check_plan(&planted).unwrap_err(),
+                format!("L-3: prohibited {name} dependency {dep}")
+            );
+        }
     }
     let plan = metadata["packages"]
         .as_array_mut()
@@ -228,14 +230,25 @@ fn check_plan(metadata: &Value) -> Result<(), String> {
     };
     let plan = member("sporo-plan");
     let core = member("sporo-core");
-    // AC-M1-14, L-3. Include optional and test-only declarations.
-    for dep in member("sporo-judge")["dependencies"].as_array().unwrap() {
-        if dep["name"] != "sporo-core"
-            || !dep["source"].is_null()
-            || dep["path"].as_str().map(Path::new)
-                != Path::new(core["manifest_path"].as_str().unwrap()).parent()
+    // AC-M1-14, AC-M1-16, L-3. Include optional and test-only declarations.
+    for name in ["judge", "organs"] {
+        for dep in member(&format!("sporo-{name}"))["dependencies"]
+            .as_array()
+            .unwrap()
         {
-            return Err(format!("L-3: prohibited judge dependency {dep}"));
+            if name == "organs"
+                && matches!(dep["name"].as_str(), Some("serde" | "serde_json"))
+                && dep["source"] == REGISTRY
+            {
+                continue;
+            }
+            if dep["name"] != "sporo-core"
+                || !dep["source"].is_null()
+                || dep["path"].as_str().map(Path::new)
+                    != Path::new(core["manifest_path"].as_str().unwrap()).parent()
+            {
+                return Err(format!("L-3: prohibited {name} dependency {dep}"));
+            }
         }
     }
     let pure = ["toml", "serde", "serde_json"];

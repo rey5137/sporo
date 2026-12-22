@@ -958,6 +958,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sporo-organs"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sporo-core",
+]
+
+[[package]]
 name = "sporo-plan"
 version = "0.1.0"
 dependencies = [

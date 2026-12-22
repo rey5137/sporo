@@ -72,8 +72,10 @@ changed items, then the smaller genome hash breaks a tie. Freeze parents for the
 order and children by number. Start with the baseline, then fresh mutations of it. In later seasons the last two
 children per niche are fresh. Breed the others from the top 20% by default. Keep each item's genes together in
 mixing. Use the separate D-58 streams. For each mutation draw a direction. Draw the step uniformly from
-`1..=S`, with `S = max(1, range·pct/100)` in integer arithmetic. Clamp the result to the bounds. Save the parents
-in draw order and offer a child only to its own niche. Propose the best overall survivor across niches.
+`1..=S`, with `S = clamp(range·mutate_pct/100, 1, 2^32 - 1)` in signed 128-bit integer arithmetic (D-73).
+Clamp to the bounds and keep the slot even if unchanged. Save parents in draw order. Offer each child only
+to its birth niche in child order. Use cell `min(changed * 10 / baseline_items, 9)`. Without declared niches
+use one unnamed archive scored overall. Propose the best overall elite across niches.
 
 **R-M1-05** `MVP1` **Run.** Run the baseline as a genome through the same template, sandbox, simulator and
 judge as the children. Workers run in a thread pool. A timeout is an infrastructure failure (D-61). Spawn
@@ -142,7 +144,7 @@ version from stored data and decisions.
 - **R-SEA-05.** Stage A uses five smoke inputs. Stage B runs all train inputs for every candidate still in play.
   Niches select units by tag after summarization (D-56). Stage C waits for MVP 2.
 - **R-IFC-01.** One fixed WIT world serves number tuning. No per-habitat WIT generation is needed.
-- **R-SEA-07.** Persist organ state. No looking-back organ runs in MVP 1.
+- **R-SEA-07.** Persist the niche archives as the sole organ state blob in format 1 (D-73).
 - **R-SEA-09.** Test against the baseline only (R-M1-03).
 - **R-SEC-04 and R-SCL-06.** The private judge runs in a separate process already in MVP 1. Workers are threads.
   Cache compiled machine code in memory only (D-59).

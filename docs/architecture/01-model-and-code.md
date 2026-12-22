@@ -42,7 +42,7 @@ direction, the layering rules and how MVP 0 maps onto the same ideas.
                                    |                                            |
                                 APPROVAL (owner's signed yes, Later) -----------+
 
- Beside the main line:  ORGAN STATE (one blob per organ per season)
+ Beside the main line:  ORGAN STATE (one niches blob per season in format 1)
                         DECISION (one impure fact, written before use)
                         JOB (one unit of work, with an attempt number)
 ```
@@ -65,7 +65,7 @@ direction, the layering rules and how MVP 0 maps onto the same ideas.
 | **Scorecard** | gate results, raw measures, normalized score vector, the keys it was computed from | the judge | R-SEA-06 |
 | **Niche, archive, elite** | a kind of good answer; the best few of each; one place in that list | the archive | R-ORG-11 |
 | **Season** | one test round; a row that moves through fixed states | the scheduler | R-SEA-01 |
-| **Organ state** | one organ's memory, a versioned blob whose hash sits on the season row | `observe` | R-ARC-06 |
+| **Organ state** | versioned niche archives referenced directly by `organ_state_hash` in format 1 | niche update (D-73) | R-ARC-06 |
 | **Decision** | one fact that is not a pure function of stored inputs | whoever met it | R-DET-04 |
 | **Job** | one unit of work with a hash key and an attempt number | the scheduler | R-SCL-01 |
 | **Fossil** | a frozen winner and everything needed to replay it | the judge's pass | R-IFC-07 |
@@ -99,7 +99,7 @@ equal values must stay distinct (two children with the same genes).
 | Run | `run_key` | R-STO-02 |
 | Case result | `result_key` | output hash, case hash, simulator identity and settings (D-21) |
 | Scorecard | `score_key` | run set hash, judge version, `score_plan_hash` (R-STO-02) |
-| Organ state | `state_hash` | organ name, state format version, canonical state bytes |
+| Organ state | `state_hash` | SHA-256 of the canonical `niches` blob, including organ name and format version (D-73) |
 | AI call | `prompt_hash` + sample number | prompt, model, settings (R-AI-02) |
 | Job | `job_key` | job kind, season, the hash of its subject |
 | Season | (`project`, `season_no`) | logical; its seed follows R-DET-02 |
@@ -213,9 +213,9 @@ or further in.
 |---|---|---|---|---|
 | `sporo-core` | 1 | domain types and typed hashes; canonical JSON and `hash_tuple`; seed and stream derivation; the plan IR; gene model; the season, job and fossil transition functions; the port traits (`MetaStore`, `BlobStore`, `DecisionLog`, `JobQueue`, `Runner`, `Simulator`, `Grower`, `Proposer`, `Signer`); the `Organ`, `Gate`, `Archive` traits; format version types | no workspace crate; a short allowlist of pure libraries | 1 |
 | `sporo-plan` | 2 | the TOML front end, the language Level 1 module, the checker (manifest, baseline, learner level from MVP 3), error codes and `explain` texts, `plan show`, `plan wit` | core | 1 |
-| `sporo-organs` | 2 | one module per organ, each behind the `Organ` trait; the static organ registry | core | 1 |
+| `sporo-organs` | 2 | seed, population, breed and niche archives (D-73) | core | 1 |
 | `sporo-judge` | 2 | gate evaluation, measure aggregation, normalization, ranking and ties, the paired tests, the promotion ledger logic | core | 1 |
-| `sporo-engine` | 2 | the season driver, the job planner, the breeder's orchestration, the archive, the result checker, the replay driver, the data behind `why`, `diff`, `debug` | core, plan, organs, judge | 1 |
+| `sporo-engine` | 2 | the season driver, the job planner, birth and archive orchestration, the result checker, the replay driver, the data behind `why`, `diff`, `debug` | core, plan, organs, judge | 1 |
 | `sporo-store-sqlite`, `sporo-store-fs` | 3 | `MetaStore` + `DecisionLog` on SQLite; `BlobStore` on a folder; migrations | core | 1 |
 | `sporo-queue-mem` | 3 | `JobQueue` in memory | core | 1 |
 | `sporo-sandbox` | 3 | `Runner` on Wasmtime; the settings of R-DET-07; the import check of R-DET-08; the host side of the trace | core | 1 |

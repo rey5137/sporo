@@ -40,8 +40,9 @@ carries a `scale`, and `n = 1 + value / scale` (D-32, `concept/12` R-LANG-09). E
 the smaller candidate, then to the smaller hash.
 In MVP 1, a negative baseline makes a score line undefined overall or in any niche where it occurs (D-72).
 
-**R-SEA-07** `MVP1` **Organs look back.** `trail`, `temperature`, `metabolism` and `energy` compute their new state from
-the results and save it (`engine/20` R-ARC-06). The new state is used next season only.
+**R-SEA-07** `MVP1` **Organs look back.** Update niche archives from the results and save them as one blob
+(D-73, `engine/20` R-ARC-06). Use the new state next season only. The same rule applies to `trail`,
+`temperature`, `metabolism` and `energy` when they arrive.
 
 **R-SEA-08** `MVP3` **Sleep (night only).** Replay saved inputs and pain tests with the best of each niche, and propose
 simpler children (drop a rule, shorten a list, ask the AI to shorten a code gene). A simpler child is a normal new

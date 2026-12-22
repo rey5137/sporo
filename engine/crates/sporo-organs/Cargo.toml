@@ -1,0 +1,13 @@
+[package]
+name = "sporo-organs"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sporo-core = { path = "../sporo-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

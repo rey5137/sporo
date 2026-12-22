@@ -30,6 +30,9 @@ seam was wrong, and that is an architecture change to discuss, not a patch.
 
 ### 6.1 S-1: organs and the seven plug points
 
+MVP 1 calls pure functions for variation and archive updates (D-73). The judge scores survivors and
+`sporo-grow` builds bodies. The trait and registry below arrive with the first organ that needs them.
+
 **Interface.** The `Organ` trait of `engine/22` §2, with one method per engine-side plug point. Each method has a
 default that does nothing, so an organ implements only what `plug_points()` declares.
 
@@ -77,8 +80,9 @@ against the organ's own key schema).
 - A senses part is bytes with the organ's name and a version. The candidate sees only the snapshot (INV-5).
 
 **Adding an organ:** one module in `sporo-organs`; one registry line; one stream purpose; setup keys in the
-front-end; its rules already exist in `concept/11`. No change to the scheduler, the worker, the judge or the stores:
-organ state is one more blob and one more hash in the season's organ-state map.
+front-end; its rules already exist in `concept/11`. Only `niches` has state in MVP 1. In format 1 the season's
+`organ_state_hash` points directly to the `niches` blob by SHA-256. Adding a second stateful organ requires a
+format change to introduce a map of state hashes (D-73).
 
 **Conformance suite (`organ_suite`):** `observe` twice gives the same blob; `observe` gives the same blob in two
 processes; every old state version migrates; the organ uses no plug point it did not declare; with the organ's keys

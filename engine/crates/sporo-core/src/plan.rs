@@ -80,6 +80,15 @@ impl Plan {
             )
         })
     }
+    pub fn population(&self) -> u64 {
+        self.1.thrive.population
+    }
+    pub fn parents_top_pct(&self) -> u8 {
+        self.1.breed.parents_top_pct
+    }
+    pub fn mutate_pct(&self) -> u8 {
+        self.1.breed.mutate_pct
+    }
     pub fn project_seed(&self) -> u64 {
         self.1.run.project_seed.parse().expect("validated seed")
     }

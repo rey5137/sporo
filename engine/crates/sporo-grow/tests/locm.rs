@@ -28,6 +28,11 @@ fn baseline_and_child_share_component_and_simulator() {
         .unwrap();
     let baseline = toml::from_str(text).unwrap();
     let parent = grow.manifest().baseline_genome(&plan, &baseline).unwrap();
+    // AC-M1-16. The same manifest walk supplies the breeder's path limits.
+    let bounds = grow.manifest().gene_bounds(&plan, &baseline).unwrap();
+    assert!(bounds.keys().eq(parent.genes().keys()));
+    assert_eq!(bounds["creatures.9.attack"], 0..=12);
+    assert_eq!(bounds["creatures.9.defense"], 1..=12);
 
     assert!(
         grow.manifest()

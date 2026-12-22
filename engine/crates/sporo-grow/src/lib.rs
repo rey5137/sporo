@@ -183,8 +183,32 @@ impl Manifest {
     }
 
     pub fn baseline_genome(&self, plan: &Plan, baseline: &Json) -> Result<Genome> {
-        let items = self.items(baseline)?;
         let mut entries = Vec::new();
+        self.walk_genes(plan, baseline, |path, n, _| {
+            entries.push((path, GeneValue::Int(n)))
+        })?;
+        Genome::new(entries).map_err(|e| format!("{e:?}"))
+    }
+
+    pub fn gene_bounds(
+        &self,
+        plan: &Plan,
+        baseline: &Json,
+    ) -> Result<BTreeMap<String, std::ops::RangeInclusive<i64>>> {
+        let mut bounds = BTreeMap::new();
+        self.walk_genes(plan, baseline, |path, _, range| {
+            bounds.insert(path, range);
+        })?;
+        Ok(bounds)
+    }
+
+    fn walk_genes(
+        &self,
+        plan: &Plan,
+        baseline: &Json,
+        mut visit: impl FnMut(String, i64, std::ops::RangeInclusive<i64>),
+    ) -> Result<()> {
+        let items = self.items(baseline)?;
         for (each, name, range) in plan.gene_bounds() {
             let table = self
                 .tables
@@ -200,10 +224,10 @@ impl Manifest {
                     .filter(|n| range.contains(n))
                     .ok_or_else(|| path.clone())?;
                 self.check(name, GeneValue::Int(n))?;
-                entries.push((path, GeneValue::Int(n)));
+                visit(path, n, range.clone());
             }
         }
-        Genome::new(entries).map_err(|e| format!("{e:?}"))
+        Ok(())
     }
 
     fn genes(&self, baseline: &Json, genome: &Genome) -> Result<Vec<Gene>> {

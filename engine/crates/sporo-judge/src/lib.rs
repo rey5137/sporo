@@ -5,6 +5,7 @@ use sporo_core::{
     input::Unit,
     measure::{MeasureSet, Value},
     plan::{Bound, Direction, Plan, ScoreLine},
+    rank::{Offer, Rank},
 };
 use std::{cmp::Ordering, collections::BTreeMap};
 
@@ -62,12 +63,23 @@ impl Survivor {
 /// fn compare(a: &f64, b: &Survivor) { rank(a, b, None); }
 /// ```
 pub fn rank(a: &Survivor, b: &Survivor, niche: Option<&str>) -> Ordering {
-    let score = |s: &Survivor| niche.map_or(s.overall.value, |n| s.niches[n].value);
-    score(b)
-        .partial_cmp(&score(a))
-        .expect("finite survivors")
-        .then_with(|| a.changed.cmp(&b.changed))
-        .then_with(|| a.hash.cmp(&b.hash))
+    let key = |s: &Survivor| Rank::of(s, niche).expect("finite survivor in plan scope");
+    key(a).best_first(&key(b))
+}
+
+impl Offer for Survivor {
+    fn overall_score(&self) -> f64 {
+        self.overall.value
+    }
+    fn niche_score(&self, name: &str) -> Option<f64> {
+        self.niches.get(name).map(|s| s.value)
+    }
+    fn changed(&self) -> usize {
+        self.changed
+    }
+    fn hash(&self) -> GenomeHash {
+        self.hash
+    }
 }
 
 type Raw = Vec<Vec<f64>>;
