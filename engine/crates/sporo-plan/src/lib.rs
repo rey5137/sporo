@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 68] = [
+pub const HELP: [(&str, &str); 74] = [
     ("SP0001", "Use valid TOML syntax."),
     ("SP0002", "Remove the unknown key or correct its spelling."),
     ("SP0003", "Use format = 1 in sporo-project.toml."),
@@ -17,7 +17,8 @@ pub const HELP: [(&str, &str); 68] = [
     (
         "SP0005",
         "Use sporo plan check FILE, sporo plan show FILE, sporo habitat check FILE [--cases FILE.jsonl], \
-         sporo inputs import --split train|promotion FILE.jsonl or sporo explain CODE.",
+         sporo inputs import --split train|promotion FILE.jsonl, sporo run FILE [--workers N], \
+         sporo run abandon RUN_ID or sporo explain CODE.",
     ),
     ("SP0006", "Use a UTF-8 setup path."),
     (
@@ -168,6 +169,27 @@ pub const HELP: [(&str, &str); 68] = [
     (
         "SP0068",
         "Use at least 60 distinct promotion units in total.",
+    ),
+    ("SP0069", "Choose a positive integer for --workers."),
+    (
+        "SP0070",
+        "Check the full 64-digit run id. Only an unfinished run can be abandoned.",
+    ),
+    (
+        "SP0071",
+        "An abandoned run cannot continue. Change the setup to start a different run.",
+    ),
+    (
+        "SP0072",
+        "Check the named case for simulator state or unseeded choices. Fix the simulator before running again.",
+    ),
+    (
+        "SP0073",
+        "Correct the baseline so it passes every gate before starting the search.",
+    ),
+    (
+        "SP0074",
+        "Check the simulator, worker and store errors. Retry the same setup to resume.",
     ),
 ];
 #[derive(Debug)]

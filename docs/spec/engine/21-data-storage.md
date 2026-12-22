@@ -44,6 +44,7 @@ Current elites link to the resulting season state (D-74).
 
 **R-STO-01** `MVP1` **Rows are never edited,** except status fields and the separate progress record (D-74). A new fact is a new row. From scaling stage 3 only
 the scheduler holds write access, so a broken worker cannot change rows (`engine/26`).
+Season rows carry their run id. Progress may also become terminal through abandonment (D-75).
 
 **R-STO-02** `MVP1` **Keys are hashes of exactly what decides the result.** `run_key` = hash(body_hash, input_hash,
 senses_hash, sandbox settings hash, runtime version). A score is keyed by its run set, MeasureId, score plan and
@@ -51,14 +52,21 @@ judge version (D-74). So an elite that lives on into the next season is not run 
 re-running.
 
 **R-STO-03** `MVP1` **Blob first, row second.** A blob is written before the row that points to it.
+For each smoke or remaining batch, verify existing blobs and reuse them. Write and sync all new
+temporary files, rename them, then sync the directory once. Only after the blobs are durable may
+one transaction publish all the rows. Under the writer lock, verify each distinct primary, shared
+and referenced blob once before inserting any row. An identical repeat succeeds. A different value
+for the same key is a conflict and rolls back the whole transaction. Unreferenced blobs follow
+R-STO-04. An empty batch does nothing.
 
 **R-STO-04** `MVP1` **Cleanup is mark and sweep.** Start from the roots (live and proposed fossils, confirmed pains,
 current elites, pinned seasons and unexpired inputs), keep everything they reach, and delete the rest only after
 a grace period of some hours.
-A season with a stored row and progress other than `closed` is open. While any season is open, also keep every
+A season with a stored row and progress other than `closed` or `abandoned` is open. While any season is open, also keep every
 season, state after a season, candidate, genome, plan, run, result, units, score, elite and build fact across
 all runs, including every blob these facts reference (D-74). This leaves pins unchanged. After the last
-season closes, use the ordinary roots alone. An abandoned open season continues to retain search data.
+season closes or is abandoned, use the ordinary roots alone. Abandonment retires the run's Current elites.
+Retain each divergence record blob as long as its season is retained (D-75).
 
 **R-STO-05** `MVP1` **Real data has an end date.** Real inputs, calls and pains carry a finite `expires_at`.
 Replay works until that date. Imported and simulator inputs also require `expires_at` but use `i64::MAX` for no end

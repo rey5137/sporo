@@ -36,6 +36,16 @@ impl TryFrom<i64> for Layout {
 
 pub trait BlobStore {
     fn put(&mut self, data: &[u8]) -> Result<Sha256>;
+    /// Return one durable digest per input in order, including repeats.
+    fn put_batch(&mut self, data: &[&[u8]]) -> Result<Vec<Sha256>> {
+        data.iter().map(|bytes| self.put(bytes)).collect()
+    }
+    fn verify(&self, keys: &[Sha256]) -> Result<()> {
+        for &key in keys {
+            self.get(key)?;
+        }
+        Ok(())
+    }
     fn get(&self, key: Sha256) -> Result<Vec<u8>>;
     fn list(&self) -> Result<Vec<Sha256>>;
     fn remove(&mut self, key: Sha256) -> Result<()>;
@@ -144,6 +154,7 @@ pub enum Fact {
         cand_id: Sha256,
     },
     Season {
+        run_id: Sha256,
         season_id: Sha256,
         season_no: i64,
         seed: String,
@@ -354,6 +365,15 @@ pub trait MetaStore {
     ) -> Result<()>;
     fn keys(&self) -> Result<Vec<Key>>;
     fn collect(&mut self, b: &mut dyn BlobStore, now: i64, grace: u64) -> Result<()>;
+    /// R-STO-03. Write shared and primary blobs first, then commit all rows or none.
+    fn save_batch(
+        &mut self,
+        b: &mut dyn BlobStore,
+        rows: &[(Fact, Vec<u8>)],
+        shared: &[&[u8]],
+        links: &[Key],
+        now: i64,
+    ) -> Result<()>;
     fn save(
         &mut self,
         b: &mut dyn BlobStore,
@@ -503,6 +523,35 @@ pub struct Decision {
     pub kind: String,
     pub result: Sha256,
 }
+impl Decision {
+    pub fn new(
+        season: Sha256,
+        key: JobKey,
+        attempt: u64,
+        kind: &str,
+        result: Sha256,
+    ) -> Result<Self> {
+        let id = hash_tuple(
+            "decision",
+            &[
+                Field::Hash(season),
+                Field::Hash(key.0),
+                Field::U64(attempt),
+                Field::U32(0),
+            ],
+        )
+        .map_err(|_| Error::Corrupt)?;
+        Ok(Decision {
+            id,
+            season,
+            job: key,
+            attempt,
+            seq: 0,
+            kind: kind.into(),
+            result,
+        })
+    }
+}
 pub trait DecisionLog {
     fn append(&mut self, d: &Decision) -> Result<()>;
     fn decisions(&self, season: Sha256) -> Result<Vec<Decision>>;
@@ -527,6 +576,7 @@ pub struct Job {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
+    Resume(u64),
     Claim(i64),
     Finish(Sha256),
     CandidateFault,
@@ -552,6 +602,10 @@ impl Job {
             return Err(Error::InvalidTransition);
         }
         self.state = match (self.state, action) {
+            (State::Queued, Action::Resume(last)) if last > self.attempt => {
+                self.attempt = last;
+                State::Queued
+            }
             (State::Queued, Action::Claim(until)) if until > now => {
                 self.attempt = self
                     .attempt
@@ -574,25 +628,13 @@ impl Job {
             } else {
                 "infra retry"
             };
-            let id = hash_tuple(
-                "decision",
-                &[
-                    Field::Hash(season),
-                    Field::Hash(key.0),
-                    Field::U64(attempt),
-                    Field::U32(0),
-                ],
-            )
-            .map_err(|_| Error::Corrupt)?;
-            Some(Decision {
-                id,
+            Some(Decision::new(
                 season,
-                job: key,
+                key,
                 attempt,
-                seq: 0,
-                kind: kind.into(),
-                result: Sha256::digest(kind.as_bytes()),
-            })
+                kind,
+                Sha256::digest(kind.as_bytes()),
+            )?)
         } else {
             None
         };

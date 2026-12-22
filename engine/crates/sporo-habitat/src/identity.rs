@@ -53,6 +53,7 @@ pub(crate) struct Timeouts {
 }
 
 pub struct Habitat {
+    pub(crate) diagnostics: bool,
     pub(crate) manifest: Value,
     pub(crate) argv: Vec<String>,
     pub(crate) timeouts: Timeouts,
@@ -147,6 +148,11 @@ fn program(dir: &Path, name: &str) -> Result<PathBuf> {
 }
 
 impl Habitat {
+    pub fn with_diagnostics(mut self) -> Self {
+        self.diagnostics = true;
+        self
+    }
+
     /// Pass Manifest::data() and the containing directory (D-65).
     pub fn read(dir: &Path, m: &Value) -> Result<Self> {
         if m["format"] != 1 || m["protocol"] != 1 {
@@ -177,6 +183,7 @@ impl Habitat {
         let timeouts = serde_json::from_value(m["timeouts"].clone())
             .map_err(|e| Error::Setup(e.to_string()))?;
         Ok(Self {
+            diagnostics: false,
             manifest: m.clone(),
             argv,
             timeouts,
@@ -260,6 +267,42 @@ mod tests {
             "sdk_version":"0.1.0","platform":"linux","checks":[],"measures":[]});
         (Dir(path), m, h)
     }
+    /// AC-M1-31. A long-lived peer must never keep another child's pipes open.
+    #[cfg(unix)]
+    #[test]
+    fn overlapping_children() {
+        use crate::process::Process;
+        use std::{sync::Barrier, thread};
+        let (dir, m, _) = fixture();
+        let mut short = Habitat::read(&dir.0, &m).unwrap();
+        short.argv = vec!["/bin/sh".into(), "-c".into(), "exit 0".into()];
+        let mut long = Habitat::read(&dir.0, &m).unwrap();
+        long.argv = vec!["/bin/cat".into()];
+        for _ in 0..16 {
+            let start = Barrier::new(12);
+            thread::scope(|scope| {
+                let mut peers = vec![];
+                for _ in 0..6 {
+                    peers.push(scope.spawn(|| {
+                        start.wait();
+                        Process::spawn(&long).unwrap()
+                    }));
+                    scope.spawn(|| {
+                        start.wait();
+                        Process::spawn(&short).unwrap().finish().unwrap();
+                    });
+                }
+                // Keep cat waiting for input until every short process has finished.
+                peers
+                    .into_iter()
+                    .map(|p| p.join().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .for_each(|mut peer| peer.finish().unwrap());
+        }
+    }
+
     fn ids(dir: &Dir, m: &Value, h: &Value) -> Ids {
         let habitat = Habitat::read(&dir.0, m).unwrap();
         habitat

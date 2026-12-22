@@ -22,22 +22,25 @@ use sporo_store_sqlite::{
     inputs::{InputBatch, InputRow},
 };
 use std::{
-    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{
         Arc, Barrier,
         atomic::{AtomicUsize, Ordering},
     },
+    sync::{Mutex, atomic::AtomicBool},
 };
 
 fn plan(weight: u32) -> Plan {
+    sized_plan(weight, 3)
+}
+fn sized_plan(weight: u32, population: u32) -> Plan {
     let data = json!({
     "format":1,"manifest_hash":"0".repeat(64),"baseline_hash":Sha256::digest(b"6").to_string(),
     "habitat":{"name":"example","input":"units","simulate":"example","cases_per_season":7},
     "seed":{"name":"example","genes":[{"name":"x","each":"item","min":0,"max":12}]},
     "thrive":{"must":[{"check":"safe"},{"measure":"limit","kind":"records","scope":"all","at_least":1}],
-    "less":[],"more":[{"measure":"mean","weight":weight,"kind":"records","scope":"niche","tag":"group"}],"population":3},
+    "less":[],"more":[{"measure":"mean","weight":weight,"kind":"records","scope":"niche","tag":"group"}],"population":population},
     "breed":{"parents_top_pct":20,"mutate_pct":20,"mix_from_parents":2},
     "niches":{"by":"group","values":["a","b"]},"run":{"project_seed":"42","seasons":3,"mode":"fast"},"fossil":{"every":"patch"}
     });
@@ -64,19 +67,23 @@ struct Spy {
     race: Option<Arc<Barrier>>,
     disagree: bool,
     exceptional: Option<f64>,
-    growth_error: Cell<Option<GrowthError>>,
+    growth_error: Mutex<Option<GrowthError>>,
     large: bool,
     sim: u8,
     measure: u8,
-    fail: Cell<bool>,
-    fail_child_b: Cell<bool>,
+    fail: AtomicBool,
+    diverge: AtomicBool,
+    change_once: AtomicBool,
+    panic: AtomicBool,
+    fail_child_b: AtomicBool,
+    fail_pair: bool,
     reject: bool,
     reject_child: bool,
     bad_growth: bool,
-    grows: RefCell<Vec<GenomeHash>>,
-    checked: RefCell<Vec<i64>>,
-    batches: RefCell<Vec<(i64, Vec<u64>)>>,
-    selections: RefCell<Vec<Vec<usize>>>,
+    grows: Mutex<Vec<GenomeHash>>,
+    checked: Mutex<Vec<i64>>,
+    batches: Mutex<Vec<(i64, Vec<u64>)>>,
+    selections: Mutex<Vec<Vec<usize>>>,
 }
 impl Grower for Spy {
     fn settings(&self) -> SandboxSettings {
@@ -96,10 +103,10 @@ impl Grower for Spy {
         if self.large {
             assert_eq!(raw, &json!(9007199254740993_i64));
         }
-        if let Some(err) = self.growth_error.take() {
+        if let Some(err) = self.growth_error.lock().unwrap().take() {
             return Err(err);
         }
-        self.grows.borrow_mut().push(g.hash());
+        self.grows.lock().unwrap().push(g.hash());
         let GeneValue::Int(n) = g.genes()["items.1.x"] else {
             unreachable!()
         };
@@ -160,7 +167,7 @@ impl MeasureSet for Sim<'_> {
         if self.spy.large {
             assert_eq!(baseline, &json!("9007199254740993"));
         }
-        self.spy.checked.borrow_mut().push(self.n);
+        self.spy.checked.lock().unwrap().push(self.n);
         Ok((self.spy.reject || self.spy.reject_child && self.n != 6).then(|| "denied".into()))
     }
     fn measure(
@@ -174,7 +181,8 @@ impl MeasureSet for Sim<'_> {
         }
         self.spy
             .selections
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .extend_from_slice(selections);
         if let Some(x) = self.spy.exceptional {
             let value = if self.n == 6 || name == "limit" && x.is_finite() && x >= 1. {
@@ -192,8 +200,22 @@ impl MeasureSet for Sim<'_> {
 }
 impl Session for Sim<'_> {
     fn simulate(&mut self, cases: &[Case]) -> std::result::Result<Vec<Value>, String> {
-        if self.spy.fail.replace(false)
-            || (self.n != 6 && cases[0].input == 6 && self.spy.fail_child_b.replace(false))
+        assert!(
+            !self.spy.panic.swap(false, Ordering::SeqCst),
+            "worker panic"
+        );
+        if self.spy.diverge.load(Ordering::SeqCst)
+            || self.spy.change_once.swap(false, Ordering::SeqCst)
+        {
+            return Ok(vec![json!("changed"); cases.len()]);
+        }
+        if self.spy.fail_pair && matches!(self.n, 4 | 8) {
+            return Err(format!("child x={}", self.n));
+        }
+        if self.spy.fail.swap(false, Ordering::SeqCst)
+            || (self.n != 6
+                && cases[0].input == 6
+                && self.spy.fail_child_b.swap(false, Ordering::SeqCst))
         {
             return Err(format!("exhausted {}", cases[0].case));
         }
@@ -201,7 +223,7 @@ impl Session for Sim<'_> {
             barrier.wait();
             return Ok(vec![json!(self.spy.disagree)]);
         }
-        self.spy.batches.borrow_mut().push((
+        self.spy.batches.lock().unwrap().push((
             self.n,
             cases.iter().map(|c| c.input.as_u64().unwrap()).collect(),
         ));
@@ -353,10 +375,10 @@ fn stages_and_rescore() {
     assert!(runs > 1);
     assert_eq!(results, runs * 7);
     assert_eq!(scores, runs);
-    assert_eq!(spy.grows.borrow().len(), runs);
-    assert_eq!(spy.checked.borrow().len(), runs);
-    assert_eq!(spy.batches.borrow().len(), runs * 2);
-    for batches in spy.batches.borrow().as_chunks::<2>().0 {
+    assert_eq!(spy.grows.lock().unwrap().len(), runs);
+    assert_eq!(spy.checked.lock().unwrap().len(), runs);
+    assert_eq!(spy.batches.lock().unwrap().len(), runs * 2);
+    for batches in spy.batches.lock().unwrap().as_chunks::<2>().0 {
         assert_eq!(batches[0].0, batches[1].0);
         assert_eq!(batches[0].1, [1, 2, 3, 4, 5]);
         assert_eq!(batches[1].1, [6, 7]);
@@ -364,7 +386,8 @@ fn stages_and_rescore() {
     for start in [0, 1] {
         assert!(
             spy.selections
-                .borrow()
+                .lock()
+                .unwrap()
                 .contains(&(start..14).step_by(2).collect::<Vec<_>>())
         )
     }
@@ -374,7 +397,7 @@ fn stages_and_rescore() {
         id
     );
     snapshot.compare(&Snapshot::new(&m, &b));
-    assert_eq!(spy.checked.borrow().len(), runs);
+    assert_eq!(spy.checked.lock().unwrap().len(), runs);
     spy.measure = 1;
     assert_ne!(
         drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0).unwrap(),
@@ -383,12 +406,12 @@ fn stages_and_rescore() {
     assert_eq!(counts(&m), [runs, results, scores * 2]);
     drive(&mut m, &mut b, &mut Queue::default(), &spy, 2, 0).unwrap();
     assert_eq!(counts(&m), [runs, results, scores * 3]);
-    assert_eq!(spy.batches.borrow().len(), runs * 2);
+    assert_eq!(spy.batches.lock().unwrap().len(), runs * 2);
     spy.sim = 2;
     drive(&mut m, &mut b, &mut Queue::default(), &spy, 2, 0).unwrap();
     assert_eq!(counts(&m), [runs, results * 2, scores * 4]);
-    assert_eq!(spy.grows.borrow().len(), runs);
-    assert_eq!(spy.batches.borrow().len(), runs * 4);
+    assert_eq!(spy.grows.lock().unwrap().len(), runs);
+    assert_eq!(spy.batches.lock().unwrap().len(), runs * 4);
     snapshot = Snapshot::new(&m, &b);
     assert!(snapshot.rows.iter().any(|r| r.status == Status::Retired));
 }
@@ -413,13 +436,13 @@ fn gates_stop_before_cases() {
             if reject {
                 assert_eq!(result, Err(Error::Baseline("safe: denied".into())));
                 assert!(!m.keys().unwrap().iter().any(|k| k.0 == Kind::Candidate));
-                assert!(spy.batches.borrow().is_empty());
+                assert!(spy.batches.lock().unwrap().is_empty());
             } else {
                 result.unwrap();
-                assert_eq!(*spy.batches.borrow(), [(6, vec![1])]);
+                assert_eq!(*spy.batches.lock().unwrap(), [(6, vec![1])]);
             }
         }
-        let checked = spy.checked.borrow();
+        let checked = spy.checked.lock().unwrap();
         assert_eq!(checked.iter().collect::<BTreeSet<_>>().len(), checked.len());
         assert_eq!(checked.len() > 1, reject_child);
         let rows = Snapshot::new(&m, &b).rows;
@@ -436,7 +459,7 @@ fn exhausted() {
     let (mut m, mut b) = (Sqlite::memory().unwrap(), Memory::default());
     import(&mut m, &mut b, 1);
     let spy = Spy::default();
-    spy.fail.set(true);
+    spy.fail.store(true, Ordering::SeqCst);
     assert!(
         matches!(drive(&mut m,&mut b,&mut Queue::default(),&spy,1,0),Err(Error::Infra(s)) if s.contains(&format!("{:064x}",1)))
     );
@@ -469,7 +492,7 @@ fn resume_stage_b() {
     let (mut m, mut b) = (Sqlite::memory().unwrap(), Memory::default());
     import(&mut m, &mut b, 7);
     let spy = Spy::default();
-    spy.fail_child_b.set(true);
+    spy.fail_child_b.store(true, Ordering::SeqCst);
     let result = drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0);
     assert!(matches!(result,Err(Error::Infra(s)) if s.contains(&format!("{:064x}",6))));
     let stopped = Snapshot::new(&m, &b);
@@ -492,7 +515,8 @@ fn resume_stage_b() {
         .count();
     assert_eq!(
         spy.batches
-            .borrow()
+            .lock()
+            .unwrap()
             .iter()
             .map(|(_, cases)| cases.len())
             .sum::<usize>(),
@@ -509,10 +533,15 @@ fn resume_stage_b() {
 
 #[derive(Default)]
 struct Hooks {
+    kill_batch: Option<BatchCut>,
+    release: Option<Sha256>,
+    fail_read: Option<Key>,
+    peer: Option<PathBuf>,
     count: AtomicUsize,
     cut: usize,
     after: bool,
     barrier: Option<Barrier>,
+    resume: Option<Barrier>,
     wins: AtomicUsize,
     stages: std::sync::Mutex<BTreeSet<Stage>>,
     reads: std::sync::Mutex<BTreeSet<Key>>,
@@ -534,6 +563,13 @@ impl Hooks {
 }
 struct Watch<'a, T>(T, &'a Hooks);
 impl<B: BlobStore> BlobStore for Watch<'_, B> {
+    fn put_batch(&mut self, data: &[&[u8]]) -> store::Result<Vec<Sha256>> {
+        let hashes = self.1.write(|| self.0.put_batch(data))?;
+        if matches!(self.1.kill_batch, Some(BatchCut::Blobs)) {
+            return Err(store::Error::Backend("killed".into()));
+        }
+        Ok(hashes)
+    }
     fn put(&mut self, data: &[u8]) -> store::Result<Sha256> {
         self.1.write(|| {
             let h = self.0.put(data)?;
@@ -590,6 +626,20 @@ impl TrainInputs for Watch<'_, Sqlite> {
 }
 impl DecisionLog for Watch<'_, Sqlite> {
     fn append(&mut self, d: &Decision) -> store::Result<()> {
+        if d.attempt == 1
+            && let Some(path) = &self.1.peer
+        {
+            // A competing process commits between reading the attempt and appending.
+            let peer = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "competing_decisions"])
+                .env_clear()
+                .env("PEER_STORE", path)
+                .env("PEER_SEASON", d.season.to_string())
+                .env("PEER_JOB", d.job.0.to_string())
+                .output()
+                .unwrap();
+            assert!(peer.status.success(), "{peer:?}");
+        }
         self.1.write(|| self.0.append(d))
     }
     fn decisions(&self, s: Sha256) -> store::Result<Vec<Decision>> {
@@ -597,6 +647,9 @@ impl DecisionLog for Watch<'_, Sqlite> {
     }
 }
 impl Progress for Watch<'_, Sqlite> {
+    fn abandoned(&self, run: Sha256) -> store::Result<bool> {
+        self.0.abandoned(run)
+    }
     fn stage(&self, s: Sha256) -> store::Result<Stage> {
         let value = self.0.stage(s)?;
         self.1.stages.lock().unwrap().insert(value);
@@ -605,6 +658,9 @@ impl Progress for Watch<'_, Sqlite> {
     fn advance(&mut self, s: Sha256, old: Stage, next: Stage) -> store::Result<bool> {
         if let Some(barrier) = &self.1.barrier {
             barrier.wait();
+        }
+        if let Some(b) = &self.1.resume {
+            b.wait();
         }
         self.1.write(|| {
             let won = self.0.advance(s, old, next)?;
@@ -617,6 +673,21 @@ impl Progress for Watch<'_, Sqlite> {
     }
 }
 impl MetaStore for Watch<'_, Sqlite> {
+    fn save_batch(
+        &mut self,
+        b: &mut dyn BlobStore,
+        rows: &[(Fact, Vec<u8>)],
+        shared: &[&[u8]],
+        links: &[Key],
+        now: i64,
+    ) -> store::Result<()> {
+        self.1
+            .write(|| self.0.save_batch(b, rows, shared, links, now))?;
+        if matches!(self.1.kill_batch, Some(BatchCut::Rows)) {
+            return Err(store::Error::Backend("killed".into()));
+        }
+        Ok(())
+    }
     fn layout(&self) -> store::Result<store::Layout> {
         self.0.layout()
     }
@@ -630,6 +701,11 @@ impl MetaStore for Watch<'_, Sqlite> {
         now: i64,
     ) -> store::Result<()> {
         self.1.write(|| {
+            if matches!(f, Fact::Season { .. })
+                && let Some(run) = self.1.release
+            {
+                self.0.abandon(run)?;
+            }
             b.get(h)?;
             for blob in store::references(f).0 {
                 b.get(blob)?;
@@ -638,6 +714,9 @@ impl MetaStore for Watch<'_, Sqlite> {
         })
     }
     fn read(&self, key: Key, now: i64) -> store::Result<Row> {
+        if self.1.fail_read == Some(key) {
+            return Err(store::Error::Missing);
+        }
         self.1.reads.lock().unwrap().insert(key);
         self.0.read(key, now)
     }
@@ -650,6 +729,11 @@ impl MetaStore for Watch<'_, Sqlite> {
         now: i64,
     ) -> store::Result<()> {
         self.1.write(|| {
+            if to == Status::Current
+                && let Some(run) = self.1.release
+            {
+                self.0.abandon(run)?;
+            }
             self.0.read(k, now)?;
             self.0.status(b, k, from, to, now)
         })
@@ -891,7 +975,7 @@ fn race_and_reopen() {
                         let p = plan(1);
                         let r = engine.prepare(&p, b"6", "1").unwrap();
                         assert_eq!(engine.meta.stage(season_id(r.id(), n)), Ok(pair[0]));
-                        assert_eq!(engine.step(&r, n).unwrap(), pair[1]);
+                        assert_eq!(engine.step_with(&r, n, &workers(3)).unwrap(), pair[1]);
                     });
                 }
             });
@@ -996,13 +1080,15 @@ fn retry_queue() {
     let mut queue = Queue::default();
     let spy = Spy::default();
     spy.growth_error
-        .set(Some(GrowthError::Infrastructure("sandbox".into())));
+        .lock()
+        .unwrap()
+        .replace(GrowthError::Infrastructure("sandbox".into()));
     assert_eq!(
         drive(&mut m, &mut b, &mut queue, &spy, 1, 0),
         Err(Error::Infra("sandbox".into()))
     );
     for _ in 0..2 {
-        spy.fail.set(true);
+        spy.fail.store(true, Ordering::SeqCst);
         assert!(matches!(
             drive(&mut m, &mut b, &mut queue, &spy, 1, 0),
             Err(Error::Infra(_))
@@ -1025,7 +1111,9 @@ fn invalid_growth() {
     let mut queue = Queue::default();
     let spy = Spy::default();
     spy.growth_error
-        .set(Some(GrowthError::InvalidInput("invalid input".into())));
+        .lock()
+        .unwrap()
+        .replace(GrowthError::InvalidInput("invalid input".into()));
     assert_eq!(
         drive(&mut m, &mut b, &mut queue, &spy, 1, 0),
         Err(Error::Invalid("invalid input".into()))
@@ -1264,4 +1352,681 @@ fn finished_after_sweep() {
     driver.run(&r).unwrap();
     assert_eq!(driver.step(&r, 1), Ok(Stage::Closed));
     assert_eq!(hooks.count.load(Ordering::SeqCst), 0);
+}
+
+use sporo_core::pool::{Event, Pool, Serial, Wave};
+use sporo_worker::Workers;
+fn workers(n: usize) -> Workers {
+    Workers(n.try_into().unwrap())
+}
+
+enum Delivery<'a> {
+    Shuffled,
+    Reverse(&'a std::cell::RefCell<Vec<usize>>),
+}
+impl<C: Copy + Send> Pool<C> for Delivery<'_> {
+    fn width(&self) -> usize {
+        8
+    }
+    fn scope<T: Send, B: Send, R: Send, A>(
+        &self,
+        context: C,
+        limit: usize,
+        work: impl Fn(C, T, &mut dyn FnMut(B)) -> R + Sync,
+        drive: impl FnOnce(&mut dyn Wave<T, B, R>) -> A,
+    ) -> A {
+        workers(8).scope(context, limit, work, |wave| {
+            drive(&mut Reordered(wave, self))
+        })
+    }
+}
+struct Reordered<'a, T, B, R>(&'a mut dyn Wave<T, B, R>, &'a Delivery<'a>);
+impl<T, B, R> Wave<T, B, R> for Reordered<'_, T, B, R> {
+    fn submit(&mut self, tasks: Vec<T>, receive: &mut dyn FnMut(usize, Event<B, R>)) {
+        let mut events = (0..tasks.len()).map(|_| vec![]).collect::<Vec<_>>();
+        self.0.submit(tasks, &mut |i, event| events[i].push(event));
+        let mut order = (0..events.len()).collect::<Vec<_>>();
+        match self.1 {
+            Delivery::Shuffled => Stream::new(StreamKey(Sha256([3; 32]))).shuffle(&mut order),
+            Delivery::Reverse(trace) => {
+                trace.borrow_mut().clear();
+                order.reverse();
+            }
+        }
+        for i in order {
+            for event in events[i].drain(..) {
+                if let Delivery::Reverse(trace) = self.1
+                    && matches!(event, Event::Finished(_))
+                {
+                    trace.borrow_mut().push(i);
+                }
+                receive(i, event);
+            }
+        }
+    }
+}
+
+fn checked(
+    m: &mut dyn Store,
+    b: &mut dyn BlobStore,
+    spy: &Spy,
+    pool: &impl for<'a> Pool<(&'a Spy, &'a Spy)>,
+    stop: usize,
+) -> Result<Sha256> {
+    let p = plan(1);
+    let mut id = None;
+    for i in 0..=stop {
+        let mut q = Queue::default();
+        let mut engine = Engine {
+            meta: m,
+            blobs: b,
+            queue: &mut q,
+            grower: spy,
+            simulator: spy,
+            now: 0,
+        };
+        let r = engine.prepare(&p, b"6", "1")?;
+        id = Some(r.id());
+        if i == stop {
+            break;
+        }
+        let stage = engine.step_with(&r, (i / 7) as u32, pool)?;
+        assert_eq!(stage, Stage::ALL[i % 7 + 1]);
+    }
+    Ok(id.unwrap())
+}
+
+/// AC-M1-17. Drop every claim and driver after every step, including handoff.
+#[test]
+fn pooled_restarts() {
+    let expected = calm(0);
+    let mut counts = BTreeSet::new();
+    for _ in 0..2 {
+        for n in [0, 1, 2, 8, 9] {
+            let (mut m, mut b) = fixture();
+            let spy = Spy::default();
+            match n {
+                0 => checked(&mut m, &mut b, &spy, &Serial, 21),
+                9 => checked(&mut m, &mut b, &spy, &Delivery::Shuffled, 21),
+                _ => checked(&mut m, &mut b, &spy, &workers(n), 21),
+            }
+            .unwrap();
+            expected.compare(&Snapshot::new(&m, &b));
+            counts.insert(spy.batches.lock().unwrap().len());
+        }
+    }
+    assert_eq!(counts.len(), 1);
+}
+
+/// AC-M1-18. Cached results still enter the sample. Refuse a restart before the next call.
+#[test]
+fn diverges_in_second_season() {
+    let mut outcomes = vec![];
+    for width in [2, 8] {
+        let (mut m, mut b) = (Sqlite::memory().unwrap(), Memory::default());
+        import(&mut m, &mut b, 7);
+        let spy = Spy::default();
+        let pool = workers(width);
+        let id = checked(&mut m, &mut b, &spy, &pool, 11).unwrap();
+        let season = season_id(id, 1);
+        spy.diverge.store(true, Ordering::SeqCst);
+        let err = checked(&mut m, &mut b, &spy, &pool, 0).unwrap();
+        assert_eq!(err, id);
+        let p = plan(1);
+        let failure = {
+            let mut engine = Engine {
+                meta: &mut m,
+                blobs: &mut b,
+                queue: &mut Queue::default(),
+                grower: &spy,
+                simulator: &spy,
+                now: 0,
+            };
+            let run = engine.prepare(&p, b"6", "1").unwrap();
+            engine.step_with(&run, 1, &pool).unwrap_err()
+        };
+        let Error::Diverged {
+            run,
+            season: 1,
+            ref case,
+        } = failure
+        else {
+            panic!("{failure:?}")
+        };
+        assert_eq!(run, id);
+        assert_eq!(m.stage(season), Ok(Stage::Tested));
+        let decisions = m.decisions(season).unwrap();
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(decisions[0].kind, "simulator diverged");
+        m.collect(&mut b, 99, 0).unwrap();
+        let record = sporo_core::wire::decode(&b.get(decisions[0].result).unwrap()).unwrap();
+        assert_eq!(record["case"], case.as_str());
+        assert_eq!(record["fresh"], "changed");
+        assert_ne!(record["stored"], record["fresh"]);
+        spy.diverge.store(false, Ordering::SeqCst);
+        let before = spy.batches.lock().unwrap().len();
+        assert_eq!(checked(&mut m, &mut b, &spy, &pool, 0), Err(failure));
+        assert_eq!(spy.batches.lock().unwrap().len(), before);
+        outcomes.push(decisions);
+    }
+    assert_eq!(outcomes[0], outcomes[1]);
+}
+
+/// AC-M1-31. The adapter returns only after exhausting its budget. Each restart has an empty queue.
+#[test]
+fn exhausted_across_restarts() {
+    let (mut m, mut b) = fixture();
+    let spy = Spy::default();
+    let pool = workers(2);
+    let id = checked(&mut m, &mut b, &spy, &pool, 0).unwrap();
+    let season = season_id(id, 0);
+    spy.panic.store(true, Ordering::SeqCst);
+    assert_eq!(checked(&mut m, &mut b, &spy, &pool, 1), Err(Error::Worker));
+    for i in 1..=2 {
+        spy.fail.store(true, Ordering::SeqCst);
+        assert!(
+            matches!(checked(&mut m,&mut b,&spy,&pool,1),Err(Error::Infra(s)) if s.contains(&format!("{:064x}",1)))
+        );
+        assert_eq!(m.stage(season), Ok(Stage::Planned));
+        assert!(
+            !m.keys()
+                .unwrap()
+                .iter()
+                .any(|k| matches!(k.0, Kind::Score | Kind::Candidate))
+        );
+        let logs = m.decisions(season).unwrap();
+        assert_eq!(logs.len(), i);
+        assert_eq!(logs.last().unwrap().attempt, i as u64);
+    }
+    checked(&mut m, &mut b, &spy, &pool, 21).unwrap();
+    let mut actual = Snapshot::new(&m, &b);
+    for (_, _, log) in &mut actual.progress {
+        log.clear();
+    }
+    calm(0).compare(&actual);
+}
+
+/// AC-M1-17. Abandon in the gap between freezing the next season and closing its predecessor.
+#[test]
+fn abandon_handoff() {
+    assert_eq!(Stage::Closed.next(), None);
+    assert_eq!(Stage::Abandoned.next(), None);
+    let (mut m, mut b) = fixture();
+    let spy = Spy::default();
+    assert_eq!(m.abandon(Sha256([0; 32])), Err(store::Error::Missing));
+    let id = checked(&mut m, &mut b, &spy, &Serial, 6).unwrap();
+    let p = plan(1);
+    let run = Engine {
+        meta: &mut m,
+        blobs: &mut b,
+        queue: &mut Queue::default(),
+        grower: &spy,
+        simulator: &spy,
+        now: 0,
+    }
+    .prepare(&p, b"6", "1")
+    .unwrap();
+    let hooks = Hooks {
+        cut: 2,
+        ..Hooks::default()
+    };
+    let mut watched = Watch(m, &hooks);
+    let mut engine = Engine {
+        meta: &mut watched,
+        blobs: &mut b,
+        queue: &mut Queue::default(),
+        grower: &spy,
+        simulator: &spy,
+        now: 0,
+    };
+    assert!(engine.step_with(&run, 0, &Serial).is_err());
+    let mut m = watched.0;
+    let first = season_id(id, 0);
+    let next = season_id(id, 1);
+    assert_eq!(m.stage(first), Ok(Stage::Observed));
+    assert_eq!(m.stage(next), Ok(Stage::Planned));
+    let other_plan = plan(2);
+    let other = Engine {
+        meta: &mut m,
+        blobs: &mut b,
+        queue: &mut Queue::default(),
+        grower: &spy,
+        simulator: &spy,
+        now: 0,
+    }
+    .prepare(&other_plan, b"6", "1")
+    .unwrap();
+    m.abandon(id).unwrap();
+    for h in [first, next] {
+        assert_eq!(m.stage(h), Ok(Stage::Abandoned));
+    }
+    assert_eq!(m.advance(first, Stage::Observed, Stage::Closed), Ok(false));
+    assert_eq!(
+        m.advance(next, Stage::Planned, Stage::Abandoned),
+        Err(store::Error::InvalidTransition)
+    );
+    assert_eq!(m.decisions(first).unwrap()[0].kind, "run abandoned");
+    let snapshot = Snapshot::new(&m, &b);
+    assert!(
+        !snapshot
+            .rows
+            .iter()
+            .any(|row| row.status == Status::Current)
+    );
+    m.abandon(id).unwrap();
+    snapshot.compare(&Snapshot::new(&m, &b));
+    m.collect(&mut b, 10, 0).unwrap();
+    assert_eq!(m.stage(season_id(other.id(), 0)), Ok(Stage::Planned));
+    m.abandon(other.id()).unwrap();
+    m.collect(&mut b, 20, 0).unwrap();
+    assert!(!m.keys().unwrap().iter().any(|key| key.0 == Kind::Season));
+    assert_eq!(
+        checked(&mut m, &mut b, &spy, &Serial, 0),
+        Err(Error::Abandoned(id))
+    );
+}
+
+/// AC-M1-17. Another connection releases the run while the driver is about to close season one.
+#[test]
+fn abandon_racing_driver() {
+    let path = std::env::temp_dir().join(format!("release-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let dir = Dir(path);
+    let (mut m, mut b) = dir.open();
+    import(&mut m, &mut b, 1);
+    let spy = Spy::default();
+    let id = checked(&mut m, &mut b, &spy, &workers(2), 13).unwrap();
+    let (mut release, _) = dir.open();
+    let hooks = Hooks {
+        barrier: Some(Barrier::new(2)),
+        resume: Some(Barrier::new(2)),
+        ..Hooks::default()
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            hooks.barrier.as_ref().unwrap().wait();
+            let result = release.abandon(id);
+            hooks.resume.as_ref().unwrap().wait();
+            result.unwrap();
+        });
+        let mut watch = Watch(m, &hooks);
+        let mut engine = Engine {
+            meta: &mut watch,
+            blobs: &mut b,
+            queue: &mut Queue::default(),
+            grower: &spy,
+            simulator: &spy,
+            now: 0,
+        };
+        let p = plan(1);
+        let run = engine.prepare(&p, b"6", "1").unwrap();
+        assert_eq!(
+            engine.step_with(&run, 1, &workers(2)),
+            Err(Error::Abandoned(id))
+        );
+    });
+    for n in [1, 2] {
+        assert_eq!(release.stage(season_id(id, n)), Ok(Stage::Abandoned));
+    }
+    release.collect(&mut b, 20, 0).unwrap();
+    assert_eq!(
+        checked(&mut release, &mut b, &spy, &Serial, 0),
+        Err(Error::Abandoned(id))
+    );
+}
+
+/// AC-M1-18, AC-M1-31. A recheck timeout is retryable and leaves no divergence.
+#[test]
+fn resume_recheck() {
+    let (mut m, mut b) = fixture();
+    let spy = Spy::default();
+    let pool = workers(2);
+    let id = checked(&mut m, &mut b, &spy, &pool, 4).unwrap();
+    let season = season_id(id, 0);
+    let p = plan(1);
+    for attempt in 1..=2 {
+        spy.fail.store(true, Ordering::SeqCst);
+        let mut engine = Engine {
+            meta: &mut m,
+            blobs: &mut b,
+            queue: &mut Queue::default(),
+            grower: &spy,
+            simulator: &spy,
+            now: 0,
+        };
+        let r = engine.prepare(&p, b"6", "1").unwrap();
+        assert!(matches!(
+            engine.step_with(&r, 0, &pool),
+            Err(Error::Infra(_))
+        ));
+        assert_eq!(m.stage(season), Ok(Stage::Tested));
+        let logs = m.decisions(season).unwrap();
+        assert_eq!(logs.len(), attempt);
+        assert!(logs.iter().all(|d| d.kind == "infra failed"));
+    }
+    let mut engine = Engine {
+        meta: &mut m,
+        blobs: &mut b,
+        queue: &mut Queue::default(),
+        grower: &spy,
+        simulator: &spy,
+        now: 0,
+    };
+    let run = engine.prepare(&p, b"6", "1").unwrap();
+    assert_eq!(engine.step_with(&run, 0, &pool), Ok(Stage::Scored));
+}
+
+/// AC-M1-18. Precheck refuses a difference before season zero starts, naming its case.
+#[test]
+fn first_check() {
+    let (mut m, mut b) = fixture();
+    let spy = Spy::default();
+    let pool = workers(2);
+    spy.change_once.store(true, Ordering::SeqCst);
+    assert_eq!(
+        checked(&mut m, &mut b, &spy, &pool, 1),
+        Err(Error::Precheck(format!("{:064x}", 1)))
+    );
+    let id = checked(&mut m, &mut b, &spy, &pool, 1).unwrap();
+    assert_eq!(m.stage(season_id(id, 0)), Ok(Stage::Started));
+    let count = spy.batches.lock().unwrap().len();
+    assert_eq!(count, 4);
+    checked(&mut m, &mut b, &spy, &pool, 0).unwrap();
+    assert_eq!(spy.batches.lock().unwrap().len(), count);
+}
+
+/// AC-M1-17. A late load error still permits the earlier child to commit.
+#[test]
+fn load_failure_keeps_prefix() {
+    fn check(width: usize, earlier_failure: bool) -> Snapshot {
+        let (mut m, mut b) = fixture();
+        let spy = Spy::default();
+        let id = checked(&mut m, &mut b, &spy, &Serial, 3).unwrap();
+        let season = season_id(id, 0);
+        let hooks = Hooks {
+            fail_read: Some(Key(Kind::Candidate, cand_id(season, "a", 2).unwrap())),
+            ..Hooks::default()
+        };
+        let mut watched = Watch(m, &hooks);
+        let mut engine = Engine {
+            meta: &mut watched,
+            blobs: &mut b,
+            queue: &mut Queue::default(),
+            grower: &spy,
+            simulator: &spy,
+            now: 0,
+        };
+        let p = plan(1);
+        let r = engine.prepare(&p, b"6", "1").unwrap();
+        spy.fail.store(earlier_failure, Ordering::SeqCst);
+        let error = engine.step_with(&r, 0, &workers(width)).unwrap_err();
+        if earlier_failure {
+            assert!(matches!(error, Error::Infra(msg) if msg.contains("exhausted")));
+        } else {
+            assert_eq!(error, Error::Store(store::Error::Missing));
+        }
+        let state = Snapshot::new(&watched.0, &b);
+        assert_eq!(
+            state.rows.iter().filter(|r| r.kind == Kind::Score).count(),
+            if earlier_failure { 1 } else { 2 }
+        );
+        state
+    }
+    for fail in [false, true] {
+        check(1, fail).compare(&check(8, fail));
+    }
+}
+
+/// AC-M1-17, AC-M1-31. Children a2 and a3 fail in the same wave, after a1 succeeds.
+#[test]
+fn two_failures_in_one_wave() {
+    fn check(pool: &impl for<'a> Pool<(&'a Spy, &'a Spy)>) -> Snapshot {
+        let (mut m, mut b) = fixture();
+        let spy = Spy {
+            fail_pair: true,
+            ..Spy::default()
+        };
+        let mut q = Queue::default();
+        let mut engine = Engine {
+            meta: &mut m,
+            blobs: &mut b,
+            queue: &mut q,
+            grower: &spy,
+            simulator: &spy,
+            now: 0,
+        };
+        let p = sized_plan(1, 5);
+        let r = engine.prepare(&p, b"6", "1").unwrap();
+        for _ in 0..3 {
+            engine.step_with(&r, 0, pool).unwrap();
+        }
+        let failure = engine.step_with(&r, 0, pool).unwrap_err();
+        assert!(
+            matches!(&failure,Error::Infra(s) if s.contains("child x=4")),
+            "{failure:?}"
+        );
+        let season = season_id(r.id(), 0);
+        assert_eq!(m.decisions(season).unwrap().len(), 2);
+        for i in 0..5 {
+            let key = sporo_engine::Work::Test(cand_id(season, "a", i).unwrap())
+                .key(season)
+                .unwrap();
+            let job = q.enqueue(season, key).unwrap();
+            match i {
+                0 | 1 => assert!(matches!(job.state, store::State::Done(_))),
+                2 | 3 => assert_eq!(job.state, store::State::Failed),
+                _ => assert_eq!(job, Job::NEW),
+            }
+        }
+        let state = Snapshot::new(&m, &b);
+        for kind in [Kind::Score, Kind::Result] {
+            assert_eq!(state.rows.iter().filter(|r| r.kind == kind).count(), 2);
+        }
+        state
+    }
+    let expected = check(&workers(2));
+    expected.compare(&check(&workers(8)));
+    let trace = std::cell::RefCell::default();
+    expected.compare(&check(&Delivery::Reverse(&trace)));
+    assert_eq!(trace.into_inner(), [3, 2, 1, 0]);
+}
+
+/// AC-M1-17. Release just before publication or insertion of the next plan.
+#[test]
+fn release_during_write() {
+    for stop in [6, 5] {
+        let (mut m, mut b) = fixture();
+        let spy = Spy::default();
+        let id = checked(&mut m, &mut b, &spy, &Serial, stop).unwrap();
+        let hooks = Hooks {
+            release: Some(id),
+            ..Hooks::default()
+        };
+        let mut watched = Watch(m, &hooks);
+        let mut engine = Engine {
+            meta: &mut watched,
+            blobs: &mut b,
+            queue: &mut Queue::default(),
+            grower: &spy,
+            simulator: &spy,
+            now: 0,
+        };
+        let p = plan(1);
+        let r = engine.prepare(&p, b"6", "1").unwrap();
+        assert_eq!(
+            engine.step_with(&r, 0, &workers(2)),
+            Err(Error::Abandoned(id))
+        );
+        assert_eq!(watched.0.stage(season_id(id, 0)), Ok(Stage::Abandoned));
+        assert_eq!(
+            watched.0.stage(season_id(id, 1)),
+            Err(store::Error::Missing)
+        );
+    }
+}
+
+/// AC-M1-18, AC-M1-31. Another writer wins attempt one just before the driver appends.
+#[test]
+fn competing_decisions() {
+    if let Some(path) = std::env::var_os("PEER_STORE") {
+        let hash = |key| store::reference(&std::env::var(key).unwrap()).unwrap();
+        let prior = Decision::new(
+            hash("PEER_SEASON"),
+            JobKey(hash("PEER_JOB")),
+            1,
+            "infra failed",
+            Sha256::digest(b"peer failure"),
+        )
+        .unwrap();
+        Sqlite::open(path).unwrap().append(&prior).unwrap();
+        return;
+    }
+    for recheck in [false, true] {
+        let path = std::env::temp_dir().join(format!("decisions-{}-{recheck}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        let dir = Dir(path);
+        let (mut m, mut b) = dir.open();
+        import(&mut m, &mut b, 1);
+        let spy = Spy::default();
+        let id = checked(&mut m, &mut b, &spy, &Serial, if recheck { 4 } else { 0 }).unwrap();
+        let hooks = Hooks {
+            peer: Some(dir.0.join("meta")),
+            ..Hooks::default()
+        };
+        let mut watched = Watch(m, &hooks);
+        let mut engine = Engine {
+            meta: &mut watched,
+            blobs: &mut b,
+            queue: &mut Queue::default(),
+            grower: &spy,
+            simulator: &spy,
+            now: 0,
+        };
+        let p = plan(1);
+        let r = engine.prepare(&p, b"6", "1").unwrap();
+        spy.diverge.store(recheck, Ordering::SeqCst);
+        spy.fail.store(!recheck, Ordering::SeqCst);
+        let error = engine.step_with(&r, 0, &workers(2)).unwrap_err();
+        let log = watched.0.decisions(season_id(id, 0)).unwrap();
+        assert_eq!(log[0].kind, "infra failed");
+        if recheck {
+            assert!(matches!(error, Error::Diverged { .. }));
+            assert_eq!(log.len(), 2);
+            assert_eq!(log[1].kind, "simulator diverged");
+            assert_eq!(log[1].attempt, 2);
+            assert_eq!(
+                checked(&mut watched.0, &mut b, &spy, &Serial, 0),
+                Err(error)
+            );
+        } else {
+            assert!(
+                matches!(&error,Error::Infra(msg) if msg.contains("exhausted")),
+                "{error:?}"
+            );
+        }
+    }
+}
+
+/// AC-M1-12, AC-M1-17. Count durable boundaries, independent of the batch size.
+#[test]
+fn result_batch_boundaries() {
+    let path = std::env::temp_dir().join(format!("batch-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let dir = Dir(path);
+    let (mut m, mut b) = dir.open();
+    let output = b.put(b"output").unwrap();
+    let run = Fact::Run {
+        run_key: RunKey(output),
+        trace_hash: output,
+        fuel: 1,
+        result_kind: "ok".into(),
+    };
+    m.insert(&b, &run, output, &[], None, 0).unwrap();
+    let commits = Arc::new(AtomicUsize::default());
+    m.test_commits(commits.clone());
+    let shared: [&[u8]; 2] = [b"simulator", b"settings"];
+    let sim = SimId(Sha256::digest(shared[0]));
+    let settings = SettingsHash(Sha256::digest(shared[1]));
+    for n in [0, 1, 5, 137] {
+        let rows: Vec<_> = (0..n)
+            .map(|i| {
+                let case = b.put(format!("case-{n}-{i}").as_bytes()).unwrap();
+                (
+                    Fact::Result {
+                        result_key: ResultKey::derive(output, case, sim, settings),
+                        case_hash: case,
+                        simulator_id: sim,
+                        settings_hash: settings,
+                    },
+                    format!("result-{n}-{i}").into_bytes(),
+                )
+            })
+            .collect();
+        for fail in [true, false] {
+            sporo_store_fs::test_syncs(fail);
+            commits.store(0, Ordering::SeqCst);
+            let saved = m.save_batch(&mut b, &rows, &shared, &[run.key()], 0);
+            let syncs = sporo_store_fs::test_syncs(false);
+            let ok = !fail || n == 0;
+            assert_eq!(saved.is_ok(), ok);
+            assert_eq!(commits.load(Ordering::SeqCst), usize::from(ok && n > 0));
+            assert_eq!(syncs, usize::from(ok && n > 0));
+            for (fact, _) in &rows {
+                assert_eq!(m.read(fact.key(), 0).is_ok(), ok);
+            }
+        }
+    }
+}
+
+enum BatchCut {
+    Blobs,
+    Rows,
+}
+
+/// AC-M1-17. Reopen both stores on either side of the first result transaction.
+#[test]
+fn restart_at_batch_commit() {
+    let run = |cut| {
+        let path = std::env::temp_dir().join(format!("batch-cut-{}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        let dir = Dir(path);
+        let (mut m, mut b) = dir.open();
+        import(&mut m, &mut b, 7);
+        let hooks = Hooks {
+            kill_batch: cut,
+            ..Hooks::default()
+        };
+        let result = checked(
+            &mut Watch(m, &hooks),
+            &mut Watch(b, &hooks),
+            &Spy::default(),
+            &workers(2),
+            1,
+        );
+        let (mut m, mut b) = dir.open();
+        if let Some(boundary) = hooks.kill_batch {
+            assert_eq!(
+                result,
+                Err(Error::Store(store::Error::Backend("killed".into())))
+            );
+            let saved = m
+                .keys()
+                .unwrap()
+                .iter()
+                .filter(|k| k.0 == Kind::Result)
+                .count();
+            match boundary {
+                BatchCut::Blobs => assert_eq!(saved, 0),
+                BatchCut::Rows => assert!(saved > 0),
+            }
+            checked(&mut m, &mut b, &Spy::default(), &workers(2), 1).unwrap();
+        } else {
+            result.unwrap();
+        }
+        Snapshot::new(&m, &b)
+    };
+    let expected = run(None);
+    for cut in [BatchCut::Blobs, BatchCut::Rows] {
+        expected.compare(&run(Some(cut)));
+    }
 }

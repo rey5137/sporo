@@ -9,6 +9,9 @@ workspace = true
 
 
 [dependencies]
+sporo-worker = { path = "../sporo-worker" }
+sporo-queue-mem = { path = "../sporo-queue-mem" }
+sporo-engine = { path = "../sporo-engine" }
 sporo-judge = { path = "../sporo-judge" }
 sporo-sandbox = { path = "../sporo-sandbox" }
 sporo-grow = { path = "../sporo-grow" }
@@ -23,6 +26,4 @@ serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 sporo-conformance = { path = "../sporo-conformance" }
-sporo-engine = { path = "../sporo-engine" }
-sporo-queue-mem = { path = "../sporo-queue-mem" }
 sporo-store-sqlite = { path = "../sporo-store-sqlite", features = ["test-support"] }

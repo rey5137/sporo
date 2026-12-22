@@ -12,3 +12,9 @@ sporo-core = { path = "../sporo-core" }
 
 [dev-dependencies]
 sporo-conformance = { path = "../sporo-conformance" }
+
+[features]
+test-support = []
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "=1.1.7", features = ["fs"] }

@@ -133,6 +133,8 @@ moves forward, or a state that is *derived* from which rows exist.
             R-SEA-02   -03     -04      -05       -06       -07         -08        -09
 ```
 
+Only explicit run abandonment moves all open seasons to Abandoned. Both Closed and Abandoned are terminal (D-75).
+
 Each arrow is a pure function: (season row, facts in the stores) → (next state, jobs to add). A crash before the
 arrow is taken means the function runs again and finds its finished jobs by key (ARCH-3). `sporo step` (R-LRN-06) is
 this same function called once.
@@ -180,6 +182,8 @@ highest valid approval points to (D-3).
 
 The engine lives in one Cargo workspace under `engine/` (R-REL-01). In MVP 1, `sporo` runs a pool of worker
 threads and spawns `sporo-judge-runner` as a separate binary (D-59). The worker binary comes in stage 2.
+The driver owns all claims, storage and logging. Workers receive loaded jobs through the core pool port
+and return batches and outcomes to the driver (D-75).
 Crates are grouped in four rings. A crate may depend only on crates in its own ring's allowed list
 or further in.
 
@@ -212,11 +216,11 @@ or further in.
 
 | Crate | Ring | Holds | May depend on | First MVP |
 |---|---|---|---|---|
-| `sporo-core` | 1 | domain types and typed hashes; canonical JSON and `hash_tuple`; seed and stream derivation; the plan IR; gene model; the season, job and fossil transition functions; the port traits (`MetaStore`, `BlobStore`, `DecisionLog`, `JobQueue`, `Runner`, `Simulator`, `Grower`, `Proposer`, `Signer`); the `Organ`, `Gate`, `Archive` traits; format version types | no workspace crate; a short allowlist of pure libraries | 1 |
+| `sporo-core` | 1 | domain types and typed hashes; canonical JSON and `hash_tuple`; seed and stream derivation; the plan IR; gene model; the season, job and fossil transition functions; the port traits (`MetaStore`, `BlobStore`, `DecisionLog`, `JobQueue`, `Progress`, `Pool`, `Runner`, `Simulator`, `Grower`, `Proposer`, `Signer`); the `Organ`, `Gate`, `Archive` traits; format version types | no workspace crate; a short allowlist of pure libraries | 1 |
 | `sporo-plan` | 2 | the TOML front end, the language Level 1 module, the checker (manifest, baseline, learner level from MVP 3), error codes and `explain` texts, `plan show`, `plan wit` | core | 1 |
 | `sporo-organs` | 2 | seed, population, breed and niche archives (D-73) | core | 1 |
 | `sporo-judge` | 2 | gate evaluation, measure aggregation, normalization, ranking and ties, the paired tests, the promotion ledger logic | core | 1 |
-| `sporo-engine` | 2 | the season driver, the job planner, birth and archive orchestration, the result checker, the replay driver, the data behind `why`, `diff`, `debug` | core, plan, organs, judge | 1 |
+| `sporo-engine` | 2 | the season driver, job loading and batch commits, the job planner, birth and archive orchestration, the result checker, the replay driver, the data behind `why`, `diff`, `debug` | core, plan, organs, judge | 1 |
 | `sporo-store-sqlite`, `sporo-store-fs` | 3 | `MetaStore` + `DecisionLog` on SQLite; `BlobStore` on a folder; migrations | core | 1 |
 | `sporo-queue-mem` | 3 | `JobQueue` in memory | core | 1 |
 | `sporo-sandbox` | 3 | `Runner` on Wasmtime; the settings of R-DET-07; the import check of R-DET-08; the host side of the trace | core | 1 |
@@ -227,8 +231,8 @@ or further in.
 | `sporo-body-sdk` | guest | what a template author links: typed genes, the rule table, trace calls into the host | nothing in the workspace | 1 |
 | `sporo-runtime` | app | verify, load, run, fall back, runtime hooks, call log | core, organs, sandbox | Later |
 | `sporo-conformance` | test | one reusable suite per port (§6) | core | 1 |
-| `sporo` (CLI) | 4 | argument parsing, wiring, report printing | anything | 1 |
-| `sporo-worker` | 4 | the worker loop | core, sandbox, habitat, judge | 1 (thread pool), stage 2 (separate process) |
+| `sporo` (CLI) | 4 | argument parsing, clock and pool wiring, report printing | anything | 1 |
+| `sporo-worker` | 4 | scoped threads and batch delivery | core | 1 (thread pool), stage 2 (separate process) |
 | `sporo-judge-runner` | 4 | the private runner; the only holder of the promotion capability | core, judge, sandbox, habitat, a store reader | 1 (spawned binary) |
 | `sporo-proposerd`, `sporo-signerd` | 4 | single-purpose processes | core + their one adapter | 2, Later |
 
@@ -269,7 +273,7 @@ Each rule is checked by a test in CI (§13, FF-1 and FF-2). The binding statemen
 | L-8 | Only `sporo-signer` links signing with a secret key. The CLI and the runtime link verification only | dependency-graph test |
 | L-9 | The type `PromotionCap` can be built only in `sporo-judge-runner`. No other crate can ask a store for a promotion input (ARCH-5) | compile-fail test + dependency-graph test |
 | L-10 | Ranking functions take `Survivor`, a type only the gate check returns (INV-3) | compile-fail test |
-| L-11 | Only ring-4 crates wire adapters to ports. No adapter is named in ring 2 | dependency-graph test |
+| L-11 | Only ring-4 crates wire adapters to ports. No adapter or thread pool implementation is named in ring 2 | dependency-graph test |
 | L-12 | `sporo-runtime` does not depend on `sporo-engine`, a store adapter, the proposer or the signer | dependency-graph test |
 | L-13 | Nothing under `mvp0/` is imported by, or imports, the engine | repo layout test |
 

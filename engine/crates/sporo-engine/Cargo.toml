@@ -15,6 +15,7 @@ sporo-judge = { path = "../sporo-judge" }
 
 [dev-dependencies]
 sporo-store-sqlite = { path = "../sporo-store-sqlite", features=["test-support"] }
-sporo-store-fs = { path = "../sporo-store-fs" }
+sporo-store-fs = { path = "../sporo-store-fs", features=["test-support"] }
 sporo-queue-mem = { path = "../sporo-queue-mem" }
 sporo-conformance = { path = "../sporo-conformance" }
+sporo-worker = { path = "../sporo-worker" }

@@ -411,6 +411,7 @@ fn season_edges() {
         score_plan_hash: ScorePlanHash(h),
     };
     let round = Fact::Season {
+        run_id: Sha256([0; 32]),
         season_id: season,
         season_no: 2,
         seed: "2".into(),
@@ -558,6 +559,7 @@ fn restored_root_requires_its_dependencies() {
 
 fn season(h: Sha256, senses: Sha256, state: Sha256) -> Fact {
     Fact::Season {
+        run_id: Sha256([0; 32]),
         season_id: h,
         season_no: 1,
         seed: "1".into(),
@@ -1438,4 +1440,57 @@ fn imported_row_owns_its_units() {
 #[test]
 fn immutable_season_progress() {
     sporo_conformance::progress(Sqlite::memory().unwrap());
+}
+
+/// AC-M1-12, AC-M1-17
+#[test]
+fn result_batches_are_atomic() {
+    sporo_conformance::batches(Sqlite::memory().unwrap());
+}
+
+/// AC-M1-12, AC-M1-17. An expired orphan can be reused and swept before publication.
+#[test]
+fn collection_between_batch_write_and_publication() {
+    struct Swept {
+        blobs: Memory,
+        collector: Sqlite,
+    }
+    impl BlobStore for Swept {
+        fn put_batch(&mut self, data: &[&[u8]]) -> Result<Vec<Sha256>> {
+            let hashes = self.blobs.put_batch(data)?;
+            self.collector.collect(&mut self.blobs, 1, 1)?;
+            Ok(hashes)
+        }
+        fn put(&mut self, data: &[u8]) -> Result<Sha256> {
+            self.blobs.put(data)
+        }
+        fn get(&self, h: Sha256) -> Result<Vec<u8>> {
+            self.blobs.get(h)
+        }
+        fn list(&self) -> Result<Vec<Sha256>> {
+            self.blobs.list()
+        }
+        fn remove(&mut self, h: Sha256) -> Result<()> {
+            self.blobs.remove(h)
+        }
+    }
+
+    for expired in [b"second".as_slice(), b"trace"] {
+        let path = "file:batch-collection?mode=memory&cache=shared";
+        let mut writer = Sqlite::open(path).unwrap();
+        let mut b = Swept {
+            blobs: Memory::default(),
+            collector: Sqlite::open(path).unwrap(),
+        };
+        let orphan = b.put(expired).unwrap();
+        b.collector.collect(&mut b.blobs, 0, 1).unwrap();
+        let rows = [b"first".as_slice(), b"second"]
+            .map(|data| (run(Sha256::digest(data), b"trace"), data.to_vec()));
+        let result = writer.save_batch(&mut b, &rows, &[b"trace"], &[], 1);
+        assert_eq!(b.get(orphan), Err(Error::Missing));
+        assert_eq!(result, Err(Error::Missing));
+        for (fact, _) in rows {
+            assert_eq!(writer.read(fact.key(), 1), Err(Error::Missing));
+        }
+    }
 }

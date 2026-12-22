@@ -137,7 +137,9 @@ impl Habitat {
                 )));
             }
         }
-        eprintln!("simulator {} on {}", self.argv[0], h.platform);
+        if self.diagnostics {
+            eprintln!("simulator {} on {}", self.argv[0], h.platform);
+        }
         self.preimages(&h)
     }
 }

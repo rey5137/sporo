@@ -149,7 +149,7 @@ fn core_has_only_pure_external_dependencies() {
         .iter()
         .find(|p| p["name"] == "sporo")
         .unwrap();
-    for name in ["sporo-store-sqlite", "sporo-store-fs"] {
+    for name in ["sporo-store-sqlite", "sporo-store-fs", "sporo-worker"] {
         assert!(
             cli["dependencies"]
                 .as_array()
@@ -250,6 +250,18 @@ fn check_plan(metadata: &Value) -> Result<(), String> {
             .find(|p| p["name"] == name && workspace.contains(&p["id"]))
             .unwrap()
     };
+    let worker = member("sporo-worker");
+    assert!(
+        !PURE_CRATES.contains(&"sporo-worker"),
+        "L-2: thread adapter is outside the pure rings"
+    );
+    assert!(!worker["dependencies"].as_array().unwrap().is_empty());
+    for dep in worker["dependencies"].as_array().unwrap() {
+        assert_eq!(
+            dep["name"], "sporo-core",
+            "L-4/L-5/L-6/L-11: worker links {dep}"
+        );
+    }
     let engine = member("sporo-engine");
     for dep in engine["dependencies"].as_array().unwrap() {
         if dep["kind"] == "dev" {
@@ -514,6 +526,7 @@ fn check_tokens(tokens: TokenStream) -> Result<(), String> {
                         | "sporo_habitat"
                         | "sporo_store_sqlite"
                         | "sporo_store_fs"
+                        | "sporo_worker"
                         | "sporo_queue_mem"
                         | "sporo_sandbox"
                 ) {
@@ -560,6 +573,7 @@ fn purity_check_rejects_planted_apis() {
         "std::time::Instant",
         "std::env::var",
         "std::process::Command",
+        "use sporo_worker::Workers;",
         "std::thread::spawn",
         "rand::thread_rng()",
         "rand::rng()",

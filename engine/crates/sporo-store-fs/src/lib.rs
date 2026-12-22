@@ -1,6 +1,7 @@
 //! Local content-addressed blobs (R-STO-03, R-ARC-01).
 use sporo_core::{hash::Sha256, store::*};
 use std::{
+    collections::BTreeSet,
     fs,
     io::{self, Write},
     path::PathBuf,
@@ -24,13 +25,28 @@ impl Folder {
         for parent in parents.into_iter().rev() {
             sync_directory(parent).map_err(backend)?;
         }
+        // A killed writer can leave unpublished files. Never sweep a live writer's staging area.
+        #[cfg(unix)]
+        {
+            let dir = fs::File::open(&path).map_err(backend)?;
+            if dir.try_lock().is_ok() {
+                for entry in fs::read_dir(&path).map_err(backend)? {
+                    let entry = entry.map_err(backend)?;
+                    if let Some(name) = entry.file_name().to_str()
+                        && let Some((pid, n)) =
+                            name.strip_prefix(".tmp-").and_then(|s| s.split_once('-'))
+                        && pid.parse::<u32>().is_ok()
+                        && n.parse::<u64>().is_ok()
+                    {
+                        fs::remove_file(entry.path()).map_err(backend)?;
+                    }
+                }
+            }
+        }
         Ok(Self(path))
     }
-}
-impl BlobStore for Folder {
-    fn put(&mut self, data: &[u8]) -> Result<Sha256> {
+    fn stage(&self, data: &[u8]) -> Result<PathBuf> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let hash = Sha256::digest(data);
         let (tmp, mut file) = loop {
             let path = self.0.join(format!(
                 ".tmp-{}-{}",
@@ -43,15 +59,105 @@ impl BlobStore for Folder {
                 Err(e) => return Err(backend(e)),
             }
         };
-        let write = file.write_all(data).and_then(|_| file.sync_all());
-        drop(file);
-        if let Err(e) = write.and_then(|_| fs::rename(&tmp, self.0.join(hash.to_string()))) {
+        if let Err(e) = file.write_all(data).and_then(|_| sync_file(&file)) {
             let _ = fs::remove_file(tmp);
             return Err(backend(e));
         }
-        // R-STO-03. The rename must survive a crash before SQLite commits.
+        Ok(tmp)
+    }
+}
+
+// macOS sync_all requests a full drive flush. Plain fsync submits each file first,
+// then sync_all on the directory flushes those writes and all renames before SQLite.
+#[cfg(target_os = "macos")]
+fn sync_file(file: &fs::File) -> io::Result<()> {
+    rustix::fs::fsync(file).map_err(|e| io::Error::from_raw_os_error(e.raw_os_error()))
+}
+#[cfg(not(target_os = "macos"))]
+fn sync_file(file: &fs::File) -> io::Result<()> {
+    file.sync_all()
+}
+
+struct Staged {
+    tmp: PathBuf,
+    dest: PathBuf,
+    published: bool,
+}
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if !self.published {
+            let _ = fs::remove_file(&self.tmp);
+        }
+    }
+}
+
+// Bound concurrent file I/O and preserve input order, including on error.
+fn map_files<T: Sync, U: Send>(items: &[T], op: impl Fn(&T) -> Result<U> + Sync) -> Result<Vec<U>> {
+    if items.len() < 128 {
+        return items.iter().map(op).collect();
+    }
+    std::thread::scope(|scope| {
+        let tasks: Vec<_> = items
+            .chunks(items.len().div_ceil(8))
+            .map(|chunk| {
+                let op = &op;
+                scope.spawn(move || chunk.iter().map(op).collect::<Result<Vec<_>>>())
+            })
+            .collect();
+        let mut results = Vec::with_capacity(items.len());
+        for task in tasks {
+            results.extend(
+                task.join()
+                    .map_err(|_| Error::Backend("blob I/O failed".into()))??,
+            );
+        }
+        Ok(results)
+    })
+}
+
+impl BlobStore for Folder {
+    fn put(&mut self, data: &[u8]) -> Result<Sha256> {
+        Ok(self.put_batch(&[data])?[0])
+    }
+    fn put_batch(&mut self, data: &[&[u8]]) -> Result<Vec<Sha256>> {
+        if data.is_empty() {
+            return Ok(vec![]);
+        }
+        #[cfg(unix)]
+        let dir = fs::File::open(&self.0).map_err(backend)?;
+        #[cfg(unix)]
+        dir.lock_shared().map_err(backend)?;
+        let hashes: Vec<_> = data.iter().map(|bytes| Sha256::digest(bytes)).collect();
+        let mut seen = BTreeSet::new();
+        let unique: Vec<_> = hashes
+            .iter()
+            .copied()
+            .zip(data.iter().copied())
+            .filter(|(h, _)| seen.insert(*h))
+            .collect();
+        let staged = map_files(&unique, |&(hash, bytes)| {
+            match self.get(hash) {
+                Ok(_) => return Ok(None),
+                Err(Error::Missing | Error::Corrupt) => (),
+                Err(e) => return Err(e),
+            }
+            Ok(Some(Staged {
+                tmp: self.stage(bytes)?,
+                dest: self.0.join(hash.to_string()),
+                published: false,
+            }))
+        })?;
+        for mut file in staged.into_iter().flatten() {
+            fs::rename(&file.tmp, &file.dest).map_err(backend)?;
+            file.published = true;
+        }
+        // Also sync on repeat: a prior rename may have survived a failed directory sync.
         sync_directory(&self.0).map_err(backend)?;
-        Ok(hash)
+        Ok(hashes)
+    }
+    fn verify(&self, keys: &[Sha256]) -> Result<()> {
+        map_files(keys, |&key| self.get(key).map(drop))?;
+        Ok(())
     }
     fn get(&self, key: Sha256) -> Result<Vec<u8>> {
         let path = self.0.join(key.to_string());
@@ -106,18 +212,18 @@ fn directory_sync_failure_is_reported() {
     fs::remove_dir_all(path).unwrap();
     assert!(result.is_err());
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static FAIL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SYNCS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn sync_directory(path: &std::path::Path) -> io::Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if FAIL_SYNC.get() {
         return Err(io::Error::other("injected directory sync failure"));
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     SYNCS.with(|dirs| dirs.borrow_mut().push(path.to_owned()));
     fs::File::open(path)?.sync_all()
 }
@@ -161,4 +267,40 @@ fn retry_syncs_existing_parents() {
     Folder::open(path.clone()).unwrap().put(b"first").unwrap();
     fs::remove_dir_all(&parent).unwrap();
     SYNCS.with(|dirs| assert!(dirs.take().ends_with(&[base, parent, path])));
+}
+
+#[cfg(feature = "test-support")]
+pub fn test_syncs(fail: bool) -> usize {
+    FAIL_SYNC.set(fail);
+    SYNCS.with(|dirs| dirs.take().len())
+}
+
+/// AC-M1-12. Opening another handle cannot sweep live files. A retry reuses verified files.
+#[cfg(unix)]
+#[test]
+fn staging_and_reuse() {
+    use std::os::unix::fs::MetadataExt;
+    let path = std::env::temp_dir().join(format!("sporo-stage-{}", std::process::id()));
+    let mut folder = Folder::open(path.clone()).unwrap();
+    let dir = fs::File::open(&path).unwrap();
+    dir.lock_shared().unwrap();
+    let tmp = folder.stage(b"pending").unwrap();
+    Folder::open(path.clone()).unwrap();
+    assert!(tmp.exists());
+    drop(dir);
+    Folder::open(path.clone()).unwrap();
+    assert!(!tmp.exists());
+
+    let hash = folder.put(b"stable").unwrap();
+    let file = fs::File::open(path.join(hash.to_string())).unwrap();
+    folder.put_batch(&[b"stable", b"new"]).unwrap();
+    assert_eq!(
+        file.metadata().unwrap().ino(),
+        fs::metadata(path.join(hash.to_string())).unwrap().ino()
+    );
+    let blocked = path.join(Sha256::digest(b"blocked").to_string());
+    fs::create_dir(blocked).unwrap();
+    assert!(folder.put_batch(&[b"blocked", b"unpublished"]).is_err());
+    assert_eq!(fs::read_dir(&path).unwrap().count(), 3);
+    fs::remove_dir_all(path).unwrap();
 }

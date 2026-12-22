@@ -908,6 +908,7 @@ dependencies = [
  "sporo-sandbox",
  "sporo-store-fs",
  "sporo-store-sqlite",
+ "sporo-worker",
  "toml",
 ]
 
@@ -942,6 +943,7 @@ dependencies = [
  "sporo-queue-mem",
  "sporo-store-fs",
  "sporo-store-sqlite",
+ "sporo-worker",
 ]
 
 [[package]]
@@ -1016,6 +1018,7 @@ dependencies = [
 name = "sporo-store-fs"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "sporo-conformance",
  "sporo-core",
 ]
@@ -1027,6 +1030,13 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "sporo-conformance",
+ "sporo-core",
+]
+
+[[package]]
+name = "sporo-worker"
+version = "0.1.0"
+dependencies = [
  "sporo-core",
 ]
 

@@ -1,6 +1,7 @@
 mod habitat;
 mod inputs;
 mod promotion;
+mod search;
 use sporo_plan::{Error, HELP, manifest, project, setup};
 use std::{env, fs, path::Path, process::ExitCode};
 fn read(p: &Path) -> Result<Vec<u8>, String> {
@@ -39,6 +40,26 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         println!("{help}");
         return Ok(());
     }
+    if let [cmd, action, id] = args
+        && cmd == "run"
+        && action == "abandon"
+    {
+        let cwd = env::current_dir().map_err(|e| format!("sporo:1: SP0004 {e}"))?;
+        return search::abandon(project_root(&cwd, "sporo")?, id);
+    }
+    if let [cmd, file, rest @ ..] = args
+        && cmd == "run"
+    {
+        let workers = match rest {
+            [] => std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN),
+            [flag, n] if flag == "--workers" => n
+                .to_str()
+                .and_then(|n| n.parse().ok())
+                .ok_or("sporo:1: SP0069 invalid worker count")?,
+            _ => return Err(usage()),
+        };
+        return with_setup(file, Command::Run(workers));
+    }
     let [cmd, action, file, rest @ ..] = args else {
         return Err(usage());
     };
@@ -71,6 +92,24 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
     } else {
         return Err(usage());
     };
+    let command = if checking {
+        Command::Check(cases)
+    } else if action == "show" {
+        Command::Show
+    } else {
+        Command::Plan
+    };
+    with_setup(file, command)
+}
+
+enum Command<'a> {
+    Check(Option<&'a Path>),
+    Run(std::num::NonZeroUsize),
+    Plan,
+    Show,
+}
+
+fn with_setup(file: &std::ffi::OsStr, command: Command) -> Result<(), String> {
     let file = file
         .to_str()
         .ok_or("sporo:1: SP0006 setup path must be UTF-8")?;
@@ -102,13 +141,17 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
             e,
         )
     })?;
-    if checking {
+    if let Command::Check(cases) = command {
         return habitat::check(root, cases, &m, &baseline, &plan);
     }
-    if action == "show" {
+    if matches!(command, Command::Show) {
         println!("{}", String::from_utf8_lossy(plan.bytes()))
     } else {
-        inputs::check_sizes(root, path, &plan)?;
+        let sizes = inputs::check_sizes(root, path, &plan)?;
+        if let Command::Run(workers) = command {
+            return search::run(root, &m, &baseline, &plan, workers);
+        }
+        println!("{sizes}");
     }
     println!("plan_hash {}", plan.plan_hash().0);
     Ok(())

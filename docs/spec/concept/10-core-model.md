@@ -72,6 +72,7 @@ These hold under the core rules; each has an owning file.
 
 **R-CORE-08** `MVP1` **One clock, one sandbox, one judge.** Every candidate, in any language, runs the same way and is
 scored by the same fixed rules (`engine/25`, `engine/23`).
+The baseline and children use the same worker path (D-75).
 
 **R-CORE-09** `MVP1` **Seven plug points.** Organs plug in only at the body library, senses, gate, policy, variation,
 outcome feed and runtime hook (INV-7, `engine/20` R-ARC-05).
@@ -138,8 +139,8 @@ the search only, never the simulator.
 
 **R-CORE-16** `MVP1` **Same call, same result.** Every random choice in the simulator comes from the given seed. The
 simulator reads no clock, no global generator, no salted hash and no unordered listing, and keeps no state from one
-call to the next (INV-1). Before the first season the engine runs a sample of cases twice and refuses the habitat if
-any result differs, naming the case.
+call to the next (INV-1). Before the first season the engine runs the baseline twice in fresh processes on up to 20 train cases
+in precheck stream order (D-75) and refuses the habitat if any result differs, naming the case.
 
 **R-CORE-17** `MVP1` **Measures are named numbers.** A measure is a named function from a set of results to one number
 (win rate per deck, hours to reach level 10). `less` and `more` lines name measures. The judge, never the simulator or
@@ -187,8 +188,9 @@ include the language, its version and the SDK version reported at handshake (D-6
 (`engine/21` R-STO-07). Changing a listed file runs the simulations again and reuses the bodies' outputs.
 
 **R-CORE-20** `MVP1` **Checked every season.** Besides the check before the first season (R-CORE-16), each season
-re-runs a fixed share of its cases, chosen from the season's streams, in a fresh process. A differing result stops the
-run, names the case and is written to the decisions log. A fossil records the simulator id and that its results were
+rechecks 1% of distinct results rounded up (at least 20 or all if fewer), including reused results, before scoring.
+Use the seeded sample and fresh process per output in D-75. Log the first differing case and both results.
+Stop permanently and name the season and case even on restart. A fossil records the simulator id and that its results were
 checked, not enforced (P-4).
 
 **R-CORE-21** `MVP1` **What Sporo ships for it.** The protocol spec, a Python SDK and `sporo habitat check`, which runs

@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/sporo-engine",
+    "crates/sporo-worker",
     "crates/sporo-organs",
     "crates/sporo-judge",
     "crates/sporo-grow",

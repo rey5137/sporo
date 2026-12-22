@@ -122,6 +122,10 @@ impl Project {
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert_eq!(out.status.success(), success, "{stderr}");
         if success {
+            assert!(
+                stderr.contains("simulator exit ") && stderr.contains(" on "),
+                "{stderr}"
+            );
             String::from_utf8(out.stdout).unwrap()
         } else {
             stderr
@@ -979,4 +983,210 @@ fn real_season() {
         keys
     };
     assert_eq!(run(), run());
+}
+
+impl Project {
+    fn search(mode: &str) -> Self {
+        let p = Self::sample(mode, &["fast", "slow", "combo"]);
+        let dir = p.0.join("habitats");
+        let setup = p.0.join("setup.toml");
+        fs::write(
+            &setup,
+            fs::read_to_string(&setup)
+                .unwrap()
+                .replace("seasons = 100", "seasons = 1")
+                .replace("population = 20", "population = 3")
+                .replace("matches_per_season = 3480", "matches_per_season = 3"),
+        )
+        .unwrap();
+        let manifest = dir.join("bot_matches.sim.toml");
+        fs::write(
+            &manifest,
+            fs::read_to_string(&manifest)
+                .unwrap()
+                .replace("\"-B\",", "")
+                .replace("[\"owner.py\"]", "[\"owner.py\",\"hidden.py\"]"),
+        )
+        .unwrap();
+        let owner = dir.join("owner.py");
+        fs::write(&owner,fs::read_to_string(&owner).unwrap()
+            .replace("import sporo_sim as sdk","import sporo_sim as sdk\nimport hidden")
+            .replace("with (root / \"starts\").open(\"a\") as stream:\n    print(Path.cwd(), file=stream)","")
+            .replace(r#"marker = root / "tried""#, r#"marker = root.parent / ".sporo" / "tried""#)
+            .replace("    assert params ==", "    Path(\"checked\").touch()\n    assert params ==")
+            .replace("    print(\"owner output\")","    if mode=='diverge' and Path('checked').exists(): return {'player':2+data['player']}")).unwrap();
+        // An unborn branch with a valid empty v2 index.
+        let git = p.0.join(".git");
+        fs::create_dir_all(git.join("refs/heads")).unwrap();
+        fs::create_dir(git.join("objects")).unwrap();
+        fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(
+            git.join("index"),
+            [
+                68, 73, 82, 67, 0, 0, 0, 2, 0, 0, 0, 0, 57, 216, 144, 19, 158, 229, 53, 108, 126,
+                245, 114, 33, 108, 235, 205, 39, 170, 65, 249, 223,
+            ],
+        )
+        .unwrap();
+        p.cli(
+            &["inputs", "import", "--split", "train", "cases.jsonl"],
+            true,
+        );
+        p
+    }
+    fn cli(&self, args: &[&str], pass: bool) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_sporo"))
+            .current_dir(&self.0)
+            .args(args)
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.status.success(), pass, "{text}");
+        if pass && args.starts_with(&["run", "setup.toml"]) {
+            assert!(out.stderr.is_empty(), "{text}");
+        }
+        text
+    }
+    fn hashes(&self) -> std::collections::BTreeMap<PathBuf, sporo_core::hash::Sha256> {
+        let mut pending = vec![self.0.clone()];
+        let mut files = std::collections::BTreeMap::new();
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    files.insert(
+                        path.strip_prefix(&self.0).unwrap().to_owned(),
+                        sporo_core::hash::Sha256::digest(&fs::read(path).unwrap()),
+                    );
+                }
+            }
+        }
+        files
+    }
+}
+
+/// AC-M1-37, AC-M1-18. Compare every path and digest, including Git metadata and imported Python modules.
+#[test]
+fn run_writes_only_store() {
+    for (mode, expected) in [
+        ("ok", "best candidate "),
+        ("diverge", "SP0072 simulator diverged in season 0 case"),
+        ("bad-gate", "SP0073"),
+    ] {
+        let p = Project::search(mode);
+        let before = p.hashes();
+        let text = p.cli(&["run", "setup.toml", "--workers", "2"], mode == "ok");
+        assert!(text.contains(expected), "{text}");
+        let id = text.lines().find_map(|s| s.strip_prefix("run ")).unwrap();
+        let after = p.hashes();
+        assert_ne!(before, after);
+        for path in before
+            .keys()
+            .chain(after.keys())
+            .filter(|p| !p.starts_with(".sporo"))
+        {
+            assert_eq!(before.get(path), after.get(path), "{path:?}");
+        }
+        let repeated = p.cli(&["run", "setup.toml"], mode == "ok");
+        assert!(repeated.contains(expected), "{repeated}");
+        if mode == "ok" {
+            let [_, _, best] = text
+                .lines()
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap_or_else(|_| panic!("{text}"));
+            let (candidate, score) = best
+                .strip_prefix("best candidate ")
+                .unwrap()
+                .split_once(" score ")
+                .unwrap();
+            let candidate = sporo_core::store::reference(candidate).unwrap();
+            let score: f64 = score.parse().unwrap();
+            let expected =
+                format!("run {id}\nseason 0 closed\nbest candidate {candidate} score {score}\n");
+            assert_eq!(text, expected);
+            assert_eq!(repeated, expected);
+            assert_eq!(
+                text.lines().find(|s| s.starts_with("best ")),
+                repeated.lines().find(|s| s.starts_with("best "))
+            );
+            assert!(p.cli(&["run", "abandon", id], false).contains("finished"));
+        } else {
+            if mode == "diverge" {
+                assert!(repeated.contains(id), "{repeated}");
+            }
+            p.cli(&["run", "abandon", id], true);
+            let saved = p.hashes();
+            p.cli(&["run", "abandon", id], true);
+            assert_eq!(saved, p.hashes());
+            let refused = p.cli(&["run", "setup.toml"], false);
+            assert!(
+                refused.contains("SP0071") && refused.contains(id),
+                "{refused}"
+            );
+        }
+    }
+}
+
+/// AC-M1-17, AC-M1-37. Invalid commands do not create a store.
+#[test]
+fn run_refusals() {
+    let p = Project::new("ok");
+    let before = p.hashes();
+    for n in ["0", "-1", "two"] {
+        assert!(
+            p.cli(&["run", "setup.toml", "--workers", n], false)
+                .contains("SP0069")
+        );
+    }
+    for id in ["bad", &"0".repeat(64)] {
+        assert!(p.cli(&["run", "abandon", id], false).contains("SP0070"));
+    }
+    assert_eq!(before, p.hashes());
+}
+
+/// AC-M1-31. A real process timeout uses the adapter's retry budget on the pool.
+#[test]
+fn timeout_on_pool() {
+    use sporo_core::store::{Kind, MetaStore};
+    let args = ["run", "setup.toml", "--workers", "2"];
+    let rows = |p: &Project| {
+        let m = sporo_store_sqlite::Sqlite::open(p.0.join(".sporo/store.sqlite")).unwrap();
+        m.keys()
+            .unwrap()
+            .into_iter()
+            .map(|k| m.read(k, 0).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let clean = Project::search("transient");
+    fs::write(clean.0.join(".sporo/tried"), "").unwrap();
+    let transient = Project::search("transient");
+    let search = |p: &Project| {
+        p.cli(&args, true)
+            .lines()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    let report = search(&clean);
+    assert!(report[0].starts_with("run ") && report[2].starts_with("best candidate "));
+    assert_eq!(report, search(&transient));
+    assert!(transient.0.join(".sporo/tried").is_file());
+    assert_eq!(rows(&clean), rows(&transient));
+    let persistent = Project::search("hang");
+    let error = persistent.cli(&args, false);
+    assert!(
+        error.contains("SP0074") && error.contains(&format!("{:064x}", 2)),
+        "{error}"
+    );
+    assert!(
+        rows(&persistent)
+            .iter()
+            .all(|r| !matches!(r.kind, Kind::Candidate | Kind::Score))
+    );
 }

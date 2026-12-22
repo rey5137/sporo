@@ -12,6 +12,8 @@ owner's yes, and fast and live mode.
 **R-SEA-01** `MVP1` Progress is separate from the immutable season row (D-74). Any process may move it one step forward with
 compare-and-set, so there is no leader to lose. Each step becomes jobs with hash keys; after a crash a step runs again
 and finds its finished jobs by key (`engine/26`). Plan the next season before closing this one.
+Closed has no successor. Only explicit abandonment can move every open season of a run to Abandoned,
+which also has no successor. Refuse further advances and planning for that run (D-75).
 
 ## 2. The eight steps
 
@@ -67,6 +69,7 @@ a promotion set is tested once (`mvp0/30` R-M0-07, R-M0-11, R-M0-17). MVP 0's nu
 
 **R-SEA-10** `MVP0` **Fast mode:** seasons run back-to-back on saved data in minutes, for building and testing. **Live
 mode** (`Later`): one season per night.
+MVP 1 fast mode checks the baseline before season zero and rechecks each season before scoring (D-75).
 
 ## 4. Shadow and the owner's yes (Later)
 

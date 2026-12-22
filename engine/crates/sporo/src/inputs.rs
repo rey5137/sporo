@@ -136,15 +136,18 @@ pub fn train(root: &Path) -> Result<Vec<Case>, String> {
         .collect()
 }
 
-pub fn check_sizes(root: &Path, path: &Path, plan: &sporo_core::plan::Plan) -> Result<(), String> {
+pub fn check_sizes(
+    root: &Path,
+    path: &Path,
+    plan: &sporo_core::plan::Plan,
+) -> Result<&'static str, String> {
     use sporo_judge::SizeError;
     let (tag, names) = plan.niches();
     let counts =
         sporo_store_sqlite::inputs::promotion_counts(&root.join(".sporo/store.sqlite"), tag, names)
             .map_err(store_error)?;
     let Some(counts) = counts else {
-        println!("promotion sizes not checked (no promotion inputs)");
-        return Ok(());
+        return Ok("promotion sizes not checked (no promotion inputs)");
     };
     sporo_judge::check_sizes(&counts).map_err(|err| match err {
         SizeError::Stratum(name, n) => format!(
@@ -156,6 +159,5 @@ pub fn check_sizes(root: &Path, path: &Path, plan: &sporo_core::plan::Plan) -> R
             path.display()
         ),
     })?;
-    println!("promotion sizes checked");
-    Ok(())
+    Ok("promotion sizes checked")
 }

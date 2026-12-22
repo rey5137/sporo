@@ -101,7 +101,7 @@ process, what it can reach, what it holds.
 | Process | Runs | Network | Database | Blob store | Secrets | From |
 |---|---|---|---|---|---|---|
 | CLI / scheduler | trusted engine code, organs | none | read, write (the only writer) | read, write; no vault | store encryption key | MVP 1 |
-| Worker | trusted host + **untrusted** body, and the simulator | none | none: results go over a pipe and are checked (R-SEC-02) | read-only handles for the job's blobs | none; empty environment | MVP 1 thread, stage 2 process |
+| Worker | trusted host + **untrusted** body, and the simulator | none | none, results go to the driver (R-SEC-02) | loaded inputs only in MVP 1, read-only job handles in stage 2 | none; empty environment | MVP 1 thread, stage 2 process |
 | Judge private runner | trusted host + untrusted body, on promotion data | none | read-only | read; **the only vault access** | `PromotionCap`, vault key | MVP 1 code path, MVP 2 process |
 | Build worker host | trusted | none | none | writes build outputs through the scheduler | none | MVP 2 |
 | Build sandbox (microVM) | **untrusted** source, pinned toolchain | none | none | a read-only root, one output file | none; empty environment (R-SEC-01, R-SEC-07) | MVP 2 |
@@ -245,7 +245,9 @@ Two kinds of data, kept apart on purpose:
 | `sporo debug` | one candidate on one input: backtrace, fuel profile (R-ARC-07) | a level-2 replay of one run (§7.4) |
 | `sporo replay` | whether a fossil or a season still replays | §7.4 |
 | `sporo step` | one season step at a time (R-LRN-06) | the season transition function, called once (§3.4) |
-| `sporo plan show`, `explain` | the checked plan; an error code's meaning | the plan IR; the error catalogue |
+| `sporo run FILE [--workers N]` | run id, each season, best candidate and score | checked setup, fast mode, seeded recheck (D-75) |
+| `sporo run abandon RUN_ID` | release an unfinished run permanently | all open seasons and Current elites (D-75) |
+| `sporo plan check`, `sporo plan show`, `explain` | the checked plan; an error code's meaning | the plan IR; the error catalogue |
 | `sporo cost` | money and CPU per niche, season and fossil (R-AI-08) | `budget`, `ai_calls`, fuel on run rows, job events |
 | `sporo habitat check` | whether a simulator keeps the contract | the habitat suite (§6.3) |
 | the inbox | every question for the owner in one place | pains, quarantines, put-aways, proposed fossils; a daily cap |

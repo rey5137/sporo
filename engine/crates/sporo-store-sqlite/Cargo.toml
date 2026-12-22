@@ -16,4 +16,4 @@ sporo-core = { path = "../sporo-core" }
 sporo-conformance = { path = "../sporo-conformance" }
 
 [features]
-test-support = []
+test-support = ["rusqlite/hooks"]

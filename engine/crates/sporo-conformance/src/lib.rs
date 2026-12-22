@@ -39,7 +39,17 @@ pub fn blobs<B: BlobStore>(factory: impl Fn() -> B) {
     }
     assert_eq!(b.list().unwrap(), [key]);
     b.remove(key).unwrap();
-    assert_eq!(b.get(key), Err(Error::Missing))
+    assert_eq!(b.get(key), Err(Error::Missing));
+    let other = Sha256::digest(b"other");
+    assert_eq!(b.0.put_batch(&[]), Ok(vec![]));
+    for _ in 0..2 {
+        assert_eq!(
+            b.0.put_batch(&[b"data", b"other", b"data"]),
+            Ok(vec![key, other, key])
+        );
+        assert_eq!(b.get(key).unwrap(), b"data");
+        assert_eq!(b.get(other).unwrap(), b"other");
+    }
 }
 pub fn queue<Q: JobQueue>(factory: impl Fn() -> Q) {
     use Action::*;
@@ -366,10 +376,15 @@ pub fn decisions<D: DecisionLog>(factory: impl Fn() -> D, mut q: impl JobQueue) 
         if reverse {
             arrivals.reverse()
         }
-        for mut d in arrivals {
+        for d in arrivals {
             log.append(&d).unwrap();
-            d.kind = "other".into();
             log.append(&d).unwrap();
+            let mut different = d.clone();
+            different.kind = "other".into();
+            assert_eq!(log.append(&different), Err(Error::Conflict));
+            different = d.clone();
+            different.result = Sha256::digest(b"other");
+            assert_eq!(log.append(&different), Err(Error::Conflict));
         }
         assert_eq!(log.decisions(h).unwrap(), records);
     }
@@ -403,6 +418,7 @@ fn planned(m: &mut impl MetaStore, b: &mut impl BlobStore, h: Sha256, data: &[u8
             score_plan_hash: ScorePlanHash(blob),
         },
         Fact::Season {
+            run_id: Sha256([0; 32]),
             season_id: h,
             season_no: 1,
             seed: "1".into(),
@@ -506,4 +522,74 @@ pub fn simulator<S: sporo_core::season::Simulator>(
     session.finish().unwrap();
     id.simulator.push(0);
     assert!(sim.start(baseline, &case.case, &id).is_err());
+}
+
+/// AC-M1-12, AC-M1-17. All blobs precede publication, including on retry.
+pub fn batches<M: MetaStore>(mut m: M) {
+    let mut b = Recording(Memory::default(), RefCell::default(), false);
+    let output = b.put(b"run").unwrap();
+    let run = Fact::Run {
+        run_key: RunKey(output),
+        trace_hash: output,
+        fuel: 1,
+        result_kind: "ok".into(),
+    };
+    m.insert(&b, &run, output, &[], None, 0).unwrap();
+    let links = [run.key()];
+    let sim = SimId(b.put(b"sim").unwrap());
+    let settings = SettingsHash(b.put(b"settings").unwrap());
+    let cases = [b"one", b"two", b"new"].map(|c| b.put(c).unwrap());
+    let rows = cases.map(|case| {
+        (
+            Fact::Result {
+                result_key: ResultKey::derive(output, case, sim, settings),
+                case_hash: case,
+                simulator_id: sim,
+                settings_hash: settings,
+            },
+            case.to_string().into_bytes(),
+        )
+    });
+    b.1.take();
+    m.save_batch(&mut b, &[], &[b"unused"], &links, 0).unwrap();
+    assert!(b.1.take().is_empty());
+    b.2 = true;
+    assert!(m.save_batch(&mut b, &rows, &[], &links, 0).is_err());
+    for (fact, _) in &rows {
+        assert_eq!(m.read(fact.key(), 0), Err(Error::Missing));
+    }
+    b.2 = false;
+    for _ in 0..2 {
+        m.save_batch(&mut b, &rows[..2], &[b"sim", b"settings"], &links, 0)
+            .unwrap();
+        let trace = b.1.take();
+        let hashes = [0, 1].map(|i| Sha256::digest(&rows[i].1));
+        assert_eq!(trace[..4], [hashes[0], hashes[1], sim.0, settings.0]);
+        let mut checked = trace[4..].to_vec();
+        let mut expected = [hashes[0], hashes[1], cases[0], cases[1], sim.0, settings.0];
+        checked.sort();
+        expected.sort();
+        assert_eq!(checked, expected);
+        for ((fact, _), hash) in rows.iter().zip(hashes) {
+            assert_eq!(m.read(fact.key(), 0).unwrap().blob, hash);
+        }
+    }
+    let original = m.read(rows[0].0.key(), 0).unwrap();
+    for change_case in [None, Some(cases[1]), Some(Sha256::digest(b"unknown"))] {
+        let mut conflict = rows[0].clone();
+        if let Some(changed) = change_case {
+            let Fact::Result { case_hash, .. } = &mut conflict.0 else {
+                unreachable!()
+            };
+            *case_hash = changed;
+        } else {
+            conflict.1.push(0);
+        }
+        assert_eq!(
+            m.save_batch(&mut b, &[rows[2].clone(), conflict], &[], &links, 0),
+            Err(Error::Conflict)
+        );
+        assert_eq!(m.read(rows[2].0.key(), 0), Err(Error::Missing));
+        assert_eq!(m.read(rows[0].0.key(), 0).unwrap(), original);
+    }
 }

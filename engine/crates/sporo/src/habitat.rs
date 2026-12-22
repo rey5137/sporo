@@ -24,7 +24,8 @@ pub fn check(
     };
     let case = &cases.first().ok_or("SP0050 empty cases file")?.case;
     let habitat = Habitat::read(&root.join("habitats"), manifest.data())
-        .map_err(|e| format!("{e} case {case}"))?;
+        .map_err(|e| format!("{e} case {case}"))?
+        .with_diagnostics();
     let baseline: Value = match decode(baseline) {
         Ok(v) => v,
         Err(_) => {
@@ -38,16 +39,7 @@ pub fn check(
         }
     };
     let setup_error = |e: String| format!("SP0064 {case} {e}");
-    let mut sandbox =
-        sporo_sandbox::Sandbox::new(sporo_sandbox::SandboxSettings::new(10_000_000, 64))
-            .map_err(|e| setup_error(e.to_string()))?;
-    let template = sporo_grow::Manifest::read(super::NUMBER_TUNING).map_err(setup_error)?;
-    let grow = sporo_grow::Grow::from_component(
-        template,
-        include_bytes!("../../../../templates/number-tuning/number-tuning.wasm"),
-        &mut sandbox,
-    )
-    .map_err(setup_error)?;
+    let grow = template(case)?;
     let genome = grow
         .manifest()
         .baseline_genome(plan, &baseline)
@@ -81,4 +73,18 @@ pub fn check(
         ids.sim.0, ids.measures.0, ids.settings.0
     );
     Ok(())
+}
+
+pub fn template(case: &str) -> Result<sporo_grow::Grow, String> {
+    let setup_error = |e: String| format!("SP0064 {case} {e}");
+    let mut sandbox =
+        sporo_sandbox::Sandbox::new(sporo_sandbox::SandboxSettings::new(10_000_000, 64))
+            .map_err(|e| setup_error(e.to_string()))?;
+    let template = sporo_grow::Manifest::read(super::NUMBER_TUNING).map_err(setup_error)?;
+    sporo_grow::Grow::from_component(
+        template,
+        include_bytes!("../../../../templates/number-tuning/number-tuning.wasm"),
+        &mut sandbox,
+    )
+    .map_err(setup_error)
 }

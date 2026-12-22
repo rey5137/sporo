@@ -37,9 +37,11 @@ The only exceptions to season-derived streams are MVP 0 input generation (D-49),
 **R-DET-03** `MVP0` **No hidden randomness or order.** No global generator, no wall clock, no salted hash (a string
 `hash()` in Python), and no dict, set or directory order feeds a result. Third-party search code (pyribs archives and
 emitters) always takes a seed derived from the season seed.
+In MVP 1 the CLI supplies one time per command. Worker count and completion order affect no fact or result (D-75).
 
 **R-DET-04** `MVP1` **Every impure choice is written down:** AI answered, refused, failed or came late; a run killed by
 the clock. Replay reads these rows and never decides again (`engine/21` decisions table).
+Record simulator divergence and run abandonment on the season (D-75).
 
 **R-DET-05** `MVP2` **AI answers are stored first:** written once (the first write wins), then used. The cache key
 includes a sample number, so asking twice on purpose can still give two different children.
@@ -48,6 +50,7 @@ includes a sample number, so asking twice on purpose can still give two differen
 stops is an infra error and runs again, at most 3 times; it is never scored. A host out-of-memory error is also an
 infra error, not the candidate's fault. After the habitat exhausts D-61 retries the job fails directly.
 Record the failure and stop for resume without a second retry budget (D-74).
+The simulator adapter owns the retry budget, including during recheck. Exhaustion never implies divergence.
 
 **R-DET-07** `MVP1` **Sandbox settings.** Fuel counting (deterministic), NaN canonicalization on, relaxed SIMD off,
 copy-on-write memory setup off, and memory minimum = maximum, because `memory.grow` below the maximum may succeed or

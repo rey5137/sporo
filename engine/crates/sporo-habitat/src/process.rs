@@ -55,6 +55,7 @@ impl Drop for Scratch {
 
 pub(crate) struct Process {
     child: Child,
+    diagnostics: bool,
     _dir: Scratch,
     seq: u32,
     pub peer_case: Option<String>,
@@ -90,6 +91,23 @@ impl Process {
     pub fn spawn(h: &Habitat) -> Result<Self> {
         let dir = Scratch::create().map_err(infra)?;
         let mut command = Command::new(&h.argv[0]);
+        // Isolated Python ignores environment flags. Keep bytecode out of the
+        // owner's tree at launch without changing the manifest or SimId.
+        if let Some(name) = std::path::Path::new(&h.argv[0])
+            .file_name()
+            .and_then(|s| s.to_str())
+            && let Some(version) = name.strip_prefix("python")
+            && version.chars().all(|c| c.is_ascii_digit() || c == '.')
+        {
+            command.arg("-B");
+        }
+        command.args(&h.argv[1..]).env_clear().current_dir(&dir.0);
+        // On macOS pair() and CLOEXEC are separate operations. A concurrent
+        // spawn must not inherit a peer's stream and keep its reader alive.
+        #[cfg(unix)]
+        static SPAWN: Mutex<()> = Mutex::new(());
+        #[cfg(unix)]
+        let guard = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
         #[cfg(unix)]
         let (mut stdin, stdout, mut stderr, cancel) = {
             use std::os::unix::process::CommandExt;
@@ -108,13 +126,11 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let child = command
-            .args(&h.argv[1..])
-            .env_clear()
-            .current_dir(&dir.0)
-            .spawn()
-            .map_err(infra)?;
+        let child = command.spawn();
         drop(command);
+        #[cfg(unix)]
+        drop(guard);
+        let child = child.map_err(infra)?;
         #[cfg(not(unix))]
         let (child, mut stdin, stdout, mut stderr) = {
             let mut child = child;
@@ -171,6 +187,7 @@ impl Process {
         });
         Ok(Self {
             child,
+            diagnostics: h.diagnostics,
             _dir: dir,
             seq: 0,
             batch_timeout: false,
@@ -310,7 +327,9 @@ impl Process {
                 && pipes.log.is_finished()
                 && let Ok(Some(status)) = self.child.try_wait()
             {
-                eprintln!("simulator exit {status}");
+                if self.diagnostics {
+                    eprintln!("simulator exit {status}");
+                }
                 return self.join();
             }
             thread::sleep(Duration::from_millis(5));

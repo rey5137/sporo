@@ -79,8 +79,10 @@ pub enum Stage {
     Scored,
     Observed,
     Closed,
+    Abandoned,
 }
 impl Stage {
+    // Only the normal progression. Abandonment is a separate transaction.
     pub const ALL: [Self; 8] = [
         Self::Planned,
         Self::Started,
@@ -101,6 +103,8 @@ impl Stage {
 /// fn latest(p:&dyn Progress){p.stage("runs/latest");}
 /// ```
 pub trait Progress {
+    /// Abandonment survives collection of the run's earlier, closed seasons.
+    fn abandoned(&self, run: Sha256) -> store::Result<bool>;
     fn stage(&self, season: Sha256) -> store::Result<Stage>;
     fn advance(&mut self, season: Sha256, expected: Stage, next: Stage) -> store::Result<bool>;
 }

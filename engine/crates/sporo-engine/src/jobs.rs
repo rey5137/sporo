@@ -1,8 +1,10 @@
 //! Hash-only work and cached execution (R-SCL-01, R-SCL-04).
 use super::*;
 use measures::{Recorder, Replay};
+use sporo_core::pool::{Event, Pool, Serial};
 use sporo_core::store::{Action, State};
 use sporo_judge::{Baseline, Error as JudgeError};
+use std::collections::BTreeSet;
 const JUDGE: u64 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,29 +72,142 @@ fn gate(row: &Row) -> Result<Option<String>> {
         _ => Err(store::Error::Corrupt.into()),
     }
 }
-impl<G: Grower, S: Simulator> Engine<'_, G, S> {
+
+type Outcome = (Sha256, Option<String>);
+struct Claim {
+    key: JobKey,
+    attempt: u64,
+    baseline: bool,
+}
+
+struct Test<'a> {
+    tuned: Value,
+    base: Option<Baseline<'a>>,
+    cached: Vec<Option<Value>>,
+}
+enum Task<'a> {
+    Cached(Outcome),
+    Grow,
+    Test(Box<Test<'a>>),
+}
+enum Reply {
+    Cached(Outcome),
+    Grown(Growth),
+    Judged {
+        gates: String,
+        vector: String,
+        calls: Vec<Value>,
+    },
+}
+type Batch = Vec<(usize, Value)>;
+
+fn grow(grower: &impl Grower, r: &Run, g: &Genome) -> Result<Growth> {
+    grower.grow(r.plan, &r.raw, g).map_err(|err| match err {
+        GrowthError::InvalidInput(s) => Error::Invalid(s),
+        GrowthError::Infrastructure(s) => Error::Infra(s),
+    })
+}
+
+fn simulate<T: Session>(
+    r: &Run,
+    mut cached: Vec<Option<Value>>,
+    port: &mut Recorder<T>,
+    emit: &mut dyn FnMut(Batch),
+) -> Result<Vec<sporo_core::input::Unit>>
+where
+    T::Error: std::fmt::Display,
+{
+    let split = r.cases.len().min(5);
+    for stage in [0..split, split..r.cases.len()] {
+        let pending = stage.filter(|&i| cached[i].is_none()).collect::<Vec<_>>();
+        if pending.is_empty() {
+            continue;
+        }
+        let cases = pending
+            .iter()
+            .map(|&i| r.cases[i].clone())
+            .collect::<Vec<_>>();
+        port.case = cases[0].case.clone();
+        let replies = port
+            .session
+            .simulate(&cases)
+            .map_err(|err| port.infra(err))?;
+        if replies.len() != pending.len() {
+            return Err(Error::Infra(format!("{}: result count", port.case)));
+        }
+
+        let batch: Batch = pending.into_iter().zip(replies).collect();
+        for (i, value) in &batch {
+            cached[*i] = Some(value.clone());
+        }
+        emit(batch);
+    }
+    let results = cached
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .ok_or(Error::Recording)?;
+    port.summary(&r.cases, &results)
+}
+
+fn work<G: Grower, S: Simulator>(
+    (grower, simulator): (&G, &S),
+    r: &Run,
+    g: &Genome,
+    task: Task,
+    emit: &mut dyn FnMut(Batch),
+) -> Result<Reply> {
+    let Test {
+        tuned,
+        base,
+        cached,
+    } = match task {
+        Task::Cached(value) => return Ok(Reply::Cached(value)),
+        Task::Grow => return grow(grower, r, g).map(Reply::Grown),
+        Task::Test(test) => *test,
+    };
+    let case = r.cases[0].case.clone();
+    let session = simulator
+        .start(&tuned, &case, &r.identity)
+        .map_err(|err| Error::Infra(format!("{case}: {err}")))?;
+    let mut port = Recorder {
+        session,
+        calls: vec![],
+        case,
+    };
+    let run_cases = |p: &mut Recorder<_>| simulate(r, cached, p, emit);
+    let judged = match base {
+        None => Baseline::new(r.plan, &r.document, g, &mut port, run_cases)
+            .map(|b| vector(b.survivor())),
+        Some(base) => base.judge(g, &mut port, run_cases).map(|s| vector(&s)),
+    };
+    let finished = port.session.finish();
+    let (gates, vector) = match judged {
+        Ok(v) => ("pass".into(), v?),
+        Err(JudgeError::Gate(reason)) => (reason, "[]".into()),
+        Err(e) => return Err(judge_error(e)),
+    };
+    finished.map_err(|err| Error::Infra(format!("{}: {err}", port.case)))?;
+
+    Ok(Reply::Judged {
+        gates,
+        vector,
+        calls: port.calls,
+    })
+}
+
+impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
     fn run_key(&self, r: &Run, g: GenomeHash) -> RunKey {
         self.grower
             .settings()
             .run_key(r.body(g), no_input(), r.senses)
     }
-    fn grown(&self, r: &Run, g: GenomeHash) -> Result<Row> {
+    pub(super) fn grown(&self, r: &Run, g: GenomeHash) -> Result<Row> {
         self.read(Key(Kind::Run, self.run_key(r, g).0))
     }
-    fn grow(&mut self, r: &Run, g: &Genome) -> Result<Row> {
+    fn save_growth(&mut self, r: &Run, g: &Genome, growth: Growth) -> Result<Row> {
         let run_key = self.run_key(r, g.hash());
-        if let Some(row) = self.cached(Key(Kind::Run, run_key.0))? {
-            return Ok(row);
-        }
         self.blobs
             .put(&BodyHash::bytes(r.search.template, r.baseline, g.hash()))?;
-        let growth = self
-            .grower
-            .grow(r.plan, &r.raw, g)
-            .map_err(|err| match err {
-                GrowthError::InvalidInput(s) => Error::Invalid(s),
-                GrowthError::Infrastructure(s) => Error::Infra(s),
-            })?;
         let trace_hash = self.put(json!(
             growth
                 .trace
@@ -141,56 +256,6 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
             score,
         })
     }
-    fn simulate<T: Session>(
-        &mut self,
-        r: &Run,
-        e: &Evaluation,
-        port: &mut Recorder<T>,
-    ) -> Result<Vec<sporo_core::input::Unit>>
-    where
-        T::Error: std::fmt::Display,
-    {
-        let mut results = vec![Value::Null; r.cases.len()];
-        let split = r.cases.len().min(5);
-        for stage in [0..split, split..r.cases.len()] {
-            let mut pending = vec![];
-            for i in stage {
-                if let Some(row) = self.cached(Key(Kind::Result, e.results[i].0))? {
-                    results[i] = decode(&self.blobs.get(row.blob)?)?;
-                } else {
-                    pending.push(i)
-                }
-            }
-            if pending.is_empty() {
-                continue;
-            }
-            self.blobs.put(&r.identity.simulator)?;
-            self.blobs.put(&r.identity.settings)?;
-            let cases = pending
-                .iter()
-                .map(|&i| r.cases[i].clone())
-                .collect::<Vec<_>>();
-            port.case = cases[0].case.clone();
-            let replies = port
-                .session
-                .simulate(&cases)
-                .map_err(|err| port.infra(err))?;
-            if replies.len() != pending.len() {
-                return Err(Error::Infra(format!("{}: result count", port.case)));
-            }
-            for (i, value) in pending.into_iter().zip(replies) {
-                let fact = Fact::Result {
-                    result_key: e.results[i],
-                    case_hash: r.rows[i],
-                    simulator_id: r.search.sim,
-                    settings_hash: r.search.settings,
-                };
-                self.save(fact, &canonical(&value)?, &[e.run])?;
-                results[i] = value;
-            }
-        }
-        port.summary(&r.cases, &results)
-    }
     fn replay_baseline<'a>(&self, r: &'a Run) -> Result<Baseline<'a>> {
         let e = self.evaluation(r, &self.grown(r, r.seed.genome.hash())?)?;
         let row = self.read(Key(Kind::Score, e.score.0))?;
@@ -206,39 +271,14 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         port.end()?;
         Ok(base)
     }
-    fn test(&mut self, r: &Run, g: &Genome, row: &Row, baseline: bool) -> Result<Row> {
-        let e = self.evaluation(r, row)?;
-        if let Some(saved) = self.cached(Key(Kind::Score, e.score.0))? {
-            return Ok(saved);
-        }
-        let case = r.cases[0].case.clone();
-        let tuned = decode(&self.blobs.get(e.output)?)?;
-        let session = self
-            .simulator
-            .start(&tuned, &case, &r.identity)
-            .map_err(|err| Error::Infra(format!("{case}: {err}")))?;
-        let mut port = Recorder {
-            session,
-            calls: vec![],
-            case,
-        };
-        let judged = if baseline {
-            Baseline::new(r.plan, &r.document, g, &mut port, |p| {
-                self.simulate(r, &e, p)
-            })
-            .map(|b| vector(b.survivor()))
-        } else {
-            self.replay_baseline(r)?
-                .judge(g, &mut port, |p| self.simulate(r, &e, p))
-                .map(|s| vector(&s))
-        };
-        let finished = port.session.finish();
-        let (gates, vector) = match judged {
-            Ok(v) => ("pass".into(), v?),
-            Err(JudgeError::Gate(reason)) => (reason, "[]".into()),
-            Err(e) => return Err(judge_error(e)),
-        };
-        finished.map_err(|err| Error::Infra(format!("{}: {err}", port.case)))?;
+    fn save_score(
+        &mut self,
+        r: &Run,
+        e: &Evaluation,
+        gates: String,
+        vector: String,
+        calls: Vec<Value>,
+    ) -> Result<Outcome> {
         let run_set_hash = self.blobs.put(&e.set)?;
         let key = self.save(
             Fact::Score {
@@ -249,10 +289,11 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
                 gates,
                 vector,
             },
-            &canonical(&Value::Array(port.calls))?,
+            &canonical(&Value::Array(calls))?,
             &[],
         )?;
-        self.read(key)
+        let row = self.read(key)?;
+        Ok((row.blob, gate(&row)?))
     }
     fn replay(&self, r: &Run, children: &[Child]) -> Result<Vec<Option<Survivor>>> {
         let base = self.replay_baseline(r)?;
@@ -278,7 +319,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
             })
             .collect()
     }
-    fn genome(&self, season: Sha256, id: Sha256) -> Result<Genome> {
+    pub(super) fn genome(&self, season: Sha256, id: Sha256) -> Result<Genome> {
         let row = self.read(Key(Kind::Candidate, id))?;
         let Fact::Candidate {
             genome_hash,
@@ -307,51 +348,28 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         }
         Ok(genome)
     }
-    fn perform(&mut self, r: &Run, season: Sha256, work: Work) -> Result<(Sha256, Option<String>)> {
-        let baseline = matches!(work, Work::Baseline(_));
-        let g = match work {
-            Work::Baseline(h) if h == r.seed.genome.hash().0 => r.seed.genome.clone(),
-            Work::Baseline(_) => return Err(store::Error::Corrupt.into()),
-            Work::Grow(id) | Work::Test(id) => self.genome(season, id)?,
-        };
-        let row = if matches!(work, Work::Test(_)) {
-            self.grown(r, g.hash())?
-        } else {
-            self.grow(r, &g)?
-        };
-        if matches!(row.fact,Fact::Run{ref result_kind,..} if result_kind=="gate") {
-            let reason = decode(&self.blobs.get(row.blob)?)?;
-            return Ok((
-                row.blob,
-                Some(reason.as_str().ok_or(store::Error::Corrupt)?.into()),
-            ));
-        }
-        if matches!(work, Work::Grow(_)) {
-            return Ok((row.blob, None));
-        }
-        let score = self.test(r, &g, &row, baseline)?;
-        Ok((score.blob, gate(&score)?))
-    }
 
-    pub fn execute(&mut self, r: &Run, season: Sha256, work: Work) -> Result<()> {
+    fn claim(&mut self, season: Sha256, work: Work, last: u64) -> Result<Option<Claim>> {
         let key = work.key(season)?;
-        let job = self.queue.enqueue(season, key)?;
-        if matches!(job.state, State::Done(_)) {
-            return Ok(());
+        let baseline = matches!(work, Work::Baseline(_));
+        let mut job = self.queue.enqueue(season, key)?;
+        if matches!(job.state, State::Done(_)) || (job.state == State::GateFailure && !baseline) {
+            return Ok(None);
         }
         if job.state == State::GateFailure {
-            if matches!(work, Work::Baseline(_)) {
-                return Err(Error::Baseline(
-                    self.perform(r, season, work)?
-                        .1
-                        .ok_or(store::Error::Corrupt)?,
-                ));
-            }
-            return Ok(());
+            return Err(Error::Baseline("baseline gate".into()));
         }
         if job.state == State::Failed {
-            self.queue
-                .apply(season, key, job.attempt, self.now, Action::Requeue)?;
+            job = self
+                .queue
+                .apply(season, key, job.attempt, self.now, Action::Requeue)?
+                .job;
+        }
+        if job.attempt < last {
+            job = self
+                .queue
+                .apply(season, key, job.attempt, self.now, Action::Resume(last))?
+                .job;
         }
         let attempt =
             match self
@@ -366,7 +384,19 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
                 }
                 Err(err) => return Err(err.into()),
             };
-        let result = self.perform(r, season, work);
+
+        Ok(Some(Claim {
+            key,
+            attempt,
+            baseline,
+        }))
+    }
+    fn finish(&mut self, season: Sha256, claim: Claim, result: Result<Outcome>) -> Result<()> {
+        let Claim {
+            key,
+            attempt,
+            baseline,
+        } = claim;
         let action = match &result {
             Ok((hash, None)) => Action::Finish(*hash),
             Ok((_, Some(_))) => Action::CandidateFault,
@@ -382,15 +412,237 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
                     .apply(season, key, attempt, self.now, Action::Requeue);
             })?;
         if let Some(d) = done.obligation {
-            self.meta.append(&d)?
+            match self.meta.append(&d) {
+                Err(store::Error::Conflict) if matches!(result, Err(Error::Infra(_))) => (),
+                logged => logged?,
+            }
         }
         let (_, failure) = result?;
         if let Some(reason) = failure
-            && matches!(work, Work::Baseline(_))
+            && baseline
         {
             return Err(Error::Baseline(reason));
         }
         Ok(())
+    }
+
+    fn growth_result(&self, row: &Row) -> Result<Outcome> {
+        let gate = matches!(&row.fact,Fact::Run{result_kind,..} if result_kind=="gate");
+        let reason = if gate {
+            Some(
+                decode(&self.blobs.get(row.blob)?)?
+                    .as_str()
+                    .ok_or(store::Error::Corrupt)?
+                    .into(),
+            )
+        } else {
+            None
+        };
+        Ok((row.blob, reason))
+    }
+    fn load<'a>(
+        &mut self,
+        r: &'a Run,
+        g: &Genome,
+        job: Work,
+        pool: &impl Pool<(&'p G, &'p S)>,
+        precheck: bool,
+    ) -> Result<(Task<'a>, Option<Evaluation>)> {
+        let baseline = matches!(job, Work::Baseline(_));
+        let row = match self.cached(Key(Kind::Run, self.run_key(r, g.hash()).0))? {
+            Some(row) => row,
+            None if baseline => {
+                let mut result = Err(Error::Worker);
+                pool.run(
+                    (self.grower, self.simulator),
+                    vec![g],
+                    |(grower, _), g, _: &mut dyn FnMut(())| grow(grower, r, g),
+                    |_, event| {
+                        if let Event::Finished(Some(value)) = event {
+                            result = value;
+                        }
+                    },
+                );
+                self.save_growth(r, g, result?)?
+            }
+            None if matches!(job, Work::Grow(_)) => return Ok((Task::Grow, None)),
+            None => return Err(store::Error::Missing.into()),
+        };
+        let output = self.growth_result(&row)?;
+        if matches!(job, Work::Grow(_)) || output.1.is_some() {
+            return Ok((Task::Cached(output), None));
+        }
+        let e = self.evaluation(r, &row)?;
+        if baseline && precheck {
+            self.precheck(r, e.output, pool)?;
+        }
+        if let Some(score) = self.cached(Key(Kind::Score, e.score.0))? {
+            return Ok((Task::Cached((score.blob, gate(&score)?)), None));
+        }
+        let mut cached = Vec::new();
+        for key in &e.results {
+            cached.push(match self.cached(Key(Kind::Result, key.0))? {
+                Some(row) => Some(decode(&self.blobs.get(row.blob)?)?),
+                None => None,
+            });
+        }
+        let tuned = decode(&self.blobs.get(e.output)?)?;
+        let base = if baseline {
+            None
+        } else {
+            Some(self.replay_baseline(r)?)
+        };
+        Ok((
+            Task::Test(Box::new(Test {
+                tuned,
+                base,
+                cached,
+            })),
+            Some(e),
+        ))
+    }
+    fn batch(&mut self, r: &Run, e: &Evaluation, batch: Batch) -> Result<()> {
+        let mut rows = Vec::with_capacity(batch.len());
+        for (i, value) in batch {
+            let fact = Fact::Result {
+                result_key: e.results[i],
+                case_hash: r.rows[i],
+                simulator_id: r.search.sim,
+                settings_hash: r.search.settings,
+            };
+            rows.push((fact, canonical(&value)?));
+        }
+        self.meta.save_batch(
+            self.blobs,
+            &rows,
+            &[&r.identity.simulator, &r.identity.settings],
+            &[e.run],
+            self.now,
+        )?;
+        Ok(())
+    }
+    fn dispatch(
+        &mut self,
+        r: &Run,
+        season: Sha256,
+        jobs: Vec<Work>,
+        pool: &impl Pool<(&'p G, &'p S)>,
+        precheck: bool,
+    ) -> Result<()> {
+        if jobs.is_empty() {
+            return Ok(());
+        }
+        let mut last = BTreeMap::new();
+        for d in self.meta.decisions(season)? {
+            let n = last.entry(d.job).or_insert(0);
+            *n = (*n).max(d.attempt);
+        }
+        pool.scope(
+            (self.grower, self.simulator),
+            jobs.len(),
+            |ctx, (g, task), emit| work(ctx, r, &g, task, emit),
+            |wave| {
+                let mut pending = jobs.into_iter().peekable();
+                while pending.peek().is_some() {
+                    let mut seen = BTreeSet::new();
+                    let mut active = vec![];
+                    let mut tasks = vec![];
+                    let mut errors = BTreeMap::new();
+                    while tasks.len() < pool.width() {
+                        let Some(&job) = pending.peek() else { break };
+                        let genome = match job {
+                            Work::Baseline(h) if h == r.seed.genome.hash().0 => {
+                                Ok(r.seed.genome.clone())
+                            }
+                            Work::Baseline(_) => Err(store::Error::Corrupt.into()),
+                            Work::Grow(id) | Work::Test(id) => self.genome(season, id),
+                        };
+                        // A duplicate waits for the preceding wave's durable result.
+                        if let Ok(g) = &genome
+                            && !seen.insert(g.hash().0)
+                        {
+                            break;
+                        }
+                        pending.next();
+                        let loaded = (|| {
+                            let g = genome?;
+                            let Some(claim) = self.claim(
+                                season,
+                                job,
+                                *last.get(&job.key(season)?).unwrap_or(&0),
+                            )?
+                            else {
+                                return Ok(());
+                            };
+                            match self.load(r, &g, job, pool, precheck) {
+                                Ok((task, e)) => {
+                                    active.push((Some(claim), g.clone(), e));
+                                    tasks.push((g, task));
+                                    Ok(())
+                                }
+                                Err(err) => self.finish(season, claim, Err(err)),
+                            }
+                        })();
+                        if let Err(err) = loaded {
+                            errors.insert(tasks.len(), err);
+                            break;
+                        }
+                    }
+                    // A failed load still leaves a prefix of earlier jobs to commit.
+                    wave.submit(tasks, &mut |i, event| {
+                        let (claim, g, e) = &mut active[i];
+                        match event {
+                            Event::Batch(batch) => {
+                                if !errors.contains_key(&i)
+                                    && let Err(err) = self.batch(r, e.as_ref().unwrap(), batch)
+                                {
+                                    errors.insert(i, err);
+                                }
+                            }
+                            Event::Finished(reply) => {
+                                let result = match errors.remove(&i) {
+                                    Some(err) => Err(err),
+                                    None => {
+                                        reply.unwrap_or(Err(Error::Worker)).and_then(
+                                            |out| match out {
+                                                Reply::Cached(result) => Ok(result),
+                                                Reply::Grown(growth) => {
+                                                    let row = self.save_growth(r, g, growth)?;
+                                                    self.growth_result(&row)
+                                                }
+                                                Reply::Judged {
+                                                    gates,
+                                                    vector,
+                                                    calls,
+                                                } => self.save_score(
+                                                    r,
+                                                    e.as_ref().unwrap(),
+                                                    gates,
+                                                    vector,
+                                                    calls,
+                                                ),
+                                            },
+                                        )
+                                    }
+                                };
+                                if let Err(err) = self.finish(season, claim.take().unwrap(), result)
+                                {
+                                    errors.insert(i, err);
+                                }
+                            }
+                        }
+                    });
+                    if let Some((_, err)) = errors.pop_first() {
+                        return Err(err);
+                    }
+                }
+                Ok(())
+            },
+        )
+    }
+
+    pub fn execute(&mut self, r: &Run, season: Sha256, work: Work) -> Result<()> {
+        self.dispatch(r, season, vec![work], &Serial, false)
     }
     pub fn step(&mut self, r: &Run, n: u32) -> Result<Stage> {
         self.step_ordered(r, n, |_| {})
@@ -401,11 +653,49 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         n: u32,
         order: impl FnOnce(&mut [Work]),
     ) -> Result<Stage> {
+        self.drive_step(r, n, &Serial, false, order)
+    }
+    pub fn step_with(
+        &mut self,
+        r: &Run,
+        n: u32,
+        pool: &impl Pool<(&'p G, &'p S)>,
+    ) -> Result<Stage> {
+        self.drive_step(r, n, pool, true, |_| {})
+    }
+    fn drive_step(
+        &mut self,
+        r: &Run,
+        n: u32,
+        pool: &impl Pool<(&'p G, &'p S)>,
+        checked: bool,
+        order: impl FnOnce(&mut [Work]),
+    ) -> Result<Stage> {
+        match self.try_step(r, n, pool, checked, order) {
+            Err(Error::Store(store::Error::InvalidTransition)) if self.meta.abandoned(r.id)? => {
+                Err(Error::Abandoned(r.id))
+            }
+            result => result,
+        }
+    }
+
+    fn try_step(
+        &mut self,
+        r: &Run,
+        n: u32,
+        pool: &impl Pool<(&'p G, &'p S)>,
+        checked: bool,
+        order: impl FnOnce(&mut [Work]),
+    ) -> Result<Stage> {
         if self.finished(r)? {
             return Ok(Stage::Closed);
         }
         let season = season_id(r.id, n);
         let stage = self.meta.stage(season)?;
+        if stage == Stage::Abandoned {
+            return Err(Error::Abandoned(r.id));
+        }
+        self.refuse_divergence(r.id, season, n)?;
         let slots = if matches!(stage, Stage::Born | Stage::Grown) {
             r.slots(season)?
         } else {
@@ -415,8 +705,9 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
             return Ok(Stage::Closed);
         };
         order(&mut jobs);
-        for job in jobs {
-            self.execute(r, season, job)?
+        self.dispatch(r, season, jobs, pool, checked && n == 0)?;
+        if checked && stage == Stage::Tested {
+            self.recheck(r, n, pool)?;
         }
         match next {
             Stage::Born | Stage::Scored | Stage::Observed => {
@@ -449,7 +740,10 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         if self.meta.advance(season, stage, next)? {
             Ok(next)
         } else {
-            Ok(self.meta.stage(season)?)
+            match self.meta.stage(season)? {
+                Stage::Abandoned => Err(Error::Abandoned(r.id)),
+                current => Ok(current),
+            }
         }
     }
     pub fn run(&mut self, r: &Run) -> Result<()> {

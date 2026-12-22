@@ -55,6 +55,7 @@ fn every_payload_hash_is_accounted_for() {
             cand_id: next(),
         },
         Fact::Season {
+            run_id: Sha256([0; 32]),
             season_id: next(),
             season_no: 1,
             seed: "1".into(),

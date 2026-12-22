@@ -4,7 +4,10 @@ use sporo_core::{
     hash::{JobKey, ResultKey, Sha256},
     store::*,
 };
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 mod facts;
 pub mod inputs;
 pub mod promotion;
@@ -99,14 +102,27 @@ impl Sqlite {
 fn kind(i: usize) -> Result<Kind> {
     Kind::ALL.get(i).copied().ok_or(Error::Corrupt)
 }
-fn retained(c: &Connection, now: i64) -> Result<std::collections::BTreeSet<Sha256>> {
-    let mut query = c.prepare("SELECT f.digest FROM season_progress p JOIN facts f ON f.id=p.fact WHERE f.collected=0 AND p.stage<>?").map_err(db)?;
+fn retained(c: &Connection, now: i64) -> Result<BTreeSet<Sha256>> {
+    let mut query = c.prepare("SELECT f.digest FROM season_progress p JOIN facts f ON f.id=p.fact WHERE f.collected=0 AND p.stage<?").map_err(db)?;
     let open = query
         .query_map([Stage::Closed as u8], |row| row.get::<_, String>(0))
         .map_err(db)?
         .map(|digest| reference(&digest.map_err(db)?))
         .collect::<Result<_>>()?;
-    Ok(reachable(&snapshot(c)?, now, &open))
+    let mut keep = reachable(&snapshot(c)?, now, &open);
+    let mut records = c
+        .prepare(
+            "SELECT f.blob_hash,d.result FROM decisions d JOIN seasons s ON d.season=s.season_id
+        JOIN facts f ON f.id=s.fact WHERE d.kind='simulator diverged' AND f.collected=0",
+        )
+        .map_err(db)?;
+    let mut rows = records.query([]).map_err(db)?;
+    while let Some(row) = rows.next().map_err(db)? {
+        if keep.contains(&reference(&row.get::<_, String>(0).map_err(db)?)?) {
+            keep.insert(reference(&row.get::<_, String>(1).map_err(db)?)?);
+        }
+    }
+    Ok(keep)
 }
 
 fn snapshot(c: &Connection) -> Result<BTreeMap<Key, Row>> {
@@ -169,11 +185,9 @@ fn record_sources(c: &Connection, id: i64, fact: &Fact, links: &[Key]) -> Result
                     return Err(Error::Corrupt);
                 }
                 let output: String = c
-                    .query_row(
-                        "SELECT output_hash FROM runs WHERE run_key=?",
-                        [run.to_string()],
-                        |r| r.get(0),
-                    )
+                    .prepare_cached("SELECT blob_hash FROM facts WHERE kind=? AND digest=?")
+                    .map_err(db)?
+                    .query_row(params![Kind::Run as u8, run.to_string()], |r| r.get(0))
                     .optional()
                     .map_err(db)?
                     .ok_or(Error::Missing)?;
@@ -186,11 +200,12 @@ fn record_sources(c: &Connection, id: i64, fact: &Fact, links: &[Key]) -> Result
                 if expected != *result_key {
                     return Err(Error::Corrupt);
                 }
-                c.execute(
+                c.prepare_cached(
                     "INSERT INTO result_runs SELECT ?1,?2 WHERE NOT EXISTS
                      (SELECT 1 FROM result_runs WHERE fact=?1 AND run_key=?2)",
-                    params![id, run.to_string()],
                 )
+                .map_err(db)?
+                .execute(params![id, run.to_string()])
                 .map_err(db)?;
             }
         }
@@ -225,11 +240,36 @@ fn check_publication(c: &Connection, b: &dyn BlobStore, key: Key, now: i64) -> R
 }
 
 enum PrimaryBlob {
+    Batch(Sha256),
     Existing(Sha256),
     Written(Sha256),
 }
 
 impl Sqlite {
+    fn existing(
+        tx: &Connection,
+        Key(k, h): Key,
+        blob: Sha256,
+        payload: &[u8],
+    ) -> Result<Option<(i64, bool)>> {
+        let old: Option<(i64, String, bool, Vec<u8>)> = tx
+            .prepare_cached(
+                "SELECT id,blob_hash,collected,payload FROM facts WHERE kind=? AND digest=?",
+            )
+            .map_err(db)?
+            .query_row(params![k as u8, h.to_string()], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .optional()
+            .map_err(db)?;
+        if let Some((_, original, _, saved)) = &old
+            && (*original != blob.to_string() || *saved != payload)
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(old.map(|(id, _, collected, _)| (id, collected)))
+    }
+
     fn insert_in(
         tx: &Connection,
         b: &dyn BlobStore,
@@ -240,21 +280,10 @@ impl Sqlite {
         now: i64,
     ) -> Result<()> {
         let Key(k, h) = fact.key();
-        let (PrimaryBlob::Existing(blob) | PrimaryBlob::Written(blob)) = primary;
-        let old: Option<(i64, String, bool, Vec<u8>)> = tx
-            .query_row(
-                "SELECT id,blob_hash,collected,payload FROM facts WHERE kind=? AND digest=?",
-                params![k as u8, h.to_string()],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .optional()
-            .map_err(db)?;
+        let (PrimaryBlob::Existing(blob) | PrimaryBlob::Written(blob) | PrimaryBlob::Batch(blob)) =
+            primary;
         let payload = serde_json::to_vec(fact).map_err(|_| Error::Corrupt)?;
-        if let Some((_, original, _, saved)) = &old
-            && (*original != blob.to_string() || *saved != payload)
-        {
-            return Err(Error::Conflict);
-        }
+        let old = Self::existing(tx, fact.key(), blob, &payload)?;
         if matches!(k, Kind::Input | Kind::Pain | Kind::Call) != expiry.is_some() {
             return Err(Error::Corrupt);
         }
@@ -278,20 +307,28 @@ impl Sqlite {
         blobs.dedup();
         for &hash in &blobs {
             // Import verified the digest returned by put. Never reopen promotion bytes (INV-2).
-            if hash != blob || matches!(primary, PrimaryBlob::Existing(_)) {
-                b.get(hash)?;
+            match primary {
+                PrimaryBlob::Batch(_) => continue, // Verified together under this writer lock.
+                PrimaryBlob::Written(_) if hash == blob => continue,
+                _ => {
+                    b.get(hash)?;
+                }
             }
         }
-        let restoring = old.as_ref().is_some_and(|row| row.2);
-        let id = if let Some((id, _, collected, _)) = old {
+        if let Fact::Season { run_id, .. } = fact
+            && abandoned(tx, *run_id)?
+        {
+            return Err(Error::InvalidTransition);
+        }
+        let restoring = old.is_some_and(|(_, collected)| collected);
+        let id = if let Some((id, collected)) = old {
             if collected {
                 tx.execute("UPDATE facts SET collected=0 WHERE id=?", [id])
                     .map_err(db)?;
             }
             id
         } else {
-            tx.execute(
-                "INSERT INTO facts(kind,digest,blob_hash,status,expires_at,payload) VALUES(?,?,?,0,?,?)",
+            tx.prepare_cached("INSERT INTO facts(kind,digest,blob_hash,status,expires_at,payload) VALUES(?,?,?,0,?,?)").map_err(db)?.execute(
                 params![k as u8, h.to_string(), blob.to_string(), expiry, payload],
             ).map_err(db)?;
             let id = tx.last_insert_rowid();
@@ -301,11 +338,10 @@ impl Sqlite {
                     .map_err(db)?;
             }
             for hash in blobs {
-                tx.execute(
-                    "INSERT INTO blob_references VALUES(?,?)",
-                    params![id, hash.to_string()],
-                )
-                .map_err(db)?;
+                tx.prepare_cached("INSERT INTO blob_references VALUES(?,?)")
+                    .map_err(db)?
+                    .execute(params![id, hash.to_string()])
+                    .map_err(db)?;
             }
             if !matches!(k, Kind::Result | Kind::Units) {
                 dependencies.extend(links);
@@ -323,16 +359,59 @@ impl Sqlite {
         };
         record_sources(tx, id, fact, links)?;
         // An interrupted unlink can leave a timer from a different fact sharing these bytes.
-        tx.execute("DELETE FROM orphans WHERE blob_hash IN (SELECT hash FROM blob_references WHERE fact=?)",
+        tx.prepare_cached("DELETE FROM orphans WHERE blob_hash IN (SELECT hash FROM blob_references WHERE fact=?)").map_err(db)?.execute(
             [id]).map_err(db)?;
-        // Only restored roots and calls of live fossils can be protected on insert.
-        if restoring || k == Kind::Call {
+        // Restoring a result cannot publish a root or a live fossil's call.
+        // Avoid a full retention scan for every such row.
+        if (restoring && k != Kind::Result) || k == Kind::Call {
             check_publication(tx, b, fact.key(), now)?;
         }
         Ok(())
     }
 }
 impl MetaStore for Sqlite {
+    fn save_batch(
+        &mut self,
+        b: &mut dyn BlobStore,
+        rows: &[(Fact, Vec<u8>)],
+        shared: &[&[u8]],
+        links: &[Key],
+        now: i64,
+    ) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        if rows.iter().any(|(fact, _)| fact.is_import()) {
+            return Err(Error::Corrupt);
+        }
+        let mut data = Vec::with_capacity(rows.len() + shared.len());
+        data.extend(rows.iter().map(|(_, bytes)| bytes.as_slice()));
+        data.extend_from_slice(shared);
+        let hashes = b.put_batch(&data)?;
+        if hashes.len() != data.len() {
+            return Err(Error::Corrupt);
+        }
+        let mut needed = hashes.clone();
+        needed.extend(rows.iter().flat_map(|(fact, _)| references(fact).0));
+        needed.sort_unstable();
+        needed.dedup();
+        let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        // Collection can sweep even a just-reused blob between put_batch and this lock.
+        if let Err(error) = b.verify(&needed) {
+            // A changed reference can itself be missing. As for a single insert,
+            // report a conflicting immutable row before a missing blob.
+            for ((fact, _), &hash) in rows.iter().zip(&hashes) {
+                let payload = serde_json::to_vec(fact).map_err(|_| Error::Corrupt)?;
+                Self::existing(&tx, fact.key(), hash, &payload)?;
+            }
+            return Err(error);
+        }
+        for ((fact, _), hash) in rows.iter().zip(hashes) {
+            Self::insert_in(&tx, b, fact, PrimaryBlob::Batch(hash), links, None, now)?;
+        }
+        tx.commit().map_err(db)
+    }
+
     fn layout(&self) -> Result<Layout> {
         version(&self.0)
     }
@@ -398,6 +477,19 @@ impl MetaStore for Sqlite {
         now: i64,
     ) -> Result<()> {
         let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        if next == Status::Current
+            && tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM elites e JOIN seasons s ON s.season_id=e.season
+             JOIN seasons t ON t.run_id=s.run_id JOIN season_progress p ON p.fact=t.fact
+             WHERE e.elite_id=? AND p.stage=?)",
+                    params![key.1.to_string(), Stage::Abandoned as u8],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(db)?
+        {
+            return Err(Error::InvalidTransition);
+        }
         if tx
             .execute(
                 "UPDATE facts SET status=? WHERE kind=? AND digest=? AND status=? AND collected=0",
@@ -496,24 +588,93 @@ impl MetaStore for Sqlite {
         Ok(())
     }
 }
-impl DecisionLog for Sqlite {
-    fn append(&mut self, d: &Decision) -> Result<()> {
-        self.0
-            .execute(
-                "INSERT INTO decisions SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS
-                 (SELECT 1 FROM decisions WHERE id=?1)",
-                params![
-                    d.id.to_string(),
-                    d.season.to_string(),
-                    d.job.0.to_string(),
-                    d.attempt,
-                    d.seq,
-                    d.kind,
-                    d.result.to_string()
-                ],
+fn insert_decision(c: &Connection, d: &Decision) -> Result<()> {
+    let fields = params![
+        d.id.to_string(),
+        d.season.to_string(),
+        d.job.0.to_string(),
+        d.attempt,
+        d.seq,
+        d.kind,
+        d.result.to_string()
+    ];
+    let inserted = c.execute(
+        "INSERT INTO decisions SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS (SELECT 1 FROM decisions WHERE id=?1)",
+        fields,
+    ).map_err(db)?;
+    if inserted == 0 {
+        let same: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM decisions WHERE id=?1 AND season=?2 AND job_key=?3
+             AND attempt=?4 AND seq=?5 AND kind=?6 AND result=?7)",
+                fields,
+                |r| r.get(0),
             )
             .map_err(db)?;
-        Ok(())
+        if !same {
+            return Err(Error::Conflict);
+        }
+    }
+    Ok(())
+}
+
+impl Sqlite {
+    /// D-75. Use the same writer lock as planning, advancing and publishing.
+    pub fn abandon(&mut self, run: Sha256) -> Result<()> {
+        let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        let seasons = tx
+            .prepare(
+                "SELECT s.season_id,p.stage FROM seasons s JOIN season_progress p USING(fact)
+            WHERE s.run_id=? ORDER BY s.season_no",
+            )
+            .map_err(db)?
+            .query_map([run.to_string()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, u8>(1)?))
+            })
+            .map_err(db)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db)?;
+        if seasons.is_empty() {
+            return Err(Error::Missing);
+        }
+        if seasons
+            .iter()
+            .any(|(_, stage)| *stage == Stage::Abandoned as u8)
+        {
+            return Ok(());
+        }
+        let (first, _) = seasons
+            .iter()
+            .find(|(_, s)| *s < Stage::Closed as u8)
+            .ok_or(Error::InvalidTransition)?;
+        let season = reference(first)?;
+        let key =
+            sporo_core::season::job_key("abandon", season, run).map_err(|_| Error::Corrupt)?;
+        insert_decision(&tx, &Decision::new(season, key, 1, "run abandoned", run)?)?;
+        tx.execute(
+            "UPDATE season_progress SET stage=? WHERE stage<? AND fact IN
+            (SELECT fact FROM seasons WHERE run_id=?)",
+            params![Stage::Abandoned as u8, Stage::Closed as u8, run.to_string()],
+        )
+        .map_err(db)?;
+        tx.execute(
+            "UPDATE facts SET status=? WHERE status=? AND id IN
+            (SELECT e.fact FROM elites e JOIN seasons s ON s.season_id=e.season WHERE s.run_id=?)",
+            params![
+                Status::Retired as u8,
+                Status::Current as u8,
+                run.to_string()
+            ],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)
+    }
+}
+impl DecisionLog for Sqlite {
+    fn append(&mut self, d: &Decision) -> Result<()> {
+        let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        insert_decision(&tx, d)?;
+        tx.commit().map_err(db)
     }
     fn decisions(&self, season: Sha256) -> Result<Vec<Decision>> {
         let mut stmt = self
@@ -542,19 +703,31 @@ impl DecisionLog for Sqlite {
 }
 
 use sporo_core::season::{Progress, Stage};
+fn abandoned(c: &Connection, run: Sha256) -> Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seasons JOIN season_progress USING(fact) WHERE run_id=? AND stage=?)",
+        params![run.to_string(),Stage::Abandoned as u8], |r| r.get(0),
+    ).map_err(db)
+}
 impl Progress for Sqlite {
+    fn abandoned(&self, run: Sha256) -> Result<bool> {
+        abandoned(&self.0, run)
+    }
     fn stage(&self, season: Sha256) -> Result<Stage> {
         let n: usize = self
             .0
             .query_row(
                 "SELECT stage FROM season_progress p JOIN facts f ON p.fact=f.id
- WHERE f.kind=? AND f.digest=? AND f.collected=0",
+ WHERE f.kind=? AND f.digest=? AND (f.collected=0 OR p.stage=8)",
                 params![Kind::Season as u8, season.to_string()],
                 |r| r.get(0),
             )
             .optional()
             .map_err(db)?
             .ok_or(Error::Missing)?;
+        if n == Stage::Abandoned as usize {
+            return Ok(Stage::Abandoned);
+        }
         Stage::ALL.get(n).copied().ok_or(Error::Corrupt)
     }
     fn advance(&mut self, season: Sha256, expected: Stage, next: Stage) -> Result<bool> {
@@ -564,7 +737,9 @@ impl Progress for Sqlite {
         let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
         let changed = tx
             .execute(
-                "UPDATE season_progress SET stage=? WHERE stage=? AND fact=
+                "UPDATE season_progress SET stage=? WHERE stage=?
+ AND NOT EXISTS (SELECT 1 FROM decisions d JOIN seasons s ON d.season=s.season_id
+   WHERE s.fact=season_progress.fact AND d.kind='simulator diverged') AND fact=
  (SELECT id FROM facts WHERE kind=? AND digest=? AND collected=0)",
                 params![
                     next as u8,
@@ -581,6 +756,12 @@ impl Progress for Sqlite {
 
 #[cfg(feature = "test-support")]
 impl Sqlite {
+    pub fn test_commits(&self, counter: std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        self.0.commit_hook(Some(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            false
+        }));
+    }
     pub fn test_result_runs(&self) -> Result<Vec<(String, String)>> {
         self.0.prepare("SELECT f.digest,r.run_key FROM result_runs r JOIN facts f ON f.id=r.fact ORDER BY f.digest,r.run_key")
             .map_err(db)?.query_map([],|row|Ok((row.get(0)?,row.get(1)?))).map_err(db)?

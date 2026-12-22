@@ -28,9 +28,10 @@ CREATE TABLE fossils(fact INTEGER PRIMARY KEY REFERENCES facts(id), fossil_id TE
     bundle_hash TEXT NOT NULL, engine_signature TEXT NOT NULL);
 CREATE TABLE elites(fact INTEGER PRIMARY KEY REFERENCES facts(id), elite_id TEXT NOT NULL, niche TEXT NOT NULL,
     season TEXT NOT NULL, rank INTEGER NOT NULL, cand_id TEXT NOT NULL);
-CREATE TABLE seasons(fact INTEGER PRIMARY KEY REFERENCES facts(id), season_id TEXT NOT NULL, season_no INTEGER NOT
+CREATE TABLE seasons(fact INTEGER PRIMARY KEY REFERENCES facts(id), run_id TEXT NOT NULL, season_id TEXT NOT NULL, season_no INTEGER NOT
     NULL, seed TEXT NOT NULL, plan_hash TEXT NOT NULL, inputset_hash TEXT NOT NULL, senses_hash TEXT NOT NULL,
     organ_state_hash TEXT NOT NULL);
+CREATE INDEX by_run ON seasons(run_id,season_no);
 CREATE TABLE candidates(fact INTEGER PRIMARY KEY REFERENCES facts(id), cand_id TEXT NOT NULL, genome_hash TEXT NOT
     NULL, body_hash TEXT NOT NULL, season TEXT NOT NULL, niche TEXT NOT NULL, parent_ids TEXT NOT NULL);
 CREATE TABLE ai_calls(fact INTEGER PRIMARY KEY REFERENCES facts(id), call_id TEXT NOT NULL, prompt_hash TEXT NOT
@@ -61,5 +62,5 @@ CREATE TABLE season_progress(fact INTEGER PRIMARY KEY REFERENCES seasons(fact), 
 CREATE TABLE season_states(fact INTEGER PRIMARY KEY REFERENCES facts(id), season_id TEXT UNIQUE NOT NULL,
  state_hash TEXT NOT NULL);
 CREATE TRIGGER forward_only BEFORE UPDATE ON season_progress
- WHEN NEW.fact != OLD.fact OR NEW.stage != OLD.stage + 1 OR NEW.stage > 7
+ WHEN NEW.fact != OLD.fact OR OLD.stage >= 7 OR (NEW.stage != OLD.stage + 1 AND NEW.stage != 8)
  BEGIN SELECT RAISE(ABORT,'invalid season transition'); END;

@@ -19,6 +19,7 @@ use sporo_organs::{
 };
 use std::collections::BTreeMap;
 
+mod checks;
 mod jobs;
 mod measures;
 pub use jobs::{Work, plan};
@@ -31,6 +32,14 @@ pub enum Error {
     Baseline(String),
     Infra(String),
     Recording,
+    Worker,
+    Diverged {
+        run: Sha256,
+        season: u32,
+        case: String,
+    },
+    Precheck(String),
+    Abandoned(Sha256),
 }
 pub type Result<T> = std::result::Result<T, Error>;
 impl From<store::Error> for Error {
@@ -200,8 +209,23 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
             score_plan: ScorePlanHash(Sha256::digest(&score_bytes)),
             baseline: Sha256::digest(&baseline_bytes),
         };
+        if self.meta.abandoned(id)? {
+            return Err(Error::Abandoned(id));
+        }
         if self.finished(&run)? {
             return Ok(run);
+        }
+        for number in 0..plan.seasons() {
+            let n = number as u32;
+            let season = season_id(id, n);
+            match self.meta.stage(season) {
+                Ok(Stage::Abandoned) => return Err(Error::Abandoned(id)),
+                Ok(Stage::Closed) => continue,
+                Ok(_) => self.refuse_divergence(id, season, n)?,
+                Err(store::Error::Missing) => (),
+                Err(err) => return Err(err.into()),
+            }
+            break;
         }
         let empty = Niches::new(&run.seed.genome, &run.seed.bounds, plan.niches().1)?;
         self.blobs.put(&input_bytes)?;
@@ -231,6 +255,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
     fn finished(&self, r: &Run) -> Result<bool> {
         let last = season_id(r.id, (r.plan.seasons() - 1) as u32);
         match self.meta.stage(last) {
+            Ok(Stage::Abandoned) => Err(Error::Abandoned(r.id)),
             Ok(stage) => Ok(stage == Stage::Closed),
             Err(store::Error::Missing) => Ok(false),
             Err(e) => Err(e.into()),
@@ -252,6 +277,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         });
         self.save(
             Fact::Season {
+                run_id: r.id,
                 season_id: id,
                 season_no: n.into(),
                 seed: season_seed(r.plan.project_seed(), n).0.to_string(),
@@ -265,6 +291,18 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         )?;
         Ok(())
     }
+    pub fn best(&self, r: &Run) -> Result<(Sha256, f64)> {
+        let id = season_id(r.id, (r.plan.seasons() - 1) as u32);
+        let Fact::After { state, .. } = self.read(Key(Kind::After, id))?.fact else {
+            return Err(store::Error::Corrupt.into());
+        };
+        let archives = self.archives(r, state)?;
+        let elite = archives
+            .proposal()
+            .ok_or_else(|| Error::Invalid("no surviving elite".into()))?;
+        Ok((r.candidate(elite.birth())?, elite.overall()))
+    }
+
     fn archives(&self, r: &Run, state: StateHash) -> Result<Niches> {
         Ok(Niches::read(
             &self.blobs.get(state.0)?,

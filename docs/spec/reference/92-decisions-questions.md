@@ -772,13 +772,50 @@ introduce a map from organ names to state hashes.
     case and stop at the current step. Resume without scoring or dropping the affected child on error.
     Invalid growth input is an engine fault. Release claims on driver errors. A new drive requeues a
     Failed job with its attempt number intact, so the next claim produces a distinct decision id.
-13. A season row with progress other than `closed` keeps all search facts across all runs and their
+13. A season row with progress other than `closed` or `abandoned` keeps all search facts across all runs and their
     referenced blobs reachable (R-STO-04). This includes seasons, their resulting states, candidates,
     genomes, plans, runs, results, units, scores, elites and builds. Pins keep their usual meaning.
-    Ordinary roots apply after the last season closes. Releasing abandoned runs is deferred.
+    Ordinary roots apply after the last open season closes or is abandoned (D-75).
 14. All fact inserts compare both primary blob hash and payload on duplicate keys (R-SCL-02).
     A conflict stops the drive without a gate or infrastructure decision. Engine version belongs to
     search identity and stays off shared plan rows. Genome rows contain only the hash and canonical genes.
+
+**D-75 — Workers, recheck and released runs.**
+
+Items 3 through 5 were decided by the owner on 2026-12-22.
+
+1. The driver claims jobs, loads their inputs and cached facts, saves each smoke or remaining batch as
+   it arrives and finishes the claims. For each nonempty batch the driver makes all blobs durable
+   before committing the result rows in one transaction (R-STO-03).
+   Workers grow, simulate and judge through ports. They have no
+   store, blob, queue or log handles. Ring 2 calls the core pool port. Ring 4 supplies scoped threads.
+   Within a step, equal genomes wait for the first job and reuse its work.
+2. `--workers N` takes a positive integer and defaults to available parallelism. Counts and delivery
+   order enter no hash, row or result. On failure stop dispatch, drain and save running work and return
+   the earliest failure in job order. A panic is an error and releases the claim.
+3. Between testing and scoring, enumerate distinct (output, case) result keys in niche, child and case
+   order, taking the first occurrence, including cache hits. Shuffle without replacement using the
+   season's `recheck` stream (empty niche, child 0). Take 1% rounded up, at least 20, capped at the
+   population. Run one fresh process per sampled output on the pool. Compare canonical result bytes.
+4. The first difference in sample order permanently stops the run. Log `simulator diverged` on the
+   season under a `recheck` job for the result key. Retain its case and both results with the season.
+   Report the season and case again on restart before simulation. A timeout is infrastructure failure
+   (D-61). Changing the simulator changes SimId and the run.
+5. `sporo run abandon` takes a full 64-digit run id. In one transaction mark all open seasons
+   `abandoned` (possibly two at handoff), log `run abandoned` and retire the run's Current elites.
+   This terminal stage is reachable only by this command. Fence racing advances and new plans.
+   Refuse unknown and completed runs without writes. Repeating abandonment succeeds without writes.
+   Refuse any further search for that run. Ordinary roots apply when no open season remains.
+6. Apply plan checks including promotion unit counts only. Before starting season zero shuffle train
+   cases with `precheck`, take up to 20 and run the baseline twice in fresh processes. Name the case
+   and refuse a mismatch. Skip this check after the season starts.
+7. Each new queue starts attempts above the highest logged attempt for the job in that season.
+   Appending the identical decision again succeeds. A different decision under the same id conflicts.
+   A recheck then reads the log again and uses the next attempt. If logging a job's infrastructure
+   failure conflicts, report the original failure.
+8. The CLI reads the clock once per command and supplies `now` to the driver.
+9. Fast mode prints the run id, one line per season, then the best elite's candidate id and score.
+   Search writes only under `.sporo/`. Promotion and fossil proposals belong to subsequent slices.
 
 ## 2. Questions and how they were settled
 
