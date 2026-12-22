@@ -817,6 +817,15 @@ Items 3 through 5 were decided by the owner on 2026-12-22.
 9. Fast mode prints the run id, one line per season, then the best elite's candidate id and score.
    Search writes only under `.sporo/`. Promotion and fossil proposals belong to subsequent slices.
 
+**D-76 — The first full card run uses 25 seasons.** Approved 2026-12-22.
+
+`examples/cardgame_short.toml` is `examples/cardgame.toml` with `seasons = 25` and no other change. MVP1.18 runs it
+in place of the 100-season file, which stays as MVP 0 left it. The season count is part of the plan, so a
+100-season run is another run. It can reuse stored match results. Report the best score of each season to show whether the
+search was still improving when it stopped.
+
+→ AC-M1-11.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

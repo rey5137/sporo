@@ -37,7 +37,7 @@ engine/                        Cargo workspace and Cargo.lock
 sdk/python/                    sporo-sim
 habitats/locm/                 wrapper, cases, measures and baseline
 habitats/economy/              second simulator, cases, measures and baseline
-examples/                      cardgame.toml, economy.toml and language Level 1 equivalents
+examples/                      cardgame.toml, cardgame_short.toml, economy.toml and language Level 1 equivalents
 ```
 
 ## 3. Engine rules
@@ -110,7 +110,7 @@ version from stored data and decisions.
 | **AC-M1-08** | R-DET-06, R-DET-07, R-DET-08, R-IFC-04, R-SEC-02 | Hash sandbox settings into `run_key`. Refuse an extra import. Fuel, guest memory and trap errors fail a gate. Host memory failure is infrastructure failure. Retry an epoch stop at most three times and never score it. |
 | **AC-M1-09** | R-SEC-03, R-SCL-06, D-59 | Reuse in-memory compilations only for matching Wasmtime and CPU settings. Plant a compiled cache file on disk and prove the sandbox never reads or deserializes it. |
 | **AC-M1-10** | R-ARC-02, R-ARC-04, R-ORG-01, R-IFC-01, D-22, D-39 | `template test` passes for the number-tuning template under 50 lines with integer and choice genes. All children share one compile. Candidates cannot write the host trace. CI rebuilds with pinned tools and compares bytes and hash. Pin Wasmtime exactly. |
-| **AC-M1-11** | R-LANG-02, R-LANG-04, R-LANG-06, R-LANG-07, R-M1-01 | Compile and run unchanged `examples/cardgame.toml` with niches. Show the plan. A bad key gives a line and stable code. `explain` covers every code. Equal meanings hash alike. Changing manifest bytes changes the hash. |
+| **AC-M1-11** | R-LANG-02, R-LANG-04, R-LANG-06, R-LANG-07, R-M1-01 | Compile unchanged `examples/cardgame.toml` with niches and run `examples/cardgame_short.toml`, the same setup with 25 seasons (D-76). Show the plan. A bad key gives a line and stable code. `explain` covers every code. Equal meanings hash alike. Changing manifest bytes changes the hash. |
 | **AC-M1-12** | R-STO-01, R-STO-02, R-STO-03, R-SCL-01, R-SCL-02, R-CORE-10 | Pass store and queue conformance suites. Only status fields change. Inject crashes to prove blob before row. First write wins, duplicate jobs reuse results and stale attempts cannot finish. |
 | **AC-M1-13** | R-STO-04, R-STO-05, R-SEC-08 | Mark and sweep keeps reachable blobs and waits out the grace period before deleting unreachable ones. Replay refuses expired data and names the reason. |
 | **AC-M1-14** | R-SEA-06, R-CORE-17, R-LANG-08, R-M1-02, R-M1-04, INV-3 | Test registered checks and measure thresholds. Ranking a non-`Survivor` fails to compile. Normalize before weighting. Baseline `n = 1`, score 0. Zero baseline requires `scale`. Ties prefer fewer changed items, then smaller hash. |

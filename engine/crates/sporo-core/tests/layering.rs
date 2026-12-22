@@ -882,6 +882,18 @@ fn unchanged_examples() {
     }
 }
 
+/// AC-M1-11, D-76. The short card setup differs from the full one only in its season count.
+#[test]
+fn short_example() {
+    let examples = crate_dir().ancestors().nth(3).unwrap().join("examples");
+    let full = fs::read_to_string(examples.join("cardgame.toml")).unwrap();
+    assert_eq!(full.matches("seasons = 100").count(), 1);
+    assert_eq!(
+        fs::read_to_string(examples.join("cardgame_short.toml")).unwrap(),
+        full.replace("seasons = 100", "seasons = 25")
+    );
+}
+
 fn driver(target: &str) -> bool {
     matches!(
         target,
