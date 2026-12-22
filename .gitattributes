@@ -1,1 +1,5 @@
 * text=auto eol=lf
+# A fossil's id covers its exact bytes (D-80).
+fossils/*.toml -text
+engine/crates/sporo/tests/golden/*.toml -text
+*.sporo-bundle binary

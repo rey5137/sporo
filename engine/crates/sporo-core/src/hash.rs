@@ -34,6 +34,11 @@ macro_rules! identities {
     ($($id:ident),+ $(,)?) => {$(
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize, serde::Deserialize)]
         pub struct $id(pub Sha256);
+        impl From<Sha256> for $id {
+            fn from(hash: Sha256) -> Self {
+                Self(hash)
+            }
+        }
     )+};
 }
 
@@ -87,56 +92,59 @@ impl SandboxSettings {
         }
     }
 
+    /// The settings on the engine's own Wasmtime.
     pub fn hash(self) -> SettingsHash {
+        self.hash_on(Self::VERSION).expect("fixed sandbox tuple")
+    }
+
+    /// A fossil names the Wasmtime version that ran it (D-80).
+    pub fn hash_on(self, version: &str) -> Result<SettingsHash, TupleError> {
         use Field::{Name, U64};
-        SettingsHash(
-            hash_tuple(
-                "sporo/sandbox/v1",
-                &[
-                    Name(Self::RUNTIME),
-                    Name(Self::VERSION),
-                    U64(Self::COUNT_FUEL.into()),
-                    U64(Self::CANONICAL_NANS.into()),
-                    U64(Self::RELAXED_SIMD.into()),
-                    U64(Self::MEMORY_COW.into()),
-                    U64(Self::EPOCH_INTERRUPTION.into()),
-                    U64(self.fuel),
-                    U64(self.memory_pages.into()),
-                    U64(self.max_table_elements.into()),
-                ],
-            )
-            .expect("fixed sandbox tuple"),
+        hash_tuple(
+            "sporo/sandbox/v1",
+            &[
+                Name(Self::RUNTIME),
+                Name(version),
+                U64(Self::COUNT_FUEL.into()),
+                U64(Self::CANONICAL_NANS.into()),
+                U64(Self::RELAXED_SIMD.into()),
+                U64(Self::MEMORY_COW.into()),
+                U64(Self::EPOCH_INTERRUPTION.into()),
+                U64(self.fuel),
+                U64(self.memory_pages.into()),
+                U64(self.max_table_elements.into()),
+            ],
         )
+        .map(SettingsHash)
     }
 
     /// R-STO-02. Machine-specific compilation settings stay out of run identity.
     pub fn run_key(self, body: BodyHash, input: InputHash, senses: SensesHash) -> RunKey {
-        RunKey::derive(self.hash(), body, input, senses)
+        RunKey::derive(self.hash(), Self::VERSION, body, input, senses).expect("fixed run tuple")
     }
 }
 
 impl RunKey {
-    /// A stored season keeps only the hash of its sandbox settings.
+    /// A stored season keeps only the hash of its sandbox settings. `version` is the Wasmtime that ran it.
     pub fn derive(
         sandbox: SettingsHash,
+        version: &str,
         body: BodyHash,
         input: InputHash,
         senses: SensesHash,
-    ) -> Self {
+    ) -> Result<Self, TupleError> {
         use Field::{Hash, Name};
-        Self(
-            hash_tuple(
-                "sporo/run/v1",
-                &[
-                    Hash(body.0),
-                    Hash(input.0),
-                    Hash(senses.0),
-                    Hash(sandbox.0),
-                    Name(SandboxSettings::VERSION),
-                ],
-            )
-            .expect("fixed run tuple"),
+        hash_tuple(
+            "sporo/run/v1",
+            &[
+                Hash(body.0),
+                Hash(input.0),
+                Hash(senses.0),
+                Hash(sandbox.0),
+                Name(version),
+            ],
         )
+        .map(Self)
     }
 }
 

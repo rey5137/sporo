@@ -181,6 +181,7 @@ pub fn metadata<M: MetaStore + Progress>(factory: impl Fn() -> M) {
         fossil_id: h,
         cand_id: h,
         engine_signature: "sig".into(),
+        blobs: vec![],
     };
     candidate(&mut m, &mut b, h, b"bundle");
     let root = m
@@ -204,6 +205,70 @@ pub fn metadata<M: MetaStore + Progress>(factory: impl Fn() -> M) {
     assert_eq!(m.read(k, 4), Err(Error::Missing));
     m.save(&mut b, &run, b"run", &[], None, 4).unwrap();
     assert_eq!(m.read(k, 4).unwrap().blob, Sha256::digest(b"run"));
+}
+/// AC-M1-37, R-STO-03, D-82. The row and its status are one transaction, and a repeat changes nothing.
+pub fn proposals<M: MetaStore + Progress>(factory: impl Fn() -> M) {
+    let mut m = factory();
+    let mut b = Memory::default();
+    let id = Sha256::digest(b"fossil");
+    let part = Sha256::digest(b"part");
+    let blob = b.put(b"file").unwrap();
+    candidate(&mut m, &mut b, id, b"genome");
+    let run = Fact::Run {
+        run_key: RunKey(id),
+        trace_hash: b.put(b"trace").unwrap(),
+        fuel: 1,
+        result_kind: "ok".into(),
+    };
+    let fossil = |blobs: &[Sha256]| Fact::Fossil {
+        fossil_id: id,
+        cand_id: id,
+        engine_signature: String::new(),
+        blobs: blobs.to_vec(),
+    };
+    let fact = fossil(&[part]);
+    let links = [run.key()];
+    // A missing part, then a missing linked row. Neither leaves a row behind.
+    assert_eq!(m.propose(&b, &fact, blob, &links, 0), Err(Error::Missing));
+    assert_eq!(m.read(fact.key(), 0), Err(Error::Missing));
+    b.put(b"part").unwrap();
+    assert_eq!(m.propose(&b, &fact, blob, &links, 0), Err(Error::Missing));
+    assert_eq!(m.read(fact.key(), 0), Err(Error::Missing));
+    m.save(&mut b, &run, b"run", &[], None, 0).unwrap();
+    assert_eq!(m.propose(&b, &run, blob, &[], 0), Err(Error::Corrupt));
+    m.propose(&b, &fact, blob, &links, 0).unwrap();
+    let row = m.read(fact.key(), 0).unwrap();
+    assert_eq!(row.status, Status::Proposed);
+    assert_eq!(row.links, [run.key(), Key(Kind::Candidate, id)]);
+    // A crash before the status can leave an ordinary saved row in another store.
+    let mut old = factory();
+    candidate(&mut old, &mut b, id, b"genome");
+    old.save(&mut b, &run, b"run", &[], None, 0).unwrap();
+    old.insert(&b, &fact, blob, &links, None, 0).unwrap();
+    old.propose(&b, &fact, blob, &links, 0).unwrap();
+    assert_eq!(old.read(fact.key(), 0).unwrap(), row);
+    // Other content conflicts, other links do not replace the first ones.
+    for other in [fossil(&[]), fossil(&[part, part])] {
+        assert_eq!(m.propose(&b, &other, blob, &links, 0), Err(Error::Conflict));
+    }
+    assert_eq!(m.propose(&b, &fact, part, &links, 0), Err(Error::Conflict));
+    m.propose(&b, &fact, blob, &[], 0).unwrap();
+    assert_eq!(m.read(fact.key(), 0).unwrap(), row);
+    // The part is named by the payload alone. It stays with the row.
+    m.collect(&mut b, 0, 0).unwrap();
+    m.collect(&mut b, 1, 0).unwrap();
+    for data in [&b"part"[..], b"file", b"run", b"genome"] {
+        assert_eq!(b.get(Sha256::digest(data)).as_deref(), Ok(data));
+    }
+    // A later status never moves back.
+    for (from, to) in [
+        (Status::Proposed, Status::Live),
+        (Status::Live, Status::Retired),
+    ] {
+        m.status(&b, fact.key(), from, to, 1).unwrap();
+        m.propose(&b, &fact, blob, &links, 1).unwrap();
+        assert_eq!(m.read(fact.key(), 1).unwrap().status, to);
+    }
 }
 pub fn retention<M: MetaStore + Progress>(factory: impl Fn() -> M) {
     let mut m = factory();
@@ -242,6 +307,7 @@ pub fn retention<M: MetaStore + Progress>(factory: impl Fn() -> M) {
                 fossil_id: h,
                 cand_id: h,
                 engine_signature: "sig".into(),
+                blobs: vec![],
             },
             b"bundle",
             &[],

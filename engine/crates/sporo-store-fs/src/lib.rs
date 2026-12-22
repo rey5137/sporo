@@ -33,6 +33,15 @@ impl Folder {
         vault::refuse(&folder.0)?;
         Ok(folder)
     }
+    /// Read an existing folder. Nothing is created, swept or synced.
+    pub fn existing(path: PathBuf) -> Result<Self> {
+        vault::refuse(&path)?;
+        let path = path.canonicalize().map_err(backend)?;
+        if !path.is_dir() {
+            return Err(Error::Missing);
+        }
+        Ok(Self(path))
+    }
     fn prepare(path: PathBuf) -> Result<Self> {
         let path = std::path::absolute(path).map_err(backend)?;
         fs::create_dir_all(&path).map_err(backend)?;
@@ -350,4 +359,27 @@ fn verify_case_files() {
         assert_eq!(folder.verify(&keys), Err(Error::Corrupt));
     }
     fs::remove_dir_all(path).unwrap();
+}
+
+/// AC-M1-37, D-82. A check opens the blobs without creating, sweeping or syncing anything.
+#[test]
+fn existing_folder_is_left_alone() {
+    let root = std::env::temp_dir().join(format!("sporo-existing-{}", std::process::id()));
+    let path = root.join("blobs");
+    let missing = Folder::existing(path.clone()).err();
+    assert!(!root.exists());
+    let key = Folder::open(path.clone()).unwrap().put(b"blob").unwrap();
+    fs::write(path.join(".tmp-1-1"), b"left").unwrap();
+    SYNCS.with(|dirs| dirs.borrow_mut().clear());
+    let folder = Folder::existing(path.clone()).unwrap();
+    let read = folder.get(key);
+    let left = path.join(".tmp-1-1").exists();
+    let vault = root.join("vault");
+    fs::create_dir(&vault).unwrap();
+    let refused = Folder::existing(vault).is_err();
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(missing, Some(Error::Missing));
+    assert_eq!(read.as_deref(), Ok(&b"blob"[..]));
+    assert!(left && refused);
+    assert!(SYNCS.with(|dirs| dirs.take().is_empty()));
 }

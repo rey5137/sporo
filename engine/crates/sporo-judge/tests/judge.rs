@@ -187,6 +187,40 @@ fn ac_m1_14_checks_bounds_normalization_and_one_baseline() {
     );
 }
 
+/// AC-M1-20. The recorded line values alone give every gain and score of the judge again.
+#[test]
+fn ac_m1_20_rescore_from_raw_values() {
+    let p = plan(RULES);
+    let g = genome(0, 0, 0);
+    let b = Baseline::new(&p, &Value::Null, &g, &mut Owner::default(), Owner::simulate).unwrap();
+    let mut candidate = Owner::with("mean", 2.);
+    candidate
+        .values
+        .extend([("delay", 500.), ("changes", 2.), ("last", 2000.)]);
+    let c = b.judge(&g, &mut candidate, Owner::simulate).unwrap();
+    let gains: Vec<_> = c.overall().lines.iter().map(|line| line.gain).collect();
+    assert_eq!(gains, [0.5, -0.5, 1.]);
+    let mut pairs: Vec<Vec<_>> = std::iter::once(c.overall())
+        .chain(c.niches().values())
+        .map(|s| s.lines.iter().map(|l| (l.baseline, l.candidate)).collect())
+        .collect();
+    let again = rescore(&p, &pairs).unwrap();
+    assert_eq!(&again[0], c.overall());
+    assert!(again[1..].iter().eq(c.niches().values()));
+    pairs[0][2].1 = 3.;
+    assert_ne!(&rescore(&p, &pairs).unwrap()[0], c.overall());
+    pairs[0].pop();
+    assert_eq!(rescore(&p, &pairs), None);
+    pairs.remove(0);
+    assert_eq!(rescore(&p, &pairs), None);
+}
+
+/// D-80. A fossil's constants give the settings hash of the test it passed.
+#[test]
+fn test_constants_give_the_settings_hash() {
+    assert_eq!(TEST.hash(VERSION), settings_hash());
+}
+
 #[test]
 fn ac_m1_14_scale_per_scope_and_item_ties() {
     let p = plan(RULES);

@@ -37,7 +37,17 @@ const TRANSITIVE: &[&str] = &[
     "version_check",
     "zmij",
 ];
-const ALLOWED: &[&str] = &["serde", "serde_json", "sha2"];
+const ALLOWED: &[&str] = &["serde", "serde_json", "sha2", "toml"];
+const TOML: &[&str] = &[
+    "toml_datetime",
+    "toml_parser",
+    "toml_writer",
+    "winnow",
+    "serde_spanned",
+    "indexmap",
+    "equivalent",
+    "hashbrown",
+];
 const LEGACY_DIR: &str = "mvp0";
 const LEGACY_PACKAGE: &str = "sporo0";
 
@@ -69,6 +79,14 @@ fn check_dependencies(metadata: &Value) -> Result<(), String> {
         {
             return Err(format!("L-1: prohibited dependency {name}"));
         }
+        // D-80. The fossil's spelling must not come from a library, so core links the parser alone.
+        if name == "toml"
+            && (dep["req"] != "=0.9.2"
+                || dep["uses_default_features"] != false
+                || dep["features"] != json!(["parse", "serde", "std"]))
+        {
+            return Err("L-1: toml is allowed as a pinned parser only".into());
+        }
     }
 
     // A registry patch can change the resolved package without changing the declaration.
@@ -96,7 +114,10 @@ fn check_dependencies(metadata: &Value) -> Result<(), String> {
             let target = dep["pkg"].as_str().unwrap();
             let pkg = packages[target];
             let name = pkg["name"].as_str().unwrap();
-            let allowed = ALLOWED.contains(&name) || (id != root && TRANSITIVE.contains(&name));
+            let transitive = TRANSITIVE.contains(&name)
+                || TOML.contains(&name)
+                || (name == "foldhash" && foldhash_only_in_sandbox());
+            let allowed = ALLOWED.contains(&name) || (id != root && transitive);
             if !allowed || pkg["source"] != REGISTRY || workspace.contains(&pkg["id"]) {
                 return Err(format!(
                     "L-1: prohibited resolved package {target} via {id}"
@@ -232,6 +253,26 @@ fn sandbox_foldhash(tree: &str) -> bool {
         && !names.contains("toml")
 }
 
+fn foldhash_only_in_sandbox() -> bool {
+    let result = Command::new(env!("CARGO"))
+        .args([
+            "tree",
+            "--offline",
+            "--locked",
+            "--workspace",
+            "--target",
+            "all",
+            "--prefix",
+            "none",
+            "--invert",
+            "foldhash",
+        ])
+        .current_dir(crate_dir())
+        .output()
+        .unwrap();
+    result.status.success() && sandbox_foldhash(&String::from_utf8_lossy(&result.stdout))
+}
+
 /// AC-M1-09, L-3. The runtime must not add a dependency to the plan.
 #[test]
 fn ac_m1_09_foldhash_must_stay_out_of_plan() {
@@ -329,44 +370,12 @@ fn check_plan(metadata: &Value) -> Result<(), String> {
             }
             let pkg = packages.iter().find(|p| p["id"] == *target).unwrap();
             let name = pkg["name"].as_str().unwrap();
-            let transitive = [
-                "toml_datetime",
-                "toml_parser",
-                "toml_writer",
-                "winnow",
-                "serde_spanned",
-                "indexmap",
-                "equivalent",
-                "hashbrown",
-            ];
-            if name == "foldhash" && pkg["source"] == REGISTRY {
-                let result = Command::new(env!("CARGO"))
-                    .args([
-                        "tree",
-                        "--offline",
-                        "--locked",
-                        "--workspace",
-                        "--target",
-                        "all",
-                        "--prefix",
-                        "none",
-                        "--invert",
-                        "foldhash",
-                    ])
-                    .current_dir(crate_dir())
-                    .output()
-                    .unwrap();
-                if result.status.success()
-                    && sandbox_foldhash(&String::from_utf8_lossy(&result.stdout))
-                {
-                    stack.push(target);
-                    continue;
-                }
+            if name == "foldhash" && pkg["source"] == REGISTRY && foldhash_only_in_sandbox() {
+                stack.push(target);
+                continue;
             }
             if pkg["source"] != REGISTRY
-                || !(pure.contains(&name)
-                    || TRANSITIVE.contains(&name)
-                    || transitive.contains(&name))
+                || !(pure.contains(&name) || TRANSITIVE.contains(&name) || TOML.contains(&name))
             {
                 return Err(format!("L-3: prohibited package {name}"));
             }
@@ -394,6 +403,25 @@ fn dependency_check_rejects_planted_edges() {
             ))
         );
     }
+}
+
+/// L-1, D-80. Core may link the pinned TOML parser, never its writer or another version.
+#[test]
+fn core_links_only_the_toml_parser() {
+    let check = |req: &str, defaults: bool, features: Value| {
+        let dep = json!({"name":"toml","source":REGISTRY,"req":req,
+            "uses_default_features":defaults,"features":features});
+        check_dependencies(&json!({"workspace_members":["core"],
+            "packages":[{"id":"core","name":"sporo-core","dependencies":[dep]}],
+            "resolve":{"nodes":[{"id":"core","deps":[]}]}}))
+    };
+    let parser = json!(["parse", "serde", "std"]);
+    assert_eq!(check("=0.9.2", false, parser.clone()), Ok(()));
+    let refused = Err("L-1: toml is allowed as a pinned parser only".to_string());
+    assert_eq!(check("0.9.2", false, parser.clone()), refused);
+    assert_eq!(check("=0.9.2", true, parser), refused);
+    let writer = json!(["display", "parse", "serde", "std"]);
+    assert_eq!(check("=0.9.2", false, writer), refused);
 }
 
 fn generated_directory(relative: &Path) -> bool {

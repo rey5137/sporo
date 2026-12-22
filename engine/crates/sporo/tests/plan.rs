@@ -295,6 +295,11 @@ fn cli_and_explain() {
         "SP0076", "SP0077", "SP0078", "SP0079", "SP0080", "SP0081", "SP0082", "SP0083", "SP0084",
         "SP0085",
     ]);
+    // Fossil diagnostics are exercised in tests/fossil.rs and tests/propose.rs.
+    codes.extend([
+        "SP0086", "SP0087", "SP0088", "SP0089", "SP0090", "SP0091", "SP0092", "SP0093", "SP0094",
+        "SP0095", "SP0096", "SP0097", "SP0098",
+    ]);
     assert_eq!(codes.into_iter().collect::<Vec<_>>(), HELP.map(|x| x.0));
     for (code, help) in HELP {
         assert_eq!(

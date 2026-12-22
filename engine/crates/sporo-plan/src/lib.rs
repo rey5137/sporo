@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 85] = [
+pub const HELP: [(&str, &str); 98] = [
     ("SP0001", "Use valid TOML syntax."),
     ("SP0002", "Remove the unknown key or correct its spelling."),
     ("SP0003", "Use format = 1 in sporo-project.toml."),
@@ -18,7 +18,7 @@ pub const HELP: [(&str, &str); 85] = [
         "SP0005",
         "Use sporo plan check FILE, sporo plan show FILE, sporo habitat check FILE [--cases FILE.jsonl], \
          sporo inputs import --split train|promotion FILE.jsonl, sporo run FILE [--workers N], \
-         sporo run abandon RUN_ID or sporo explain CODE.",
+         sporo run abandon RUN_ID, sporo fossil check FILE, sporo fossil export FOSSIL BUNDLE or sporo explain CODE.",
     ),
     ("SP0006", "Use a UTF-8 setup path."),
     (
@@ -234,6 +234,58 @@ pub const HELP: [(&str, &str); 85] = [
     (
         "SP0085",
         "A claimed promotion input expired before the test finished. Import a fresh set and change the setup for a new run.",
+    ),
+    (
+        "SP0086",
+        "The file is neither an engine fossil nor a bundle. Pass a file from fossils/ or one that sporo fossil export wrote.",
+    ),
+    (
+        "SP0087",
+        "This is an MVP 0 fossil. The MVP 0 tool reads it, and this engine does not.",
+    ),
+    (
+        "SP0088",
+        "The fossil or bundle has a format this engine does not know. Use an engine version that reads it.",
+    ),
+    (
+        "SP0089",
+        "The fossil's bytes were changed after it was written. Restore the file from version control, with fossils/*.toml -text in .gitattributes.",
+    ),
+    (
+        "SP0090",
+        "The bundle is damaged, incomplete or over its size limits. Export it again from the fossil's project.",
+    ),
+    (
+        "SP0091",
+        "The fossil pins more fuel, memory or table space than this engine allows, or a judge version it does not have. Use the engine that wrote it.",
+    ),
+    (
+        "SP0092",
+        "The project store lacks something the fossil needs, or it is damaged. Restore .sporo from a copy, or check a bundle instead.",
+    ),
+    (
+        "SP0093",
+        "A value in the fossil differs from what its parts or recordings give. Do not trust this file.",
+    ),
+    (
+        "SP0094",
+        "The winner did not grow the recorded output again. Do not trust this file on this engine.",
+    ),
+    (
+        "SP0095",
+        "The run's fossil could not be built or checked, so this command started no promotion test. Fix the cause and run the setup again.",
+    ),
+    (
+        "SP0096",
+        "The test passed, but its fossil was not finished. Run the setup again with the same engine version, train inputs and simulator.",
+    ),
+    (
+        "SP0097",
+        "Another file has the fossil's name and was left alone. Move it away, then run the setup again with the same engine version, train inputs and simulator.",
+    ),
+    (
+        "SP0098",
+        "The bundle was not written. Name a file that does not exist yet, in a folder you can write to.",
     ),
 ];
 #[derive(Debug)]

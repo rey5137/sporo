@@ -156,6 +156,7 @@ fn publication_during_sweep_and_restart() {
                 fossil_id: h,
                 cand_id: h,
                 engine_signature: "s".into(),
+                blobs: vec![],
             },
             b"root",
             &[],
@@ -237,6 +238,7 @@ fn publication_after_snapshot() {
                 fossil_id: h,
                 cand_id: h,
                 engine_signature: "s".into(),
+                blobs: vec![],
             },
             b"bundle",
             &[],
@@ -309,6 +311,7 @@ fn collected_dependency() {
                 fossil_id: h,
                 cand_id: h,
                 engine_signature: "s".into(),
+                blobs: vec![],
             },
             b"f",
             &[k, r.key()],
@@ -638,6 +641,7 @@ fn restored_result_verifies_new_producer_and_preserves_history() {
         fossil_id: h,
         cand_id: h,
         engine_signature: "s".into(),
+        blobs: vec![],
     };
     let root = m
         .save(&mut b, &fossil, b"bundle", &[r.key()], None, 0)
@@ -703,6 +707,7 @@ fn reject_expiring_fossil() {
         fossil_id: h,
         cand_id: h,
         engine_signature: "s".into(),
+        blobs: vec![],
     };
     assert_eq!(
         m.save(&mut b, &f, b"f", &[], Some(5), 0),
@@ -745,6 +750,7 @@ fn candidate_parents_reject_paths_and_keep_ancestry() {
         fossil_id: id,
         cand_id: id,
         engine_signature: "s".into(),
+        blobs: vec![],
     };
     let root = m.save(&mut b, &fossil, b"f", &[], None, 0).unwrap();
     m.status(&b, root, Status::Saved, Status::Proposed, 0)
@@ -811,6 +817,7 @@ fn fossil(m: &mut Sqlite, b: &mut Memory, links: &[Key]) -> Key {
             fossil_id: h,
             cand_id: h,
             engine_signature: "s".into(),
+            blobs: vec![],
         },
         b"bundle",
         links,
@@ -1759,4 +1766,77 @@ fn claim_tables_are_additive_and_immutable() {
         m.0.query_row("SELECT count(*) FROM promotion_claims", [], |r| r.get(0))
             .unwrap();
     assert_eq!(kept, 1);
+}
+
+/// AC-M1-37, D-82.
+#[test]
+fn proposed_fossil_is_one_transaction() {
+    sporo_conformance::proposals(|| Sqlite::memory().unwrap());
+}
+
+/// D-74 item 11, D-82. An elite from before MVP1.15 links only its season state. Saving it again with
+/// its run changes neither the row nor its links, while other content still conflicts.
+#[test]
+fn elite_keeps_its_first_links() {
+    let (mut m, mut b) = (Sqlite::memory().unwrap(), Memory::default());
+    let h = Sha256::digest(b"elite");
+    sporo_conformance::candidate(&mut m, &mut b, h, b"genome");
+    let trace_hash = b.put(b"trace").unwrap();
+    let run = Fact::Run {
+        run_key: sporo_core::hash::RunKey(h),
+        trace_hash,
+        fuel: 1,
+        result_kind: "ok".into(),
+    };
+    m.save(&mut b, &run, b"run", &[], None, 0).unwrap();
+    let elite = |rank| Fact::Elite {
+        elite_id: h,
+        niche: "n".into(),
+        season: h,
+        rank,
+        cand_id: h,
+    };
+    let key = m.save(&mut b, &elite(0), b"state", &[], None, 0).unwrap();
+    let first = m.read(key, 0).unwrap();
+    m.save(&mut b, &elite(0), b"state", &[run.key()], None, 0)
+        .unwrap();
+    assert_eq!(m.read(key, 0).unwrap(), first);
+    for (rank, data) in [(1, &b"state"[..]), (0, b"other")] {
+        assert_eq!(
+            m.save(&mut b, &elite(rank), data, &[run.key()], None, 0),
+            Err(Error::Conflict)
+        );
+    }
+}
+
+/// AC-M1-37, D-82. A check reads the store and leaves its folder as it was.
+#[test]
+fn read_only_store_writes_nothing() {
+    let dir = std::env::temp_dir().join(format!("sporo-read-only-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("store.sqlite");
+    let missing = Sqlite::read_only(&path).is_err() && !path.exists();
+    let mut b = Memory::default();
+    let mut m = Sqlite::open(&path).unwrap();
+    let trace_hash = b.put(b"trace").unwrap();
+    let run = Fact::Run {
+        run_key: sporo_core::hash::RunKey(trace_hash),
+        trace_hash,
+        fuel: 1,
+        result_kind: "ok".into(),
+    };
+    m.save(&mut b, &run, b"run", &[], None, 0).unwrap();
+    // A store from before the claim tables would gain them on an ordinary open.
+    m.0.execute_batch("DROP TABLE promotion_results").unwrap();
+    drop(m);
+    let before = std::fs::read(&path).unwrap();
+    let mut m = Sqlite::read_only(&path).unwrap();
+    let read = m.read(run.key(), 0).unwrap().fact == run;
+    let refused = m.save(&mut b, &run, b"other", &[], None, 0).is_err();
+    let names: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+    let same = std::fs::read(&path).unwrap() == before;
+    drop(m);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(missing && read && refused && same);
+    assert_eq!(names.len(), 1);
 }

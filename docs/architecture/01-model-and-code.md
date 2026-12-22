@@ -216,11 +216,11 @@ or further in.
 
 | Crate | Ring | Holds | May depend on | First MVP |
 |---|---|---|---|---|
-| `sporo-core` | 1 | domain types and typed hashes; canonical JSON and `hash_tuple`; seed and stream derivation; the plan IR; gene model; the season, job and fossil transition functions; the port traits (`MetaStore`, `BlobStore`, `DecisionLog`, `JobQueue`, `Progress`, `Pool`, `Runner`, `Simulator`, `Grower`, `Proposer`, `Signer`); the `Organ`, `Gate`, `Archive` traits; format version types | no workspace crate; a short allowlist of pure libraries | 1 |
+| `sporo-core` | 1 | domain types and typed hashes; canonical JSON and `hash_tuple`; seed and stream derivation; the plan IR; gene model; the season, job and fossil transition functions; the fossil and bundle formats (D-80, D-81); the port traits (`MetaStore`, `BlobStore`, `DecisionLog`, `JobQueue`, `Progress`, `Pool`, `Runner`, `Simulator`, `Grower`, `Proposer`, `Signer`); the `Organ`, `Gate`, `Archive` traits; format version types | no workspace crate; a short allowlist of pure libraries | 1 |
 | `sporo-plan` | 2 | the TOML front end, the language Level 1 module, the checker (manifest, baseline, learner level from MVP 3), error codes and `explain` texts, `plan show`, `plan wit` | core | 1 |
 | `sporo-organs` | 2 | seed, population, breed and niche archives (D-73) | core | 1 |
 | `sporo-judge` | 2 | gate evaluation, measure aggregation, normalization, ranking and ties, the paired tests, the promotion ledger logic | core | 1 |
-| `sporo-engine` | 2 | the season driver, job loading and batch commits, the job planner, birth and archive orchestration, the result checker, the replay driver, the data behind `why`, `diff`, `debug` | core, plan, organs, judge | 1 |
+| `sporo-engine` | 2 | the season driver, job loading and batch commits, the job planner, birth and archive orchestration, the result checker, the replay driver, a passed run's fossil and the check of one, the data behind `why`, `diff`, `debug` | core, plan, organs, judge | 1 |
 | `sporo-store-sqlite`, `sporo-store-fs` | 3 | `MetaStore` + `DecisionLog` on SQLite, promotion claims; `BlobStore` on a folder, the vault; migrations | core, promotion-cap | 1 |
 | `sporo-promotion-cap` | 3 | the `PromotionCap` type, needed to read a promotion row or the vault (D-79) | nothing | 1 |
 | `sporo-queue-mem` | 3 | `JobQueue` in memory | core | 1 |
@@ -264,7 +264,7 @@ Each rule is checked by a test in CI (§13, FF-1 and FF-2). The binding statemen
 
 | # | Rule | Checked by |
 |---|---|---|
-| L-1 | `sporo-core` depends on no workspace crate and only on allowlisted pure libraries | dependency-graph test |
+| L-1 | `sporo-core` depends on no workspace crate and only on allowlisted pure libraries: `serde`, `serde_json`, `sha2` and the pinned `toml` parser without its writer, for the fossil reader (D-80) | dependency-graph test |
 | L-2 | Rings 1 and 2 never name a forbidden API (§4.2) | a deny-list lint on those crates |
 | L-3 | `sporo-organs`, `sporo-plan` and `sporo-judge` depend on `sporo-core` only | dependency-graph test |
 | L-4 | A ring-3 crate depends on the core, never on `sporo-engine` and never on another adapter. The two store crates may also use `sporo-promotion-cap`. Both `sporo-habitat` and `sporo-grow` may use `sporo-sandbox` for guest execution | dependency-graph test |

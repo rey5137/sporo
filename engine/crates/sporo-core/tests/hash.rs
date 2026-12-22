@@ -130,3 +130,23 @@ fn ac_m1_15_test_key_and_set_vectors() {
     );
     assert_ne!(InputSetHash::derive(&[b, a]), InputSetHash::derive(&[a, b]));
 }
+
+/// D-80. A fossil is checked with the Wasmtime version it was made on, whatever its file says.
+#[test]
+fn pinned_version_enters_both_hashes() {
+    use sporo_core::hash::*;
+    let s = SandboxSettings::new(1, 1);
+    let own = SandboxSettings::VERSION;
+    assert_eq!(s.hash_on(own), Ok(s.hash()));
+    assert_ne!(s.hash_on("1.2.3"), Ok(s.hash()));
+    let h = Sha256::digest(b"part");
+    let key =
+        |version: &str| RunKey::derive(s.hash(), version, BodyHash(h), InputHash(h), SensesHash(h));
+    assert_eq!(
+        key(own),
+        Ok(s.run_key(BodyHash(h), InputHash(h), SensesHash(h)))
+    );
+    assert_ne!(key("1.2.3"), key(own));
+    let long = "1".repeat(256);
+    assert!(s.hash_on(&long).is_err() && key(&long).is_err());
+}

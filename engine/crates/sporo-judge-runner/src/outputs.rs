@@ -184,7 +184,14 @@ impl<'a> Run<'a> {
         if BodyHash::derive(self.template, self.baseline, genome_hash) != body_hash {
             return corrupt("body");
         }
-        let key = RunKey::derive(self.sandbox, body_hash, no_input(), self.senses);
+        let key = RunKey::derive(
+            self.sandbox,
+            SandboxSettings::VERSION,
+            body_hash,
+            no_input(),
+            self.senses,
+        )
+        .because(Refusal::Internal)?;
         let run = self
             .store
             .read(Key(Kind::Run, key.0), self.now)

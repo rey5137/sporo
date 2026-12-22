@@ -74,6 +74,12 @@ pub fn encode_large_integers(v: &mut Value) {
     }
 }
 
+/// The inverse for one string. Only the spelling written above counts (RFC 0003 §3).
+pub fn decode_large_integer(s: &str) -> Option<i64> {
+    let n = s.parse::<i64>().ok()?;
+    (n.unsigned_abs() >= (1 << 53) && n.to_string() == s).then_some(n)
+}
+
 /// D-74. Exact binary64 bits, including signed zero, infinities and NaN payloads.
 pub fn encode_f64(n: f64) -> Value {
     json!(format!("f64:{:016x}", n.to_bits()))

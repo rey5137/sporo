@@ -1,0 +1,103 @@
+[engine_fossil]
+format = 1
+id = "0b133dc21e3df01b5a44d4e28a5e7d32dd1e904aa1c0cc6db13984b0ac712281"
+engine = "0.1.0"
+derivation = 1
+run = "08907a73b581a70a380b5b103362b5473c5d2078fe6745d4326b63f0b708139d"
+candidate = "e923b66f0785473aeaf873b1f876370631f9468ba797722f2adc7c3db724fa6c"
+plan = "bb629c124375c23cbfbef0f0e4e5f586c098adbd4d7242bb0bc5f6b2e24f6b7b"
+template = "00caaf995dca91df1fbe9f139c4ca2757a9d9f208184b4b335aa4fe7e52c8c94"
+genome = "2ea0e9b509152a333a2bf65477c7b53c4204506ff3c0e4c6aeb7fa46712fe9e9"
+body = "f4ef7d9a1f06e7692498c9fd62b1a3d2345af1c35b99d17bacbbf7eebcd076e0"
+senses = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+senses_mode = "frozen"
+
+[birth]
+project_seed = "18446744073709551615"
+season = 1
+season_seed = "4ebe9b5794c3111784c56dcb8725a8d88db9be0fd83ac196c64bcd6ab65f7820"
+niche = "b"
+child = 0
+kind = "bred"
+parents = ["064df74e1adc789a4cf2fb7d567681c5fce7b441c3fb9319447b23ebe777214f", "103236a47a2e774c885107d2166e5cc708615c7c5d20a6838106da3e38e58872"]
+
+[simulator]
+name = "golden_sim"
+sim_id = "21c04eda1ff26af02682fba24b2a880b8f66ca2beca1dbd173c7266e147ba190"
+settings = "2a5d7848e00014ba7d95fb947a2028a2e7f889471da012177bf4b121e90c1806"
+language = "python"
+language_version = "3.13.1"
+sdk_version = "0.1.0"
+guarantee = "checked"
+
+[sandbox]
+settings = "00955c6aa5eb4c38eb5736dc46ac4fe6cc39c74b5140d09c2b6bf467d2ada010"
+runtime = "wasmtime"
+runtime_version = "52.0.0"
+toolchain = "1.100.1"
+world = "sporo:body/number-tuning@0.1.0"
+fuel = "10000000"
+memory_pages = 64
+table_elements = 10000
+
+[judge]
+version = 1
+measure_id = "372ea2d8a3fefc0d25933e7f4062a96d845b38ac962c732caf35e8d71803ad57"
+score_plan = "d913d1de141f3c2264e51a27ba2868939218c342dcdc2cea600cb2c01a3fb157"
+
+[train]
+inputs = "7dd15c9a1bf091634071ae97609009ec4a326fbf17fa842fa16ffd32b92a4f21"
+
+[[train.scores]]
+score = { bits = "f64:3ff3333333333333", text = "1.2" }
+lines = [
+  { measure = "tiny", scope = "all", direction = "less", baseline = { bits = "f64:01a56e1fc2f8f359", text = "1e-300" }, candidate = { bits = "f64:0000000000000001", text = "5e-324" }, gain = { bits = "f64:3ff0000000000000", text = "1" } },
+  { measure = "drift", scope = "all", direction = "less", baseline = { bits = "f64:8000000000000000", text = "-0" }, candidate = { bits = "f64:8000000000000000", text = "-0" }, gain = { bits = "f64:0000000000000000", text = "0" } },
+  { measure = "wide", scope = "niche", direction = "more", baseline = { bits = "f64:7e5ddd4baa009303", text = "5e+300" }, candidate = { bits = "f64:7e7ae0c419008450", text = "1.8000000000000002e+301" }, gain = { bits = "f64:4004cccccccccccd", text = "2.6" } },
+]
+
+[[train.scores]]
+niche = "a \"fast\" \\ deck\u0001"
+score = { bits = "f64:3ff3333333333333", text = "1.2" }
+lines = [
+  { measure = "tiny", scope = "all", direction = "less", baseline = { bits = "f64:01a56e1fc2f8f359", text = "1e-300" }, candidate = { bits = "f64:0000000000000001", text = "5e-324" }, gain = { bits = "f64:3ff0000000000000", text = "1" } },
+  { measure = "drift", scope = "all", direction = "less", baseline = { bits = "f64:8000000000000000", text = "-0" }, candidate = { bits = "f64:8000000000000000", text = "-0" }, gain = { bits = "f64:0000000000000000", text = "0" } },
+  { measure = "wide", scope = "niche", direction = "more", baseline = { bits = "f64:7e5ddd4baa009303", text = "5e+300" }, candidate = { bits = "f64:7e7ae0c419008450", text = "1.8000000000000002e+301" }, gain = { bits = "f64:4004cccccccccccd", text = "2.6" } },
+]
+
+[[train.scores]]
+niche = "b"
+score = { bits = "f64:3ff3333333333333", text = "1.2" }
+lines = [
+  { measure = "tiny", scope = "all", direction = "less", baseline = { bits = "f64:01a56e1fc2f8f359", text = "1e-300" }, candidate = { bits = "f64:0000000000000001", text = "5e-324" }, gain = { bits = "f64:3ff0000000000000", text = "1" } },
+  { measure = "drift", scope = "all", direction = "less", baseline = { bits = "f64:8000000000000000", text = "-0" }, candidate = { bits = "f64:8000000000000000", text = "-0" }, gain = { bits = "f64:0000000000000000", text = "0" } },
+  { measure = "wide", scope = "niche", direction = "more", baseline = { bits = "f64:7e5ddd4baa009303", text = "5e+300" }, candidate = { bits = "f64:7e7ae0c419008450", text = "1.8000000000000002e+301" }, gain = { bits = "f64:4004cccccccccccd", text = "2.6" } },
+]
+
+[promotion]
+inputs = "39b4c9c61a1887fa3ee864520222bda90bedfed18506ce4da1ea4661c0b41ef4"
+settings = "cc029f2c7b0318c2793c29c01e7592f8fea8271527ba1ca3ce602abaf37c20dd"
+test = "df0b21711c45d30a5126eea0f739ad46b59bcbeca2d2ef64f8e7fe2fc35d9e38"
+resamples = 10000
+lower_index = 500
+minimum_gain = { bits = "f64:3fa999999999999a", text = "0.05" }
+units_per_stratum = 20
+units_total = 60
+units = 72
+verdict = "pass"
+lower = { bits = "f64:3fe6666666666667", text = "0.7000000000000001" }
+whole = { bits = "f64:444b1ae4d6e2ef50", text = "1e+21" }
+
+[changes]
+"creatures.1.attack" = [2, 9]
+"creatures.2.attack" = [3, 9]
+
+[blobs]
+plan = "550a353e0464239e18175c861689e7f8866e274cecfee6e6b8b2e927f7ed8277"
+baseline = "a42a5559ea81269a362002fcb937470609150a4de3501081ef6d2e48bc4a57c9"
+genome = "0e5cef53b0f4b70bf3e2963c88d4032336428e24a5510f2a5cd41044b882563a"
+template_manifest = "c71f83b72e284d63dadc496d12c7d10ba67ce6c1aeb30984c98d0fe48a2d2e68"
+template_component = "42d350421b4cb4cbd53e9f5fee573a151e554642c90a7fc22cdc6e942d1470e8"
+simulator = "21c04eda1ff26af02682fba24b2a880b8f66ca2beca1dbd173c7266e147ba190"
+simulator_settings = "2a5d7848e00014ba7d95fb947a2028a2e7f889471da012177bf4b121e90c1806"
+output = "bc376be96417f94c2ea392772b811b326c18d9bba7b714a8e63a33abbec9cb6b"

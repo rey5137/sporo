@@ -41,6 +41,13 @@ impl Sqlite {
     pub fn memory() -> Result<Self> {
         Self::connect(Connection::open_in_memory().map_err(db)?)
     }
+    /// Read a store without creating or changing a file. Every write fails.
+    pub fn read_only(path: impl AsRef<Path>) -> Result<Self> {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+        let c = Connection::open_with_flags(path, flags).map_err(db)?;
+        version(&c)?;
+        Ok(Self(c))
+    }
     fn connect(mut c: Connection) -> Result<Self> {
         let tx = c.transaction_with_behavior(Immediate).map_err(db)?;
         let empty: bool = tx
@@ -478,6 +485,37 @@ impl MetaStore for Sqlite {
             expiry,
             now,
         )?;
+        tx.commit().map_err(db)
+    }
+    fn propose(
+        &mut self,
+        b: &dyn BlobStore,
+        fact: &Fact,
+        blob: Sha256,
+        links: &[Key],
+        now: i64,
+    ) -> Result<()> {
+        if !matches!(fact, Fact::Fossil { .. }) {
+            return Err(Error::Corrupt);
+        }
+        let tx = self.0.transaction_with_behavior(Immediate).map_err(db)?;
+        let primary = PrimaryBlob::Existing(blob);
+        Self::insert_in(&tx, b, fact, primary, links, None, now)?;
+        let Key(kind, id) = fact.key();
+        let new = tx
+            .execute(
+                "UPDATE facts SET status=? WHERE kind=? AND digest=? AND status=? AND collected=0",
+                params![
+                    Status::Proposed as u8,
+                    kind as u8,
+                    id.to_string(),
+                    Status::Saved as u8
+                ],
+            )
+            .map_err(db)?;
+        if new == 1 {
+            check_publication(&tx, b, fact.key(), now)?;
+        }
         tx.commit().map_err(db)
     }
     fn read(&self, key: Key, now: i64) -> Result<Row> {

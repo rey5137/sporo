@@ -164,6 +164,9 @@ impl Grower for Trace<'_> {
     fn seed(&self, plan: &Plan, baseline: &Value) -> Result<Seed, String> {
         self.grow.seed(plan, baseline)
     }
+    fn restore(&self, document: &Value) -> Result<Value, String> {
+        self.grow.restore(document)
+    }
     fn grow(&self, plan: &Plan, baseline: &Value, genome: &Genome) -> Result<Growth, GrowthError> {
         assert_ne!(self.driver, thread::current().id());
         let growth = Grower::grow(self.grow, plan, baseline, genome)?;

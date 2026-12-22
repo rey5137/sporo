@@ -2,6 +2,7 @@
 use crate::{
     hash::{Field, PlanHash, Sha256, hash_tuple},
     json::{Json, canonical_json, parse},
+    wire::decode_large_integer,
 };
 #[derive(Debug, PartialEq, Clone)]
 pub struct Plan(Vec<u8>, Compiled);
@@ -79,6 +80,9 @@ impl Plan {
                 g.min.get().unwrap()..=g.max.get().unwrap(),
             )
         })
+    }
+    pub fn simulator(&self) -> &str {
+        &self.1.habitat.simulate
     }
     pub fn seasons(&self) -> u64 {
         self.1.run.seasons
@@ -262,10 +266,7 @@ impl Integer {
     fn get(&self) -> Option<i64> {
         match self {
             Self::Small(n) => (n.unsigned_abs() < 1 << 53).then_some(*n),
-            Self::Large(s) => s
-                .parse::<i64>()
-                .ok()
-                .filter(|n| n.unsigned_abs() >= 1 << 53 && n.to_string() == *s),
+            Self::Large(s) => decode_large_integer(s),
         }
     }
 }

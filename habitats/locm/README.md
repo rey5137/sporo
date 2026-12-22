@@ -14,6 +14,15 @@ Promotion rows go to `.sporo/vault/`. After a search, `sporo run` tests its best
 workspace so `sporo-judge-runner` is next to `sporo`. A store imported before the vault existed needs the promotion
 import again.
 
+A pass writes the candidate to `fossils/<simulator>-<id>.toml` as a proposed fossil. Commit that file yourself. A bundle
+also holds everything the check needs, so it can be checked without this project:
+
+```sh
+sporo fossil check fossils/bot_matches-<id>.toml
+sporo fossil export fossils/bot_matches-<id>.toml out.sporo-bundle
+sporo fossil check out.sporo-bundle
+```
+
 Each test spends its set. The engine's tests are not in the exporter's log, so name the next promotion seed yourself:
 the last one plus 1. Seed 3 is the default, so the second set is seed 4.
 

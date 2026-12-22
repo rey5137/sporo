@@ -3,9 +3,9 @@ use super::*;
 use measures::{Recorder, Replay};
 use sporo_core::pool::{Event, Pool, Serial};
 use sporo_core::store::{Action, State};
+use sporo_judge::VERSION as JUDGE;
 use sporo_judge::{Baseline, Error as JudgeError};
 use std::collections::BTreeSet;
-const JUDGE: u64 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Work {
@@ -66,10 +66,54 @@ fn vector(s: &Survivor) -> Result<String> {
     )?)
     .expect("JSON"))
 }
-fn gate(row: &Row) -> Result<Option<String>> {
+pub(super) fn gate(row: &Row) -> Result<Option<String>> {
     match &row.fact {
         Fact::Score { gates, .. } => Ok((gates != "pass").then(|| gates.clone())),
         _ => Err(store::Error::Corrupt.into()),
+    }
+}
+
+/// D-77. The set behind a score, from both output hashes.
+pub(super) fn run_set(
+    baseline: Sha256,
+    candidate: Sha256,
+    inputs: InputSetHash,
+    sim: SimId,
+    settings: SettingsHash,
+) -> Result<Vec<u8>> {
+    Ok(canonical(&json!({
+        "baseline":baseline.to_string(),"candidate":candidate.to_string(),
+        "inputs":inputs.0.to_string(),"sim":sim.0.to_string(),"settings":settings.0.to_string()
+    }))?)
+}
+
+/// Judge a saved recording again. It must hold exactly the calls the judge makes now.
+pub(super) fn rejudge_baseline<'a>(
+    plan: &'a Plan,
+    document: &'a Value,
+    genome: &'a Genome,
+    recording: &[u8],
+) -> Result<Baseline<'a>> {
+    let mut port = Replay::new(recording)?;
+    let base =
+        Baseline::new(plan, document, genome, &mut port, Replay::summary).map_err(judge_error)?;
+    port.end()?;
+    Ok(base)
+}
+/// None if the saved gate refused the candidate for the same reason.
+pub(super) fn rejudge(
+    base: &Baseline,
+    genome: &Genome,
+    recording: &[u8],
+    gate: Option<String>,
+) -> Result<Option<Survivor>> {
+    let mut port = Replay::new(recording)?;
+    let judged = base.judge(genome, &mut port, Replay::summary);
+    port.end()?;
+    match (judged, gate) {
+        (Ok(survivor), None) => Ok(Some(survivor)),
+        (Err(JudgeError::Gate(reason)), Some(saved)) if reason == saved => Ok(None),
+        _ => Err(Error::Recording),
     }
 }
 
@@ -233,12 +277,9 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
     }
     fn evaluation(&self, r: &Run, row: &Row) -> Result<Evaluation> {
         let baseline = self.grown(r, r.seed.genome.hash())?;
-        let set = canonical(&json!({
-            "baseline":baseline.blob.to_string(),"candidate":row.blob.to_string(),
-            "inputs":r.search.inputs.0.to_string(),"sim":r.search.sim.0.to_string(),
-            "settings":r.search.settings.0.to_string()
-        }))?;
-        let score = score_key(Sha256::digest(&set), r.search.measures, r.score_plan, JUDGE);
+        let s = &r.search;
+        let set = run_set(baseline.blob, row.blob, s.inputs, s.sim, s.settings)?;
+        let score = score_key(Sha256::digest(&set), s.measures, r.score_plan, JUDGE);
         Ok(Evaluation {
             run: row.fact.key(),
             output: row.blob,
@@ -250,17 +291,17 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
     fn replay_baseline<'a>(&self, r: &'a Run) -> Result<Baseline<'a>> {
         let e = self.evaluation(r, &self.grown(r, r.seed.genome.hash())?)?;
         let row = self.read(Key(Kind::Score, e.score.0))?;
-        let mut port = Replay::new(&self.blobs.get(row.blob)?)?;
-        let base = Baseline::new(
-            r.plan,
-            &r.document,
-            &r.seed.genome,
-            &mut port,
-            Replay::summary,
-        )
-        .map_err(judge_error)?;
-        port.end()?;
-        Ok(base)
+        let recording = self.blobs.get(row.blob)?;
+        rejudge_baseline(r.plan, &r.document, &r.seed.genome, &recording)
+    }
+    /// The body run of a genome and its score, if it has an output (D-82).
+    pub(super) fn judged(&self, r: &Run, g: GenomeHash) -> Result<Vec<Key>> {
+        let row = self.grown(r, g)?;
+        let mut keys = vec![row.fact.key()];
+        if self.growth_result(&row)?.1.is_none() {
+            keys.push(Key(Kind::Score, self.evaluation(r, &row)?.score.0));
+        }
+        Ok(keys)
     }
     fn save_score(
         &mut self,
@@ -286,7 +327,7 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         let row = self.read(key)?;
         Ok((row.blob, gate(&row)?))
     }
-    fn replay(&self, r: &Run, children: &[Child]) -> Result<Vec<Option<Survivor>>> {
+    pub(super) fn replay(&self, r: &Run, children: &[Child]) -> Result<Vec<Option<Survivor>>> {
         let base = self.replay_baseline(r)?;
         children
             .iter()
@@ -297,16 +338,12 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
                 }
                 let e = self.evaluation(r, &row)?;
                 let score = self.read(Key(Kind::Score, e.score.0))?;
-                let mut port = Replay::new(&self.blobs.get(score.blob)?)?;
-                let judged = base.judge(&c.genome, &mut port, Replay::summary);
-                port.end()?;
-                match judged {
-                    Ok(s) if gate(&score)?.is_none() => Ok(Some(s)),
-                    Err(JudgeError::Gate(reason)) if gate(&score)?.as_ref() == Some(&reason) => {
-                        Ok(None)
-                    }
-                    _ => Err(Error::Recording),
-                }
+                rejudge(
+                    &base,
+                    &c.genome,
+                    &self.blobs.get(score.blob)?,
+                    gate(&score)?,
+                )
             })
             .collect()
     }
@@ -320,20 +357,7 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         else {
             return Err(store::Error::Corrupt.into());
         };
-        let value = decode(&self.blobs.get(row.blob)?)?;
-        let genes = value
-            .as_object()
-            .ok_or(store::Error::Corrupt)?
-            .iter()
-            .map(|(k, v)| {
-                let n = v
-                    .as_str()
-                    .and_then(|s| s.parse().ok())
-                    .ok_or(store::Error::Corrupt)?;
-                Ok((k.clone(), GeneValue::Int(n)))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let genome = Genome::new(genes).map_err(|_| store::Error::Corrupt)?;
+        let genome = read_genes(&self.blobs.get(row.blob)?)?;
         if owner != season || genome.hash() != genome_hash {
             return Err(store::Error::Corrupt.into());
         }

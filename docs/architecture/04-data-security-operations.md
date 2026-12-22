@@ -248,8 +248,9 @@ Two kinds of data, kept apart on purpose:
 | `sporo debug` | one candidate on one input: backtrace, fuel profile (R-ARC-07) | a level-2 replay of one run (§7.4) |
 | `sporo replay` | whether a fossil or a season still replays | §7.4 |
 | `sporo step` | one season step at a time (R-LRN-06) | the season transition function, called once (§3.4) |
-| `sporo run FILE [--workers N]` | run id, each season, best candidate and score | checked setup, fast mode, seeded recheck (D-75) |
+| `sporo run FILE [--workers N]` | run id, each season, best candidate and score, the promotion test, a passed fossil's file | checked setup, fast mode, seeded recheck (D-75) |
 | `sporo run abandon RUN_ID` | release an unfinished run permanently | all open seasons and Current elites (D-75) |
+| `sporo fossil check FILE`, `sporo fossil export FOSSIL BUNDLE` | whether a fossil or bundle still proves its hashes and output; a bundle that needs no store | the file, and the store for a plain fossil (D-82) |
 | `sporo plan check`, `sporo plan show`, `explain` | the checked plan; an error code's meaning | the plan IR; the error catalogue |
 | `sporo cost` | money and CPU per niche, season and fossil (R-AI-08) | `budget`, `ai_calls`, fuel on run rows, job events |
 | `sporo habitat check` | whether a simulator keeps the contract | the habitat suite (§6.3) |

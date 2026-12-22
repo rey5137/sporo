@@ -7,7 +7,10 @@ use sporo_core::{
     json::{canonical_json, parse},
     plan::{Plan, valid_name},
 };
-use sporo_core::{plan::gene_path, wire::canonical};
+use sporo_core::{
+    plan::gene_path,
+    wire::{canonical, decode, decode_large_integer, encode_large_integers},
+};
 use sporo_sandbox::{Field, Gene, Item, Outcome, Sandbox, SandboxSettings, Template, Value};
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -99,17 +102,51 @@ impl Manifest {
         Ok(tuned)
     }
 
-    pub fn read(text: &str) -> Result<Self> {
+    /// `wasmtime` is the version the manifest must pin: the engine's own, or a stored fossil's.
+    pub fn read(text: &str, wasmtime: &str) -> Result<Self> {
         let raw: toml::Table = toml::from_str(text).map_err(message)?;
         let format = raw.get("format").ok_or("missing template format")?;
         if format.as_integer() != Some(1) {
             return Err(format!("unknown template format {format}"));
         }
-        let m: Self = raw.try_into().map_err(message)?;
+        raw.try_into::<Self>().map_err(message)?.validate(wasmtime)
+    }
+
+    /// Read back `document`, with a large bound as a number again (RFC 0003 §3).
+    pub fn stored(bytes: &[u8], wasmtime: &str) -> Result<Self> {
+        let mut raw = decode(bytes)?;
+        if raw["format"] != 1 {
+            return Err(format!("unknown template format {}", raw["format"]));
+        }
+        for rule in raw["rules"].as_object_mut().into_iter().flatten() {
+            for bound in ["min", "max"] {
+                if let Some(Json::String(s)) = rule.1.get(bound) {
+                    rule.1[bound] = decode_large_integer(s)
+                        .ok_or_else(|| format!("{} {bound} is no large integer", rule.0))?
+                        .into();
+                }
+            }
+        }
+        let m: Self = serde_json::from_value(raw).map_err(message)?;
+        if m.document()? != bytes {
+            return Err("template manifest is not in the canonical form".into());
+        }
+        m.validate(wasmtime)
+    }
+
+    /// The canonical bytes behind the template hash (D-63).
+    pub fn document(&self) -> Result<Vec<u8>> {
+        let mut document = serde_json::to_value(self).map_err(message)?;
+        encode_large_integers(&mut document);
+        canonical(&document)
+    }
+
+    fn validate(self, wasmtime: &str) -> Result<Self> {
+        let m = self;
         if m.name != "number-tuning"
             || m.world != "sporo:body/number-tuning@0.1.0"
             || m.toolchain != "1.100.1"
-            || m.wasmtime != format!("={}", SandboxSettings::VERSION)
+            || m.wasmtime != format!("={wasmtime}")
             || m.sha256.len() != 64
             || !m
                 .sha256
@@ -147,6 +184,24 @@ impl Manifest {
             }
             _ => Err(format!("unknown gene or invalid value {name}")),
         }
+    }
+
+    /// Read a stored baseline back (D-74, RFC 0003 §3). Only a field without a choice rule can hold an
+    /// integer that was written as a string.
+    fn restore(&self, document: &Json) -> Result<Json> {
+        let mut raw = document.clone();
+        let tables = raw.as_object_mut().into_iter().flatten();
+        let rows = tables.flat_map(|(_, rows)| rows.as_object_mut().into_iter().flatten());
+        for (name, value) in rows.flat_map(|(_, row)| row.as_object_mut().into_iter().flatten()) {
+            if let Json::String(s) = value
+                && !matches!(self.rules.get(name), Some(Rule::Choice { .. }))
+            {
+                *value = decode_large_integer(s)
+                    .ok_or_else(|| format!("{name} {s:?} is no large integer"))?
+                    .into();
+            }
+        }
+        Ok(raw)
     }
 
     // BTreeMap traversal fixes table, item and field order to UTF-8 bytes.
@@ -271,8 +326,10 @@ pub struct Body {
 }
 impl Grow {
     pub fn load(dir: &Path, sandbox: &mut Sandbox) -> Result<Self> {
-        let manifest =
-            Manifest::read(&fs::read_to_string(dir.join("template.toml")).map_err(message)?)?;
+        let manifest = Manifest::read(
+            &fs::read_to_string(dir.join("template.toml")).map_err(message)?,
+            SandboxSettings::VERSION,
+        )?;
         let bytes = fs::read(dir.join("number-tuning.wasm")).map_err(message)?;
         Self::from_component(manifest, &bytes, sandbox)
     }
@@ -281,9 +338,7 @@ impl Grow {
         if wasm.to_string() != manifest.sha256 {
             return Err("template sha256 mismatch".into());
         }
-        let mut document = serde_json::to_value(&manifest).map_err(message)?;
-        sporo_core::wire::encode_large_integers(&mut document);
-        let hash = TemplateHash::derive(Sha256::digest(&canonical(&document)?), wasm);
+        let hash = TemplateHash::derive(Sha256::digest(&manifest.document()?), wasm);
         let template = sandbox.template(bytes).map_err(message)?;
         Ok(Self {
             manifest,
@@ -291,6 +346,16 @@ impl Grow {
             settings: sandbox.settings(),
             hash,
         })
+    }
+
+    /// Load a template from the two blobs a fossil names, on the settings of `sandbox` (D-82).
+    pub fn from_stored(
+        manifest: &[u8],
+        bytes: &[u8],
+        wasmtime: &str,
+        sandbox: &mut Sandbox,
+    ) -> Result<Self> {
+        Self::from_component(Manifest::stored(manifest, wasmtime)?, bytes, sandbox)
     }
 
     pub fn manifest(&self) -> &Manifest {
@@ -362,8 +427,8 @@ impl Grow {
         };
         let mut tuned = self.manifest.apply(baseline, &items, &genes, output)?;
         let mut original = baseline.clone();
-        sporo_core::wire::encode_large_integers(&mut original);
-        sporo_core::wire::encode_large_integers(&mut tuned);
+        encode_large_integers(&mut original);
+        encode_large_integers(&mut tuned);
         Ok(Body {
             hash: BodyHash::derive(
                 self.hash,
@@ -500,5 +565,8 @@ impl Grower for Grow {
                 .fuel
                 .ok_or_else(|| GrowthError::InvalidInput("missing fuel".into()))?,
         })
+    }
+    fn restore(&self, document: &Json) -> Result<Json> {
+        self.manifest.restore(document)
     }
 }

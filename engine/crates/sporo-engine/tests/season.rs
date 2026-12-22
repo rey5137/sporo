@@ -87,6 +87,9 @@ struct Spy {
     selections: Mutex<Vec<Vec<usize>>>,
 }
 impl Grower for Spy {
+    fn restore(&self, document: &Value) -> std::result::Result<Value, String> {
+        Ok(document.clone())
+    }
     fn settings(&self) -> SandboxSettings {
         SandboxSettings::new(500, 1)
     }
@@ -419,6 +422,13 @@ fn restored_score_sources() {
             keys.filter(|k| k.0 == Kind::Score).collect::<Vec<_>>()
         };
         let before = scores(&m);
+        // D-82. A current elite keeps its score, so retire them all first.
+        for key in m.keys().unwrap() {
+            if m.read(key, 1).unwrap().status == Status::Current {
+                m.status(&b, key, Status::Current, Status::Retired, 1)
+                    .unwrap();
+            }
+        }
         m.collect(&mut b, 1, 0).unwrap();
         assert_eq!(scores(&m), []);
         search(&mut m, &mut b, &spy, version);
@@ -883,6 +893,16 @@ impl MetaStore for Watch<'_, Sqlite> {
             self.0.insert(b, f, h, links, expiry, now)
         })
     }
+    fn propose(
+        &mut self,
+        b: &dyn BlobStore,
+        f: &Fact,
+        h: Sha256,
+        links: &[Key],
+        now: i64,
+    ) -> store::Result<()> {
+        self.1.write(|| self.0.propose(b, f, h, links, now))
+    }
     fn read(&self, key: Key, now: i64) -> store::Result<Row> {
         if self.1.fail_read == Some(key) {
             return Err(store::Error::Missing);
@@ -1192,10 +1212,42 @@ fn sweep_open() {
         }
     }
     calm(0).compare(&Snapshot::new(&m, &b));
+    let scores = |m: &Sqlite| {
+        let keys = m.keys().unwrap().into_iter();
+        keys.filter(|k| k.0 == Kind::Score).collect::<BTreeSet<_>>()
+    };
+    let all = scores(&m);
     m.collect(&mut b, 2, 1).unwrap();
     m.collect(&mut b, 3, 1).unwrap();
-    assert!(!m.keys().unwrap().iter().any(|k| k.0 == Kind::Score));
-    assert!(m.keys().unwrap().iter().any(|k| k.0 == Kind::Elite));
+    // D-74 item 11. Only a current elite's score and the baseline's survive the last season.
+    let elites: Vec<_> = m
+        .keys()
+        .unwrap()
+        .into_iter()
+        .map(|key| m.read(key, 3).unwrap())
+        .filter(|row| row.status == Status::Current)
+        .collect();
+    let linked = |kind| {
+        let of = |row: &Row| row.links.iter().copied().filter(|k| k.0 == kind).collect();
+        elites.iter().map(of).collect::<Vec<BTreeSet<_>>>()
+    };
+    let genome = |row: &Row| match row.fact {
+        Fact::Elite { cand_id, .. } => m.read(Key(Kind::Candidate, cand_id), 3).unwrap().blob,
+        _ => unreachable!(),
+    };
+    let genomes: BTreeSet<_> = elites.iter().map(genome).collect();
+    assert!(genomes.len() > 1);
+    for kind in [Kind::Run, Kind::Score] {
+        let links = linked(kind);
+        // Each elite holds the baseline's row, and its own one for each other genome.
+        let shared = links[1..].iter().fold(links[0].clone(), |a, b| &a & b);
+        assert_eq!(shared.len(), 1, "{kind:?}");
+        assert!(links.iter().all(|l| l.len() <= 2));
+        assert_eq!(links.iter().collect::<BTreeSet<_>>().len(), genomes.len());
+    }
+    let linked: BTreeSet<_> = linked(Kind::Score).into_iter().flatten().collect();
+    assert!(linked.len() < all.len());
+    assert_eq!(scores(&m), linked);
 }
 
 /// AC-M1-17. A failing threshold has exactly the same text during replay.

@@ -1,11 +1,12 @@
 //! Paired, stratified promotion and owner-free matrix replay (R-M1-03, D-35, D-72).
 use super::{Error, Played, measure, score, score_scopes};
 use sporo_core::{
-    hash::{InputSetHash, SettingsHash, test_settings_hash},
+    hash::{InputSetHash, SettingsHash},
     input::Unit,
     json::{Json, canonical_json, parse},
     measure::{MeasureSet, Value},
     plan::{Plan, ScoreLine},
+    promotion::TestRule,
     streams::{Stream, bootstrap_key},
 };
 use std::collections::BTreeMap;
@@ -16,18 +17,24 @@ const MINIMUM: f64 = 0.05;
 const PER_STRATUM: usize = 20;
 const TOTAL: usize = 60;
 
+/// Read-only, for the fossil of a candidate that passed (D-80).
+pub const TEST: TestRule = TestRule {
+    resamples: RESAMPLES as u64,
+    lower_index: LOWER as u64,
+    minimum_gain: MINIMUM,
+    units_per_stratum: PER_STRATUM as u64,
+    units_total: TOTAL as u64,
+};
+
 pub fn settings_hash() -> SettingsHash {
     settings(MINIMUM)
 }
-fn settings(minimum: f64) -> SettingsHash {
-    test_settings_hash(
-        RESAMPLES as u64,
-        LOWER as u64,
-        minimum,
-        PER_STRATUM as u64,
-        TOTAL as u64,
-        1,
-    )
+fn settings(minimum_gain: f64) -> SettingsHash {
+    TestRule {
+        minimum_gain,
+        ..TEST
+    }
+    .hash(crate::VERSION)
 }
 
 #[derive(Debug, PartialEq)]
@@ -80,7 +87,7 @@ pub struct Matrix {
 }
 
 fn gain(lines: &[ScoreLine<'_>], pairs: impl Iterator<Item = (f64, f64)>) -> f64 {
-    score(lines.iter().copied().zip(pairs), |_| {}).unwrap_or(f64::NEG_INFINITY)
+    score(lines.iter().copied().zip(pairs), |_, _, _| {}).unwrap_or(f64::NEG_INFINITY)
 }
 
 fn strata<E>(plan: &Plan, a: &[Unit], b: &[Unit]) -> Result<Vec<Vec<usize>>, Error<E>> {

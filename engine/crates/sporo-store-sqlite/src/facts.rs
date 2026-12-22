@@ -81,6 +81,7 @@ pub(super) fn project(db: &Connection, id: i64, blob: Sha256, fact: &Fact) -> Re
             fossil_id,
             cand_id,
             engine_signature,
+            ..
         } => db.execute(
             "INSERT INTO fossils VALUES (?,?,?,?,?)",
             params![

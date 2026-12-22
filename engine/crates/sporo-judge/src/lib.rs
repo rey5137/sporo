@@ -11,9 +11,12 @@ use std::{cmp::Ordering, collections::BTreeMap};
 
 mod paired;
 pub use paired::{
-    Matrix, MatrixError, Promotion, SizeError, Verdict, check_sizes, paired, recompute,
+    Matrix, MatrixError, Promotion, SizeError, TEST, Verdict, check_sizes, paired, recompute,
     settings_hash,
 };
+
+/// Part of every score key and of the test settings (D-72, D-74).
+pub const VERSION: u64 = 1;
 
 #[derive(Debug, PartialEq)]
 pub enum Error<E> {
@@ -24,9 +27,19 @@ pub enum Error<E> {
     Size(SizeError),
 }
 
+/// One score line: its raw measures and what it adds before the weight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gain {
+    pub baseline: f64,
+    pub candidate: f64,
+    pub gain: f64,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Score {
     pub normalized: Vec<f64>,
+    /// In plan order, like `normalized`.
+    pub lines: Vec<Gain>,
     pub value: f64,
 }
 
@@ -259,35 +272,57 @@ fn gates<E>(
     })
 }
 
+/// Score recorded raw measures again, as `(baseline, candidate)` pairs in plan order: overall
+/// first, then each niche. None unless there is one pair for each line and scope.
+pub fn rescore(plan: &Plan, pairs: &[Vec<(f64, f64)>]) -> Option<Vec<Score>> {
+    let count = plan.lines().count();
+    if pairs.len() != scopes(plan).count() || pairs.iter().any(|row| row.len() != count) {
+        return None;
+    }
+    let (base, values): (Raw, Raw) = pairs.iter().map(|row| row.iter().copied().unzip()).unzip();
+    score_scopes::<()>(plan, &base, &values).ok()
+}
+
 fn score_scopes<E>(plan: &Plan, base: &Raw, values: &Raw) -> Result<Vec<Score>, Error<E>> {
     scopes(plan)
         .enumerate()
         .map(|(i, scope)| {
-            let mut normalized = Vec::new();
+            let (mut normalized, mut lines) = (Vec::new(), Vec::new());
             let pairs = base[i].iter().copied().zip(values[i].iter().copied());
-            let value =
-                score(plan.lines().zip(pairs), |n| normalized.push(n)).map_err(|failure| {
-                    let scope = scope.unwrap_or("all");
-                    match failure {
-                        Failure::Baseline(index, name, base) => {
-                            let reason = if base < 0. {
-                                "is negative"
-                            } else if base == 0. {
-                                "requires scale"
-                            } else {
-                                "refuses scale"
-                            };
-                            Error::Setup(format!(
-                                "line {} {name} in {scope}: baseline {base} {reason}",
-                                index + 1
-                            ))
-                        }
-                        Failure::NonFinite(name) => {
-                            Error::Gate(format!("{name} non-finite score in {scope}"))
-                        }
+            let record = |(baseline, candidate), n, gain| {
+                normalized.push(n);
+                lines.push(Gain {
+                    baseline,
+                    candidate,
+                    gain,
+                });
+            };
+            let value = score(plan.lines().zip(pairs), record).map_err(|failure| {
+                let scope = scope.unwrap_or("all");
+                match failure {
+                    Failure::Baseline(index, name, base) => {
+                        let reason = if base < 0. {
+                            "is negative"
+                        } else if base == 0. {
+                            "requires scale"
+                        } else {
+                            "refuses scale"
+                        };
+                        Error::Setup(format!(
+                            "line {} {name} in {scope}: baseline {base} {reason}",
+                            index + 1
+                        ))
                     }
-                })?;
-            Ok(Score { normalized, value })
+                    Failure::NonFinite(name) => {
+                        Error::Gate(format!("{name} non-finite score in {scope}"))
+                    }
+                }
+            })?;
+            Ok(Score {
+                normalized,
+                lines,
+                value,
+            })
         })
         .collect()
 }
@@ -300,7 +335,7 @@ enum Failure<'a> {
 // R-SEA-06. Reuse the same arithmetic for train, bootstrap and vault replay.
 fn score<'a>(
     lines: impl Iterator<Item = (ScoreLine<'a>, (f64, f64))>,
-    mut record: impl FnMut(f64),
+    mut record: impl FnMut((f64, f64), f64, f64),
 ) -> Result<f64, Failure<'a>> {
     let (mut sum, mut weight) = (0., 0.);
     for (i, (line, (base, value))) in lines.enumerate() {
@@ -309,11 +344,11 @@ fn score<'a>(
             (false, None) if base > 0. => value / base,
             _ => return Err(Failure::Baseline(i, line.measure, base)),
         };
-        record(n);
         let gain = match line.direction {
             Direction::Less => 1. - n,
             Direction::More => n - 1.,
         };
+        record((base, value), n, gain);
         sum += line.weight * gain;
         weight += line.weight;
         if !base.is_finite() || !n.is_finite() || !sum.is_finite() || !weight.is_finite() {

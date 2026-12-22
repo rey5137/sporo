@@ -1,7 +1,7 @@
 //! One canonical JSON request to the promotion runner and its closed reply (D-79, INV-2).
 //! No reply field can carry a case, a unit, a reason, a row or a raw measure.
 use crate::{
-    hash::{InputSetHash, Sha256, TestKey},
+    hash::{InputSetHash, SettingsHash, Sha256, TestKey, test_settings_hash},
     measure::Value,
     store::reference,
     wire::{canonical, decode, decode_f64, encode_f64, json},
@@ -108,6 +108,28 @@ pub struct Tested {
     pub units: u64,
     pub set: InputSetHash,
     pub key: TestKey,
+}
+
+/// The public bar of the test. With the judge version it gives the settings hash (D-63, D-80).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TestRule {
+    pub resamples: u64,
+    pub lower_index: u64,
+    pub minimum_gain: f64,
+    pub units_per_stratum: u64,
+    pub units_total: u64,
+}
+impl TestRule {
+    pub fn hash(&self, judge_version: u64) -> SettingsHash {
+        test_settings_hash(
+            self.resamples,
+            self.lower_index,
+            self.minimum_gain,
+            self.units_per_stratum,
+            self.units_total,
+            judge_version,
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -4,16 +4,19 @@ const TEXT: &str = include_str!("../tests/manifest.toml");
 
 #[test]
 fn manifest_round_trip() {
-    let m = Manifest::read(TEXT).unwrap();
-    assert_eq!(m, Manifest::read(&toml::to_string(&m).unwrap()).unwrap());
+    let m = Manifest::read(TEXT, SandboxSettings::VERSION).unwrap();
     assert_eq!(
-        Manifest::read("format=9").unwrap_err(),
+        m,
+        Manifest::read(&toml::to_string(&m).unwrap(), SandboxSettings::VERSION).unwrap()
+    );
+    assert_eq!(
+        Manifest::read("format=9", SandboxSettings::VERSION).unwrap_err(),
         "unknown template format 9"
     );
     for bad in ["=52.0.0", "1.100.1", "sporo:body", "creatures"] {
-        assert!(Manifest::read(&TEXT.replace(bad, "BAD!")).is_err());
+        assert!(Manifest::read(&TEXT.replace(bad, "BAD!"), SandboxSettings::VERSION).is_err());
     }
-    assert!(Manifest::read(&TEXT.replace("blue", "red")).is_err());
+    assert!(Manifest::read(&TEXT.replace("blue", "red"), SandboxSettings::VERSION).is_err());
 }
 
 #[test]
@@ -28,7 +31,7 @@ fn source_limit() {
 
 #[test]
 fn typed_genes_before_instantiation() {
-    let m = Manifest::read(TEXT).unwrap();
+    let m = Manifest::read(TEXT, SandboxSettings::VERSION).unwrap();
     let baseline = serde_json::json!({"creatures":{"10":{"attack":1},"1":{"attack":2,"color":"red","other":0}}});
     let items = m.items(&baseline).unwrap();
     assert_eq!((&items[0].id[..], &items[1].id[..]), ("1", "10"));
@@ -50,7 +53,7 @@ fn typed_genes_before_instantiation() {
 
 #[test]
 fn locm_baseline() {
-    let m = Manifest::read(TEXT).unwrap();
+    let m = Manifest::read(TEXT, SandboxSettings::VERSION).unwrap();
     let setup = sporo_plan::setup(include_bytes!("../../../../examples/cardgame.toml")).unwrap();
     let sim = sporo_plan::manifest(
         include_bytes!("../../../../habitats/bot_matches.sim.toml"),
@@ -175,7 +178,7 @@ mod variants {
 
 #[test]
 fn guest_output_contract() {
-    let m = Manifest::read(TEXT).unwrap();
+    let m = Manifest::read(TEXT, SandboxSettings::VERSION).unwrap();
     let baseline = serde_json::json!({"creatures":{"1":{"attack":1,"color":"red","cost":2}}});
     let genome = Genome::new([
         ("creatures.1.attack", GeneValue::Int(3)),
@@ -207,5 +210,58 @@ fn guest_output_contract() {
             ),
             "change {change}"
         );
+    }
+}
+
+/// AC-M1-20. The stored manifest and baseline give back exact large integers and nothing else.
+#[test]
+fn stored_documents_read_back() {
+    let version = SandboxSettings::VERSION;
+    let text =
+        format!("{TEXT}\nhuge={{kind=\"integer\",min=-9007199254740993,max=9223372036854775807}}");
+    let m = Manifest::read(&text, version).unwrap();
+    let bytes = m.document().unwrap();
+    let json = String::from_utf8(bytes.clone()).unwrap();
+    assert!(json.contains(r#""max":"9223372036854775807","min":"-9007199254740993""#));
+    assert_eq!(Manifest::stored(&bytes, version), Ok(m));
+    // The pin is the caller's, in both readers.
+    assert!(Manifest::stored(&bytes, "51.0.0").is_err());
+    let older = text.replace(&format!("={version}"), "=51.0.0");
+    let older = Manifest::read(&older, "51.0.0").unwrap();
+    assert_eq!(
+        Manifest::stored(&older.document().unwrap(), "51.0.0"),
+        Ok(older)
+    );
+    for (from, to) in [
+        // A small or oddly spelled integer, a string elsewhere, another spelling of the document.
+        (r#""-9007199254740993""#, r#""-9007199254740991""#),
+        (r#""-9007199254740993""#, r#""-09007199254740993""#),
+        (r#""9223372036854775807""#, r#""9223372036854775808""#),
+        (r#""min":0"#, r#""min":"0""#),
+        (r#""format":1"#, r#""format": 1"#),
+        (r#""format":1"#, r#""format":2"#),
+    ] {
+        assert!(json.contains(from), "{from}");
+        let bad = json.replacen(from, to, 1);
+        assert!(Manifest::stored(bad.as_bytes(), version).is_err(), "{to}");
+    }
+
+    let m = Manifest::read(TEXT, version).unwrap();
+    let stored = |attack: &str| serde_json::json!({"creatures":{"1":{"attack":attack,"color":"red","cost":1}}});
+    for n in [9007199254740992_i64, -9007199254740993, i64::MAX, i64::MIN] {
+        let raw = m.restore(&stored(&n.to_string())).unwrap();
+        assert_eq!(raw["creatures"]["1"]["attack"].as_i64(), Some(n));
+        let mut again = raw;
+        encode_large_integers(&mut again);
+        assert_eq!(again, stored(&n.to_string()));
+    }
+    for bad in [
+        "9007199254740991",
+        "+9007199254740993",
+        "9223372036854775808",
+        "red",
+        "",
+    ] {
+        assert!(m.restore(&stored(bad)).is_err(), "{bad}");
     }
 }

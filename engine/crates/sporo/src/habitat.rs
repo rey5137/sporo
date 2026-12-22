@@ -1,5 +1,6 @@
 use serde_json::Value;
 use sporo_habitat::{Habitat, decode};
+use sporo_sandbox::{Sandbox, SandboxSettings};
 use std::path::Path;
 
 fn finite(value: &toml::Value) -> bool {
@@ -75,16 +76,15 @@ pub fn check(
     Ok(())
 }
 
+/// The settings of every body, and the most a fossil from elsewhere may ask for (D-82).
+pub const SETTINGS: SandboxSettings = SandboxSettings::new(10_000_000, 64);
+pub const COMPONENT: &[u8] =
+    include_bytes!("../../../../templates/number-tuning/number-tuning.wasm");
+
 pub fn template(case: &str) -> Result<sporo_grow::Grow, String> {
     let setup_error = |e: String| format!("SP0064 {case} {e}");
-    let mut sandbox =
-        sporo_sandbox::Sandbox::new(sporo_sandbox::SandboxSettings::new(10_000_000, 64))
-            .map_err(|e| setup_error(e.to_string()))?;
-    let template = sporo_grow::Manifest::read(super::NUMBER_TUNING).map_err(setup_error)?;
-    sporo_grow::Grow::from_component(
-        template,
-        include_bytes!("../../../../templates/number-tuning/number-tuning.wasm"),
-        &mut sandbox,
-    )
-    .map_err(setup_error)
+    let mut sandbox = Sandbox::new(SETTINGS).map_err(|e| setup_error(e.to_string()))?;
+    let template = sporo_grow::Manifest::read(super::NUMBER_TUNING, SandboxSettings::VERSION)
+        .map_err(setup_error)?;
+    sporo_grow::Grow::from_component(template, COMPONENT, &mut sandbox).map_err(setup_error)
 }

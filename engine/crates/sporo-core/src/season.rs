@@ -131,6 +131,8 @@ pub trait Grower {
     fn settings(&self) -> SandboxSettings;
     fn seed(&self, plan: &Plan, baseline: &Value) -> Result<Seed, String>;
     fn grow(&self, plan: &Plan, baseline: &Value, genome: &Genome) -> Result<Growth, GrowthError>;
+    /// The baseline as growth needs it, from its stored document with large integers as strings (D-74).
+    fn restore(&self, document: &Value) -> Result<Value, String>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

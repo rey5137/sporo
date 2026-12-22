@@ -46,6 +46,7 @@ fn every_payload_hash_is_accounted_for() {
             fossil_id: next(),
             cand_id: next(),
             engine_signature: "s".into(),
+            blobs: vec![next(), next()],
         },
         Fact::Elite {
             elite_id: next(),

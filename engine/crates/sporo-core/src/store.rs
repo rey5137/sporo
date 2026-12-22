@@ -159,6 +159,8 @@ pub enum Fact {
         fossil_id: Sha256,
         cand_id: Sha256,
         engine_signature: String,
+        /// The parts of its bundle (D-82). An engine from before MVP1.15 does not see them.
+        blobs: Vec<Sha256>,
     },
     Elite {
         elite_id: Sha256,
@@ -250,7 +252,7 @@ pub fn references(fact: &Fact) -> (Vec<Sha256>, Vec<Key>) {
             ],
         ),
         Pain { input_hash, .. } => (vec![], vec![Key(Kind::Input, input_hash.0)]),
-        Fossil { cand_id, .. } => (vec![], vec![Key(Kind::Candidate, *cand_id)]),
+        Fossil { cand_id, blobs, .. } => (blobs.clone(), vec![Key(Kind::Candidate, *cand_id)]),
         Elite {
             season, cand_id, ..
         } => (
@@ -437,6 +439,16 @@ pub trait MetaStore {
         blob: Sha256,
         links: &[Key],
         expiry: Option<i64>,
+        now: i64,
+    ) -> Result<()>;
+    /// R-STO-03, D-82. Insert a fossil and set it to Proposed in one transaction. A repeat of the
+    /// same fossil succeeds and leaves a later status alone. Its first links stay.
+    fn propose(
+        &mut self,
+        b: &dyn BlobStore,
+        fact: &Fact,
+        blob: Sha256,
+        links: &[Key],
         now: i64,
     ) -> Result<()>;
     fn read(&self, key: Key, now: i64) -> Result<Row>;

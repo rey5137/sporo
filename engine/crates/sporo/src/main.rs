@@ -1,3 +1,4 @@
+mod fossil;
 mod habitat;
 mod inputs;
 mod judge;
@@ -59,6 +60,15 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
             .ok_or_else(usage)?;
         println!("{help}");
         return Ok(());
+    }
+    if let [cmd, action, file, rest @ ..] = args
+        && cmd == "fossil"
+    {
+        return match (action.to_str(), rest) {
+            (Some("check"), []) => fossil::check(Path::new(file)),
+            (Some("export"), [bundle]) => fossil::export(Path::new(file), Path::new(bundle)),
+            _ => Err(usage()),
+        };
     }
     if let [cmd, action, id] = args
         && cmd == "run"

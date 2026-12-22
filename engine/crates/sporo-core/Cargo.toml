@@ -11,6 +11,8 @@ workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
+# Only the fossil reader parses with it. The writer is part of the format (D-80).
+toml = { version = "=0.9.2", default-features = false, features = ["parse", "serde", "std"] }
 
 [dev-dependencies]
 proc-macro2 = "1"

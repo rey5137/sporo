@@ -1,6 +1,9 @@
 //! AC-M1-15. Fixed null experiment on independent draws from the same distribution.
 use super::*;
-use sporo_core::{hash::Sha256, streams::precheck_key};
+use sporo_core::{
+    hash::{Sha256, test_settings_hash},
+    streams::precheck_key,
+};
 
 struct Mean(Vec<f64>);
 impl MeasureSet for Mean {

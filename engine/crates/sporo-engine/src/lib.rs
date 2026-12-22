@@ -46,6 +46,7 @@ use sporo_organs::{
 use std::collections::BTreeMap;
 
 mod checks;
+pub mod fossil;
 mod jobs;
 mod measures;
 pub use jobs::{Work, plan};
@@ -66,11 +67,17 @@ pub enum Error {
     },
     Precheck(String),
     Abandoned(Sha256),
+    Fossil(fossil::Fault),
 }
 pub type Result<T> = std::result::Result<T, Error>;
 impl From<store::Error> for Error {
     fn from(e: store::Error) -> Self {
         Self::Store(e)
+    }
+}
+impl From<fossil::Fault> for Error {
+    fn from(e: fossil::Fault) -> Self {
+        Self::Fossil(e)
     }
 }
 impl From<sporo_organs::Error> for Error {
@@ -89,8 +96,59 @@ impl From<TupleError> for Error {
     }
 }
 
+/// The part of a compiled plan that a score depends on (D-74 item 8).
+fn score_plan(plan: &Value) -> Result<Vec<u8>> {
+    let t = &plan["thrive"];
+    Ok(canonical(
+        &json!({"must":t["must"],"less":t["less"],"more":t["more"],"niches":plan["niches"]}),
+    )?)
+}
+
+/// Canonical genes, as a genome row stores them. MVP 1 has integer genes only (D-22).
+fn genes(genome: &Genome) -> Result<Vec<u8>> {
+    let genes = genome
+        .genes()
+        .iter()
+        .map(|(path, v)| {
+            let GeneValue::Int(value) = v else {
+                unreachable!("integer plan")
+            };
+            (path, value.to_string())
+        })
+        .collect::<BTreeMap<_, _>>();
+    Ok(canonical(&json!(genes))?)
+}
+fn read_genes(bytes: &[u8]) -> Result<Genome> {
+    let value = decode(bytes)?;
+    let entries = value
+        .as_object()
+        .ok_or(store::Error::Corrupt)?
+        .iter()
+        .map(|(k, v)| {
+            let n = v
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .ok_or(store::Error::Corrupt)?;
+            Ok((k.clone(), GeneValue::Int(n)))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Genome::new(entries).map_err(|_| store::Error::Corrupt)?)
+}
+
+fn updated(frozen: &Niches, children: &[Child], scores: &[Option<Survivor>]) -> Result<Niches> {
+    Ok(frozen.update(
+        children
+            .iter()
+            .zip(scores)
+            .filter_map(|(c, s)| Some((c, s.as_ref()?))),
+    )?)
+}
+
 pub trait Store: MetaStore + Progress + TrainInputs + DecisionLog {}
 impl<T: MetaStore + Progress + TrainInputs + DecisionLog> Store for T {}
+
+/// No organ has senses yet, so every body grows from the empty ones.
+const NO_SENSES: &[u8] = b"{}";
 
 pub struct Engine<'a, G, S> {
     pub meta: &'a mut dyn Store,
@@ -231,11 +289,8 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
             version,
         };
         let id = search.id()?;
-        let t = &data["thrive"];
-        let score_bytes = canonical(
-            &json!({"must":t["must"],"less":t["less"],"more":t["more"],"niches":data["niches"]}),
-        )?;
-        let senses = canonical(&json!({}))?;
+        let score_bytes = score_plan(&data)?;
+        let senses = NO_SENSES.to_vec();
         let seed = self.grower.seed(plan, &raw)?;
         Ok(Run {
             plan,
@@ -374,18 +429,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
             let b = child.birth;
             let genome = child.genome.hash();
             let body = r.body(genome);
-            let genes = child
-                .genome
-                .genes()
-                .iter()
-                .map(|(path, v)| {
-                    let GeneValue::Int(value) = v else {
-                        unreachable!("integer plan")
-                    };
-                    (path, value.to_string())
-                })
-                .collect::<BTreeMap<_, _>>();
-            let bytes = canonical(&json!(genes))?;
+            let bytes = genes(&child.genome)?;
             self.save(
                 Fact::Genome {
                     genome_hash: genome,
@@ -441,21 +485,20 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         children: &[Child],
         scores: &[Option<Survivor>],
     ) -> Result<()> {
-        let updated = frozen.update(
-            children
-                .iter()
-                .zip(scores)
-                .filter_map(|(c, s)| Some((c, s.as_ref()?))),
-        )?;
+        let updated = updated(frozen, children, scores)?;
         let season = season_id(r.id, n);
         let (state, bytes) = updated.blob()?;
         let after = self.save(Fact::After { season, state }, &bytes, &[])?;
+        let baseline = self.judged(r, r.seed.genome.hash())?;
         for name in r.names() {
             let mut members = updated.archive(name).unwrap().values().collect::<Vec<_>>();
             members.sort_by(|a, b| a.rank().best_first(&b.rank()));
             for (rank, elite) in members.into_iter().enumerate() {
                 let cand_id = r.candidate(elite.birth())?;
                 let id = elite_id(season, name, cand_id)?;
+                let mut links = self.judged(r, elite.genome().hash())?;
+                links.extend(&baseline);
+                links.push(after);
                 let key = self.save(
                     Fact::Elite {
                         elite_id: id,
@@ -465,7 +508,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
                         cand_id,
                     },
                     &bytes,
-                    &[after],
+                    &links,
                 )?;
                 self.publish(key, Status::Saved, Status::Current)?;
             }
