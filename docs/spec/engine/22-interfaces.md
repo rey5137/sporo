@@ -94,38 +94,41 @@ hashes (`engine/24` R-DET-11).
 form is `mvp0/30` R-M0-08.
 
 ```toml
-[fossil]
-format = 1                       # layout version (RFC 0001); the engine's own sequence is set in MVP 1
-id = "route-2026-12-20-a3f9"
-plan = "sha256:9c1e..."
-genome = "sha256:51b0..."
-body = "sha256:e77d..."          # the WASM file
-sources = ["sha256:0a4c..."]     # AI-written code genes, if any
+[engine_fossil]                  # the engine's own sequence (D-80); MVP 0 files have [fossil]
+format = 1
+id = "5b1e..."                   # hash of this file without this line
+run = "c07d..."
+candidate = "91aa..."
+plan = "9c1e..."
+template = "e77d..."
+genome = "51b0..."
 senses_mode = "frozen"           # or "live": which senses the app gives it
-senses_snapshot = "sha256:4f2a..."
-season_seed = "0x5d1c..."
-parents = ["route-2026-12-17-77b2"]
 
-[pins]
-sporo = "0.3.1"
-sandbox_settings = "sha256:b2e8..."   # fuel, memory, float settings
-runtime_tested = "wasmtime <version>"
-toolchain = "rust-1.xx@sha256:..."     # container image digest
+[simulator]
+sim_id = "8f20..."
+guarantee = "checked"
 
-[score]
-gates = "all pass"
-late_orders = 2
-minutes_driven = 418
-baseline_or_tools = { late_orders = 3, minutes_driven = 431 }
-promotion_test = { vs_live = "pass", vs_baseline = "pass" }
+[sandbox]
+settings = "b2e8..."             # fuel, memory, float settings
+runtime_version = "52.0.0"
 
-[signature]
-engine = "minisign-ed25519:..."
+[judge]
+measure_id = "30c9..."
+
+[promotion]
+verdict = "pass"
+
+[changes]
+"creatures.12.attack" = [3, 2]   # baseline, winner
+
+[blobs]
+template_component = "0a4c..."   # the WASM file
 ```
 
-The numbers are made up, to show the shape only. An `id` is made from logical values (the season, a hash), never from
-the wall clock, so the same run writes the same file (INV-1). The `[signature]` table comes with signing (`Later`,
-`delivery/62` R-RDM-04).
+This is an excerpt with made-up values. RFC 0003 §1 and §2 fix every table, key and the canonical bytes. The `id` is a
+hash of the content, never the wall clock, so the same run writes the same file (INV-1). The file holds no signature.
+When signing comes (`Later`, `delivery/62` R-RDM-04), it goes into a separate file over `bundle_hash`. A bundle is the
+fossil followed by its blobs in one portable file (D-81).
 
 ## 5. The approval file (Later)
 
@@ -136,8 +139,8 @@ to the old fossil (`engine/25` R-SEC-05).
 ## 6. Format versions
 
 **R-IFC-09** `MVP1` **Every persisted or public format carries its own format version:** the fossil file, the
-approval file, a template's manifest, the compiled plan, an organ's saved state, the stores' layout, the simulator manifest, the project file and the simulator protocol
-(D-64, D-65). A reader
+bundle (D-81), the approval file, a template's manifest, the compiled plan, an organ's saved state, the stores' layout,
+the simulator manifest, the project file and the simulator protocol (D-64, D-65). A reader
 refuses a version it does not know and names it. A fossil file is never rewritten: a later engine still reads and
 replays every fossil format a release has written, and a suite of old fossils proves it (`engine/24` R-DET-12,
 R-DET-13).

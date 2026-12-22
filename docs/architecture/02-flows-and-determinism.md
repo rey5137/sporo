@@ -132,13 +132,16 @@ Design points:
 ### 5.4 Fossil creation and replay
 
 ```
- create:   S gathers by hash: plan, genome, body, sources, senses snapshot, season seed, parents, pins
+ create:   before the test, S gathers by hash: plan, baseline, genome, template, simulator ids,
+           output, season seed, parents, pins; it checks them and grows the output again  D-82
            score block  <- the candidate's train scorecard + the judge's verdict totals
-           fossil_id    <- logical values + a hash (never a time)                      R-IFC-07
-           bundle bytes <- the fossil file in canonical key order -> bundle_hash
+           fossil_id    <- hash of the file without its id line (never a time)         D-80
+           bundle_hash  <- SHA-256 of the canonical fossil file
            blob, then fossils row (state = proposed)
            file written into the registry folder; a person commits it                  R-REL-07
-           Later: S --bundle_hash--> signer --engine signature--> added to the file
+           Later: S --bundle_hash--> signer --engine signature--> a separate file (the fossil never changes)
+
+ check:    sporo fossil check <fossil or bundle>  (MVP 1: ids, scores, body regrown)    D-82
 
  replay:   sporo replay <fossil>
            read the file -> check format version and pins                              (8.2)
@@ -329,7 +332,7 @@ Three things can change under an old fossil: the sandbox runtime, the engine's o
 
 | What changes | Pinned where | How an old fossil keeps replaying |
 |---|---|---|
-| Wasmtime version | fossil `[pins]`; part of every `run_key` | before an upgrade, every live fossil's saved calls and every fossil in the corpus are re-run; the switch happens only if all outputs are equal (R-DET-13, FF-8) |
+| Wasmtime version | the fossil's `[sandbox]` pins; part of every `run_key` | before an upgrade, every live fossil's saved calls and every fossil in the corpus are re-run; the switch happens only if all outputs are equal (R-DET-13, FF-8) |
 | Sandbox settings | `settings_hash` in the pins and the `run_key` | the settings are data. The runner applies the pinned ones, not the current defaults |
 | Score math, tie rules | `judge_version` in the `score_key` | a version is never edited after release; a change is a new version next to the old one |
 | Seed derivation | `derivation` version on the season and in the pins | the same: versions live side by side |

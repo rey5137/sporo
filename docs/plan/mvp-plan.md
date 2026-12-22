@@ -59,9 +59,8 @@ Spec: `mvp1/31` (R-M1-01..07, AC-M1-01..38), `delivery/62` §1 and `reference/92
 - RFC 0002 is accepted (D-64 to D-68), before MVP1.3 and MVP1.4. It covers protocol v1, setup additions, the single
   manifest lookup rule, registered checks and
   measure thresholds, and a paper design of the economy. D-58 precedes MVP1.1.
-- Accept RFC 0003 before MVP1.15. Fix the R-IFC-07 example with a content id in place of the date-like id,
-  record SimId and MeasureId (defined by D-66), the guarantee and the template hash. Distinguish an engine fossil
-  from MVP 0's `format = 1`.
+- RFC 0003 is accepted (D-80 to D-82), before MVP1.15. It fixes the engine fossil, the bundle, when a run writes a
+  fossil and what the store keeps for it.
 - Accept a separate RFC for language Level 1 before MVP1.21, once both habitats exist (D-38).
 
 | Slice | Modules | Contents | Done when |
@@ -80,7 +79,7 @@ Spec: `mvp1/31` (R-M1-01..07, AC-M1-01..38), `delivery/62` §1 and `reference/92
 | MVP1.12 | `sporo-engine` | Drive the season state machine by compare-and-set. Plan keyed jobs and test kill-and-resume at every step. | AC-M1-17, AC-M1-35 |
 | MVP1.13 | `sporo-worker`, `sporo run` | Run the worker pool and fast mode. Recheck a sample each season in a fresh process. Stop and log divergence. Limit writes to the store and proposed fossil. | AC-M1-17, AC-M1-18, AC-M1-31, AC-M1-34, AC-M1-37 |
 | MVP1.14 | `sporo-judge-runner`, vault | Spawn the binary with sole access to `PromotionCap`. Isolate its simulator directory. Store the resample matrix, count every test, enforce test keys and close tested runs to more seasons. | AC-M1-15, AC-M1-19, AC-M1-30 |
-| MVP1.15 | fossil and bundle | Implement RFC 0003. Include MeasureId, SimId, guarantee, template hash, pins and versions. Round-trip the bundle and test the proposed fossil write. | AC-M1-20, AC-M1-37 |
+| MVP1.15 | fossil and bundle | Implement RFC 0003. Include MeasureId, SimId, guarantee, template hash, pins and versions. Add `sporo fossil check` and `sporo fossil export`. Round-trip the bundle and test the proposed fossil write. | AC-M1-20, AC-M1-37 |
 | MVP1.16 | `sporo-engine` replay | Replay a stored season from the stores and decisions log without rebuilding or calling the simulator or measures. Refuse a different engine version. | AC-M1-21 |
 | MVP1.17 | `sporo why`, `diff`, `debug` | Explain a decision from its trace, compare behaviour and debug one case. Hide promotion details. | AC-M1-22 |
 | MVP1.18 | measurements, card run, CI | Commit D-40 constants with host and path removed. Derive defaults, run the short card setup (25 seasons, D-76) with one and four workers in a separate CI workflow started by hand and compare a short golden run on every runner. | AC-M1-11, AC-M1-23, AC-M1-24, AC-M1-28 |

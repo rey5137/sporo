@@ -88,7 +88,7 @@ judge as the children. Workers run in a thread pool sized by `--workers N` or av
 Apply D-75 for checks, restarts, reporting and `sporo run abandon`. A timeout is an infrastructure failure (D-61). For promotion spawn
 `sporo-judge-runner` with its own simulator working directory and sole access to promotion inputs and the vault.
 Ask it to check the set before the first season and to test the best candidate after the last (D-79).
-Search writes only to `.sporo/`. The fossil step may also write a proposed fossil. A person commits the proposal.
+Search writes only to `.sporo/`. The fossil step may also write a proposed fossil (D-82). A person commits the proposal.
 
 **R-M1-06** `MVP1` **Economy.** Put the paper design in RFC 0002. Time-box a search for a permissively licensed
 game and simulate it from its source if found. Otherwise build the fallback economy and document how the baseline
@@ -98,7 +98,7 @@ Use cohorts stratified by player type. Size the sample for the expected gain δ 
 with `n ≥ ((1.645 + 0.84)·σ/(δ − 0.05))²`, subject to R-M1-03. Report the baseline's raw measures, N and the
 best of N random genomes with the same budget.
 
-**R-M1-07** `MVP1` **Fossil.** RFC 0003 fixes the engine format and bundle before either is built. Identify a
+**R-M1-07** `MVP1` **Fossil.** RFC 0003 fixes the engine format, the bundle and their commands (D-80 to D-82). Identify a
 fossil by content. Record SimId, MeasureId, `guarantee = "checked"`, the template hash, pins, engine version and
 format version. Distinguish the engine format from MVP 0's `format = 1`. Replay a season on its original engine
 version from stored data and decisions.
@@ -126,7 +126,7 @@ version from stored data and decisions.
 | **AC-M1-17** | R-SEA-01, R-SEA-04, R-SEA-05, R-SCL-04 | Kill at each step and resume to byte-identical results. Only one competing compare-and-set succeeds. One job takes one child through A and B. Each survivor sees all train inputs. Niches filter units by tag. Repeat with serial execution and 1, 2 and 8 threads, including reordered completions. Test abandonment at handoff, refusals, repeat and cleanup. Resume across batch publication and play only missing cases after input changes. Verify the five-hash run set. |
 | **AC-M1-18** | R-CORE-20, R-DET-04, R-SEA-10 | In fast mode recheck a seeded sample every season. A simulator that diverges in season k stops the run, names the case and writes a decision. Check D-75 sample sizes, cache hits, case key on divergence and repeatability independent of batching. Restart must refuse the same case before simulation. |
 | **AC-M1-19** | R-SEC-04, R-SEC-06, R-SEC-09, R-M1-05, INV-2 | Only the spawned judge runner can construct `PromotionCap`. Search access to promotion inputs fails to compile. Search facts, blobs, decisions and output match with or without promotion data. The simulator never learns the split, also not from the order of its messages. Check separate working directories. No path opens the vault as a shared blob folder. A canary in promotion inputs never leaves the vault, on a verdict or an error. |
-| **AC-M1-20** | R-IFC-07, R-IFC-09, R-REL-10, R-M1-07 | Round-trip the fossil and bundle unchanged with all identities, guarantee, hash, pins and versions. Distinguish MVP 0 fossils and refuse unknown versions by name. |
+| **AC-M1-20** | R-IFC-07, R-IFC-09, R-REL-10, R-M1-07 | Round-trip the fossil and bundle unchanged with all identities, guarantee, hash, pins and versions. Distinguish MVP 0 fossils and refuse unknown versions by name. Refuse an edited byte and an edited score. Cover an integer of 2^53 or more and another Wasmtime pin. Check a bundle without a store and compare the regrown output (D-80 to D-82). |
 | **AC-M1-21** | R-QA-06, R-DET-12, R-DET-14 | Replay a stored season to the same winners with no rebuild, no simulator call and no measure call. Refuse another engine version. |
 | **AC-M1-22** | R-ARC-07, R-ARC-08, R-SEA-12 | On fixtures, `why` traces the deciding genes and rules, `diff` shows changed answers, the five biggest changes, measures and cost, and `debug` shows a named backtrace and fuel profile. For promotion show only category and count. |
 | **AC-M1-23** | R-SCL-04, D-40 | Measure sandbox start, simulator batch round trip and cases per second. Commit constants without host or path and derive job and worker defaults from them. |
@@ -134,7 +134,7 @@ version from stored data and decisions.
 | **AC-M1-25** | R-CORE-13, R-CORE-14, R-CORE-15, R-CORE-16, R-CORE-17, R-M1-06, D-18 | The economy beats its frozen baseline using only the contract and SDK. Report raw baseline measures and the equal-budget random comparison. A PR path check allows only `habitats/economy/` and its setup file `examples/economy.toml` (FF-12). |
 | **AC-M1-26** | R-LANG-07, D-38 | Under its own RFC, language Level 1 gives the same plan hash as TOML for both examples. This is outside the exit criteria. |
 | **AC-M1-27** | R-REL-10 | `CHANGELOG.md` follows Keep a Changelog. The release and its fossil both give SemVer 0.1.0. |
-| **AC-M1-28** | R-QA-07, R-QA-08 | Every CI runner repeats the same short seeded golden run. Compare the fossil, elites, scores and organ state byte for byte with the same fixture on every platform (FF-4). |
+| **AC-M1-28** | R-QA-07, R-QA-08 | Every CI runner repeats the same short seeded golden run. Compare the fossil, elites, scores and organ state byte for byte with the same fixture on every platform (FF-4). Pin one exact Python version, since SimId includes it (D-66). |
 | **AC-M1-29** | R-STO-06, R-CORE-15, R-M1-03, INV-2 | Import seeded JSONL twice without duplication. Refuse a split change and any case or unit shared across splits, including a shared unit in different cases. |
 | **AC-M1-30** | R-STO-08, R-M1-03, R-M0-17, D-60 | Import the MVP 0 log and refuse its spent sets for new tests. Verify the fresh LOCM set has a new hash. Refuse a spent set before the search starts. Refuse additional seasons after either verdict. The next run needs fresh inputs and only those form its set. Import refuses new rows of a tested set or with a claimed unit. The set and its counts skip stored ones. |
 | **AC-M1-31** | R-DET-06, R-M1-05, D-61 | A transient timeout leaves the winner unchanged. After at most three retries a persistent timeout stops the run and names the case. Neither removes nor scores a candidate. Compare stored facts with a clean run. Repeated failures after restart log distinct attempts. Resume succeeds. |
@@ -143,7 +143,7 @@ version from stored data and decisions.
 | **AC-M1-34** | R-CORE-08, R-M1-05 | Trace the baseline genome and a child through the same template, clock, sandbox settings, simulator, gates and judge. Equal genomes give equal results. Use the same worker path for both. Check equal card unit records and scores with and without input selection. |
 | **AC-M1-35** | R-ARC-01, R-CORE-10, INV-8 | A recording store verifies that engine reads and writes use only hashes. Refuse a reference by mutable name or path. |
 | **AC-M1-36** | R-IFC-09, R-CORE-18 | Round-trip the versioned plan, simulator and template manifests, organ state and store layout and check the protocol handshake version. For each format name and refuse an unknown version. Layout 2 refuses layout 1 before querying its tables. |
-| **AC-M1-37** | R-ARC-01, R-M1-05, INV-4 | Audit `sporo run` on pass and fail. Only the store and a proposed fossil may be written. The app stays untouched and no approval or commit is made. Hash every file including HEAD and index on success, baseline gate failure and divergence. Only `.sporo/` changes during search. |
+| **AC-M1-37** | R-ARC-01, R-M1-05, INV-4 | Audit `sporo run` on pass and fail. Only the store and a proposed fossil may be written. The app stays untouched and no approval or commit is made. Hash every file including HEAD and index on success, baseline gate failure and divergence. Only `.sporo/` changes during search. Crash at each fossil step and repeat. A file with other bytes under the fossil's name stays untouched (D-82). |
 | **AC-M1-38** | R-M1-06, R-RDM-05 | Check the game license and source or the fallback tuning method. Verify one commit pins all six design inputs by hash before any economy search. Check cohort strata and sample size. |
 
 ## 5. The MVP 1 form of the general rules

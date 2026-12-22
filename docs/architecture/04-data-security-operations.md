@@ -55,7 +55,8 @@ the runtime.
 | Plan IR | no, but hashed | `ir_version` inside the canonical bytes | a spec change | plans are never migrated in place: an old plan row stays; the same source compiles to a new plan with a new hash | old seasons keep their old plan |
 | Body world (WIT) | yes | the package version in the WIT file (R-IFC-01) | RFC | a template declares the world version it was built for; the runner keeps adapters for released versions | old bodies keep running |
 | Template manifest | yes (template authors) | `manifest_version` | RFC | read-old, write-new | old templates load |
-| Fossil file | yes | `format` in `[fossil]`; `[pins]` for everything else (§7.5) | RFC | never rewritten; readers accept every released version | **old fossils keep replaying** |
+| Fossil file | yes | `format` in `[engine_fossil]`, or in `[fossil]` for MVP 0 (D-80); the pins for everything else (§7.5) | RFC | never rewritten; readers accept every released version | **old fossils keep replaying** |
+| Bundle | yes | `format` in the header line (D-81) | RFC | never rewritten; readers accept every released version | old bundles keep checking |
 | Approval file | yes | `format` in the signed bytes | RFC | never rewritten | an old approval stays valid until its date |
 | Canonical JSON, `hash_tuple` | no, but under every hash | `derivation` and encoding versions in the pins | a spec change | a new version lives next to the old | old hashes stay valid |
 | Organ state blob (niche archives in MVP 1) | no | `format` in the blob | the organ's module | refuse unknown versions and keep the old blob | old seasons replay with the old blob |

@@ -34,7 +34,7 @@ each a file named by the SHA-256 of its bytes (a local folder at first, S3-compa
 | inputs | one saved input | input_hash, row blob hash, origin, day, niche, split, expires_at |
 | calls | one live call in the app | input_hash, senses_hash, fossil_id, output_hash, expires_at |
 | pains | one complaint test | pain_id, author, text, input_hash, check, status, expires_at |
-| fossils | one frozen winner | fossil_id, cand_id, bundle_hash, engine_signature, state |
+| fossils | one frozen winner | fossil_id, cand_id, bundle_hash, blob hashes (D-82), engine_signature (empty until signing), state |
 | deployments | one signed approval | env, fossil_id, seq, not_after, owner_signature |
 | devices | one enrolled device (for `herd`) | device_key, person, enrolled_by, revoked_at |
 | events | one line of the audit log | time, actor, kind, payload_hash |
@@ -74,6 +74,8 @@ Retain each divergence record blob as long as its season is retained (D-75).
 Runs, units and scores reach result batches. Saving units or a score again adds its current sources (D-77).
 Retain their case blobs too. Remove only the collected batch's index entries in the collection transaction. A case
 key is missing only after its last batch goes away.
+A proposed or live fossil keeps its run's whole history: the candidate, every body run and score of the run's seasons,
+the state after each season and every blob it names (D-82).
 Promotion rows are vault files. Sweep them there after their end date and the grace period. A shared copy from an
 older store is an orphan. Never sweep a test output (D-79).
 

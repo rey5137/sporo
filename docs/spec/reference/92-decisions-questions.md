@@ -524,6 +524,7 @@ Use D-62 framing for these version 1 tuples, in the field order shown.
 | `sporo/test/v1` | resamples, lower-bound index, minimum gain (binary64 bits), minimum units per stratum, minimum total units, judge version (each `u64`) |
 | `sporo/bootstrap/v1` | project seed (`u64`), promotion set (hash), test settings (hash) |
 | `sporo/promotion-test/v1` | run id, candidate id, promotion set, test settings (hashes) (D-79) |
+| `sporo/fossil/v1` | fossil file bytes without the `id` line and its LF (raw, no length prefix) (D-80) |
 | `sporo/sandbox/v1` | runtime and exact version (names), fuel counting, NaN canonicalization, relaxed SIMD, copy-on-write memory initialization, epoch interruption (each 0 or 1 as `u64`), fuel limit, fixed memory limit in 64 KiB pages and aggregate table element limit (each `u64`) |
 | `sporo/run/v1` | body, input, senses and sandbox settings (hashes), runtime version (name) |
 | `sporo/search/v1` | plan, template, SimId, MeasureId, simulator settings, sandbox settings, input set (hashes), engine version (name) |
@@ -772,6 +773,7 @@ introduce a map from organ names to state hashes.
 11. Observe in niche and child order. Save updated archives, publish each member as Current with rank
     starting at zero, best first, and retire previous elites. Status writes tolerate repeats. Bred children
     name parent candidates from the archives. Fresh children descend from season zero child zero of their niche.
+    From MVP1.15 an elite also links its body run and score, and the baseline's (D-82).
 12. After D-61 retries the claimed job goes directly to Failed with an `infra failed` decision. Report the
     case and stop at the current step. Resume without scoring or dropping the affected child on error.
     Invalid growth input is an engine fault. Release claims on driver errors. A new drive requeues a
@@ -929,9 +931,47 @@ version 1 stay unchanged. The card habitat reads only `ids` and `numbers`.
     season send `test` for the best candidate and print
     `promotion pass|fail|undefined lower <n> whole <n> set <hash> test <key>` or
     `promotion not tested: no fresh promotion inputs`. All four exit with 0. Running a tested setup again writes
-    nothing and prints the same line.
+    nothing and prints the same line. One exception: after a `pass` it may finish or restore the fossil
+    (D-82).
 
 → R-M1-03, R-M1-05, R-STO-01, R-STO-04, R-STO-08, R-SEC-04, AC-M1-13, AC-M1-15, AC-M1-19, AC-M1-30.
+
+**D-80 — Engine fossil format 1.** Approved 2026-12-22 (RFC 0003 §1, §2).
+
+The engine's fossil is `<root>/fossils/<simulate>-<id>.toml`. Its first table is `[engine_fossil]` with `format = 1`, a
+sequence of its own beside MVP 0's `[fossil]`. RFC 0003 §1 fixes the fields. The file has one spelling, set by the
+format and not by a TOML library, and a reader refuses any other bytes. `id` is `sporo/fossil/v1` (D-63) over the file
+without its `id` line. `bundle_hash` is the SHA-256 of the whole file. Real numbers carry exact bits and a printed
+form, and only the bits are compared. `[changes]` lists the genes that differ from the baseline. Any new key, value of
+`kind` or `guarantee`, or blob role raises the format and needs an RFC. This is stricter than RFC 0001. The file never
+holds a signature: a later engine signature over `bundle_hash` is a separate file. No date, host, path, worker count,
+case id or unit id enters the file.
+→ R-IFC-07, R-IFC-09, R-M1-07, INV-1, AC-M1-20, AC-M1-28.
+
+**D-81 — Bundle format 1.** Approved 2026-12-22 (RFC 0003 §3).
+
+A `.sporo-bundle` file is one canonical JSON header line, then the fossil and the blobs of `[blobs]` in fixed order
+with nothing between them. The blobs are the plan, baseline, genome, template manifest and component, the simulator
+and settings preimages of D-66, and the output. The header is at most 64 KiB and the total at most 256 MiB, both
+checked before allocating. The bundle leaves out train data, recorded measures and the owner's simulator files. So it
+proves the body, output and ids, while the measures and the promotion result are recorded, not proved. Git holds only
+the TOML file. A bundle is made on request.
+→ R-IFC-09, R-M1-07, R-SEC-08, AC-M1-20.
+
+**D-82 — Fossil creation, retention and commands.** Approved 2026-12-22 (RFC 0003 §4, §5).
+
+1. **Before the test.** After the last season build and check every part except `[promotion]` and the id. A failure
+   stops before the claim, so the promotion set stays unspent.
+2. **After a `pass`.** Save the fossil blob, insert its row as Proposed, then publish the file by a synced temporary
+   file and a rename that never replaces. A repeat of the same run finishes a crashed step. It never moves a row's
+   status back and never touches a file with other bytes. `fail`, `undefined` and an untested run write no fossil.
+3. **Retention.** The row links the run's whole history: candidate, every body run and score of its seasons, the
+   states after each season and every named blob. The links are fixed at the first insert. The blob list lives in the
+   fact's payload, so store layout 2 stays.
+4. **Commands.** `sporo fossil check <file>` reads a fossil or a bundle, derives its hashes from the file's own pins
+   and grows the output again. It writes nothing and never starts the simulator, a measure or the judge runner.
+   `sporo fossil export <fossil> <bundle>` runs the same check first. There is no import.
+→ R-M1-05, R-M1-07, R-STO-03, R-STO-04, R-DET-14, INV-2, INV-4, AC-M1-20, AC-M1-37.
 
 ## 2. Questions and how they were settled
 
