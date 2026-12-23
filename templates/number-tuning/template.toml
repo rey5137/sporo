@@ -7,8 +7,14 @@ wasmtime="=52.0.0"
 sha256="42d350421b4cb4cbd53e9f5fee573a151e554642c90a7fc22cdc6e942d1470e8"
 [tables]
 creature="creatures"
+research="research"
+worker="workers"
 [rules]
 attack={kind="integer",min=0,max=12}
 cost={kind="integer",min=0,max=12}
 defense={kind="integer",min=1,max=12}
 color={kind="choice",from=["red","blue"]}
+cost_step={kind="integer",min=0,max=20}
+price_step={kind="integer",min=0,max=20}
+rate_step={kind="integer",min=0,max=20}
+reputation_step={kind="integer",min=0,max=20}

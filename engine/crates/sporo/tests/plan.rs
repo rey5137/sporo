@@ -606,6 +606,30 @@ fn template_bounds() {
         assert_eq!(err.code, "SP0066");
     }
 }
+/// D-88. The shipped template takes the economy's kinds and genes up to step 20.
+#[test]
+fn economy_genes() {
+    let m = manifest(SIM.as_bytes(), "bot_matches").unwrap();
+    let start = SETUP.find("genes = [").unwrap();
+    let end = start + SETUP[start..].find("\n]").unwrap() + 2;
+    let compile = |kind: &str, gene: &str, max: u8| {
+        let genes =
+            format!(r#"genes = [{{ name = "{gene}", each = "{kind}", min = 0, max = {max} }}]"#);
+        let text = format!("{}{genes}{}", &SETUP[..start], &SETUP[end..]);
+        setup(text.as_bytes())
+            .unwrap()
+            .compile(NUMBER_TUNING, &m, BASE)
+    };
+    for (kind, gene) in [
+        ("worker", "cost_step"),
+        ("worker", "rate_step"),
+        ("research", "price_step"),
+        ("research", "reputation_step"),
+    ] {
+        compile(kind, gene, 20).unwrap();
+        assert_eq!(compile(kind, gene, 21).unwrap_err().code, "SP0066");
+    }
+}
 #[test]
 fn baseline_location() {
     let m = manifest(SIM.as_bytes(), "bot_matches").unwrap();
