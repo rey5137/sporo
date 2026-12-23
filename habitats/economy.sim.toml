@@ -1,0 +1,40 @@
+# habitats/economy.sim.toml (RFC 0002 §10, D-88)
+format = 1
+name = "economy"
+version = "1"
+protocol = 1
+command = ["python3", "-I", "{dir}/economy/run.py"]
+
+[simulator]
+files = ["economy/run.py", "economy/economy.py", "economy/published.py", "economy/numbers.json"]
+
+[judging]
+files = ["economy/measures.py", "economy/published.py", "economy/numbers.json"]
+summarize_input = []            # the result and the unit's tag are enough
+[units]
+tags = { player_type = ["clicker", "idler", "planner"] }
+
+[[measures]]
+name = "longest_wait_share"
+kind = "records"
+scope = "all"
+[[measures]]
+name = "unlocks_missed"
+kind = "records"
+scope = "all"
+[[measures]]
+name = "lowest_type_share_with_5_unlocks"
+kind = "records"
+scope = "all"
+[[measures]]
+name = "changes_from_published"
+kind = "output"
+
+[[checks]]
+name = "in_tier_order"
+params = {}
+
+[timeouts]
+start_ms = 30000
+case_ms = 10000
+call_ms = 60000

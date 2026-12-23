@@ -1,0 +1,44 @@
+# examples/economy.toml (D-88)
+[habitat]
+name = "Economy"
+input = "players"
+simulate = "economy"           # -> habitats/economy.sim.toml
+cases_per_season = 3000
+
+[seed]
+name = "Steps"
+genes = [                      # 10 is the published number; each step is about 15%
+  { name = "cost_step",       each = "worker",   min = 0, max = 20 },
+  { name = "rate_step",       each = "worker",   min = 0, max = 20 },
+  { name = "price_step",      each = "research", min = 0, max = 20 },
+  { name = "reputation_step", each = "research", min = 0, max = 20 },
+]
+
+[thrive]
+must = [
+  { check = "in_tier_order" },
+  { measure = "lowest_type_share_with_5_unlocks", at_least = 0.9 },
+]
+less = [
+  { measure = "longest_wait_share",     weight = 4, scope = "all" },
+  { measure = "unlocks_missed",         weight = 2, scope = "all" },
+  { measure = "changes_from_published", weight = 1, scale = 19 },
+]
+population = 20
+baseline = "examples/baseline_economy.toml"
+
+[breed]
+parents_top_pct = 20
+mutate_pct = 3                 # about one changed gene for each child; the step stays 1 (D-73)
+mix_from_parents = 2
+
+[niches]
+by = "player_type"             # clicker, idler, planner
+
+[run]
+project_seed = 7
+seasons = 100
+mode = "fast"
+
+[fossil]
+every = "patch"

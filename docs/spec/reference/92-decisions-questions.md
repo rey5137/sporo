@@ -1138,7 +1138,7 @@ the TOML file. A bundle is made on request.
    Each is a step from 0 to 20 where 10 is the published number and one step is about 15%, so a value spans 0.25x to
    4x. Cost growth factors and upgrades are fixed. A tier that under 10% of the tuning players reach is a constant,
    not a gene.
-3. **Players.** `clicker`, `idler` and `planner`, each over 7 days, with one random draw a day (RFC 0002 §10). The game
+3. **Players.** `clicker`, `idler` and `planner`, each over 2 days, with one random draw a day (RFC 0002 §10). The game
    earns nothing while its page is closed.
 4. **Goals.** `less longest_wait_share` (weight 4), `less unlocks_missed` (2) and `less changes_from_published` (1).
    They are Sporo's own: the authors state no targets. A pass means "the search improved these stated goals for these
@@ -1150,12 +1150,16 @@ the TOML file. A bundle is made on request.
    are frozen before the search and reported on a scratch set. Neither decides the pass.
 7. **Pilot.** It uses train and tuning data only, runs no search and must pass before the freeze. If the heuristic
    finds no headroom, the goals may change before the freeze, at most twice, and each change is logged here. After
-   that the result is "the published numbers are already near the best for these goals".
+   that the result is "the published numbers are already near the best for these goals". On 2026-12-23 the pilot cut
+   the player's time from seven days to 2, with goals and weights unchanged, because on 120 train players (no tuning or
+   promotion data) at the published numbers the median idler and planner had all 19 unlocks by 18% and 11% of their open
+   time and the median clicker reached 17.5, while at 2 days the last unlock comes at 62% and 39% and the median clicker
+   reaches 10.
 8. **Template first.** The number-tuning manifest lists only card genes, so the setup is refused today (SP0066). A
    commit of its own, before the habitat, adds the kinds `worker` and `research` and the genes `cost_step`,
-   `rate_step`, `price_step` and `reputation_step`: six lines of data and no engine code. It changes the template hash, so the golden
-   files are written again. FF-12 then holds for the habitat, but D-17's aim does not yet: a new game still needs its
-   gene names in the shipped manifest. Taking them from the setup file needs an RFC.
+   `rate_step`, `price_step` and `reputation_step`: six lines of data and no engine code. It changes the template
+   hash, so the golden files are written again. FF-12 then holds for the habitat, but D-17's aim does not yet: a new
+   game still needs its gene names in the shipped manifest. Taking them from the setup file needs an RFC.
 9. **Mutation.** With a range of 20, D-73 gives a step of 1 for any `mutate_pct` below 10. No `mutate_step_pct` is
    needed.
 

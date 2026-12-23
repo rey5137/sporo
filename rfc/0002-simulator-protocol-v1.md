@@ -401,7 +401,7 @@ tiers: 38 genes. A setup file needs distinct gene names, so a research tier's st
 - Growth factors, upgrades, data per click, the factor 5 and the rule that shows an item are fixed.
 - A tier that under 10% of the tuning players reach is left out of the baseline file and held as a constant.
 
-**Player model.** One case is one player for 7 days and has one unit, tagged `player_type`. Traits are integers drawn by
+**Player model.** One case is one player for 2 days and has one unit, tagged `player_type`. Traits are integers drawn by
 the generator and stored in the input.
 
 | Type | Open per day | Attends | Clicks per 10 s | Buys |
@@ -415,6 +415,28 @@ the generator and stored in the input.
   a test, and both must agree on 20 players.
 - Everything is integer arithmetic. A measure sums integers and divides once.
 
+**Exact rules.**
+
+- *Amounts* are integers in thousandths. After a purchase the cost is `floor(cost x growth)` in whole units, with the
+  growth in permille. The costs, factors and constants of upgrades stay published. An upgrade multiplies first, then adds.
+  A tier that the file leaves out uses its published number.
+- *Time* counts open seconds only. A day has one session of `minutes x 60 x (80 + draw) / 100` seconds, rounded down,
+  with `draw` from 0 to 40. Both draws come first, in day order. State carries over, and so does the count of attended
+  seconds. Nothing is earned while the game is closed.
+- *One second* runs in this order: money grows by 5 times the reputation and data by the workers' rates. On every 10th
+  attended second, data grows by the clicks per 10 s times the data per click. Then an attending player buys. Each pass
+  makes at most one research purchase, then at most one of a worker or an upgrade, until a pass buys nothing.
+- *Attention.* The idler attends the first 60 s of a session and of each further interval in it. Other types always attend.
+- *Seen.* An item is seen from the first second, attended or not, in which its owner holds half its cost and its
+  requirements are met. It is checked after income and after each purchase. A seen item stays seen.
+- *Newest* (clicker, idler): the affordable item seen most recently. Ties go to the higher published position, with
+  workers before upgrades.
+- *Planner.* An upgrade that raises only later research is bought as soon as it is affordable, the cheapest first.
+  Otherwise the planner picks the seen item with the most gain per cost and waits for it. Gain is reputation for research
+  and added data per second for workers and upgrades, where clicks per 10 s count as a tenth. Ties go to the cheaper
+  item, then to the lower position. An item with no gain is never bought.
+- *Records.* The longest wait is stored per player in permille of the open time, rounded down.
+
 **Measures:**
 
 | Measure | Kind | Definition |
@@ -425,6 +447,7 @@ the generator and stored in the input.
 | `changes_from_published` | output | Number of genes that are not 10. |
 
 The check `in_tier_order` requires the start costs of the workers, and those of the research tiers, to rise strictly.
+It also fails on a table, tier or gene name that the simulator does not know, and names it.
 The pilot sets the number in the `must` measure line so that the baseline clears it by 0.05.
 
 **Baseline.** The published numbers: every gene is 10. Nobody tunes it.

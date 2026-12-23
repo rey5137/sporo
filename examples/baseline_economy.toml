@@ -1,0 +1,75 @@
+[workers.1]
+cost_step = 10
+rate_step = 10
+
+[workers.2]
+cost_step = 10
+rate_step = 10
+
+[workers.3]
+cost_step = 10
+rate_step = 10
+
+[workers.4]
+cost_step = 10
+rate_step = 10
+
+[workers.5]
+cost_step = 10
+rate_step = 10
+
+[workers.6]
+cost_step = 10
+rate_step = 10
+
+[workers.7]
+cost_step = 10
+rate_step = 10
+
+[workers.8]
+cost_step = 10
+rate_step = 10
+
+[research.1]
+price_step = 10
+reputation_step = 10
+
+[research.2]
+price_step = 10
+reputation_step = 10
+
+[research.3]
+price_step = 10
+reputation_step = 10
+
+[research.4]
+price_step = 10
+reputation_step = 10
+
+[research.5]
+price_step = 10
+reputation_step = 10
+
+[research.6]
+price_step = 10
+reputation_step = 10
+
+[research.7]
+price_step = 10
+reputation_step = 10
+
+[research.8]
+price_step = 10
+reputation_step = 10
+
+[research.9]
+price_step = 10
+reputation_step = 10
+
+[research.10]
+price_step = 10
+reputation_step = 10
+
+[research.11]
+price_step = 10
+reputation_step = 10
