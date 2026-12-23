@@ -1,0 +1,59 @@
+# Written by freeze.py. Do not edit it: a change needs a new freeze.
+format = 1
+game_commit = "d6762d54eced10cca613262072fe5b44d157aa38"
+python = "3.12.10"
+sigma = "0.0793"
+delta = "0.0540"
+
+[random]
+count = 6000
+seed = "1"
+
+[heuristic]
+"workers.1.cost_step" = 20
+"workers.2.cost_step" = 20
+"workers.3.cost_step" = 20
+"workers.4.cost_step" = 20
+"workers.5.cost_step" = 20
+"workers.6.cost_step" = 20
+"workers.7.cost_step" = 20
+"workers.8.cost_step" = 20
+
+[files]
+"habitats/economy.sim.toml" = "65eebfa43534a196a6c9c0d1210fa0e9171e2a98a6f35c8b4dff600629ec441d"
+"habitats/economy/run.py" = "850b023ff6ec5bbab153b5ad690540c9031e3b49c1cab4ad15e800d09526f4f8"
+"habitats/economy/economy.py" = "961c53e108e5809ad1f30fab9f6e97e275ae77df2f4470988d195dc5395f7e18"
+"habitats/economy/published.py" = "2608dc7fabc1c227c10eab20a1798254158874907e16e4dd0eedbcf54656ae9e"
+"habitats/economy/numbers.json" = "b839133eb3b74637f4f7f046e6380f0e64112627ee6cfd5c1d3917920b50a156"
+"habitats/economy/measures.py" = "c5dfff8305e3a95fe7fa36f242acaff1f196d055b7ad5d66d0827b9dca7ddde7"
+"sdk/python/sporo_sim/__init__.py" = "1aa884c0bd08e73c9b2efb1299bacca5f12c03372b2e11f8cb4c84761f5a71b5"
+"sdk/python/sporo_sim/protocol.py" = "f80bfef7722d4d0a5563fa244009eb4eec4cb490198acb9b8f65e3b25237e032"
+"sdk/python/sporo_sim/rng.py" = "87d31d3188c1119dc70cdf716a6bf795de5c86e398906e23e7c31a1a596e40f4"
+"examples/economy.toml" = "22996e066aa311b7a0c98b00c1599ddd3a47d3f87f223abcee2a7022463f6990"
+"examples/baseline_economy.toml" = "9f88b1392008ece729ce2749d747b3fe776b9567548e8dbfdef51860c98ba469"
+"templates/number-tuning/template.toml" = "86462ee7cfeac51f576a83bb62f60d9d8f57b30f4b1a7efec5ca6b7ce9a6fbd5"
+"habitats/economy/generate.py" = "5dca1392a576c950610232e69ba51f75ab0688a3eb44cd96b9bc8f271949315e"
+"habitats/economy/pilot.py" = "f1af69d88bc42cd3bc678bb3ca27bc2ece141f6a535ce7abda28641d67bb3df6"
+"habitats/economy/pilot.md" = "b2fc6558ec22627e2bbe0d800e618f49f2d395a47c8bfade69c77896e1076c8f"
+"habitats/economy/freeze.py" = "64d9cca10a65c268d2289d2e2e98aaeddd181317454c8e836f0bf8a1eb8dc1f4"
+"habitats/economy/LICENSE-particle-clicker" = "f661127e4b66984661692614887e0f7b39c4650cb4535d34fada3848d8c304e8"
+
+[sets.train]
+seed = "1"
+per_type = 1000
+sha256 = "700b6c476198db2030c750e54f13a4575d9d4f46e43af683c5af46e7e368fce4"
+
+[sets.tuning]
+seed = "1"
+per_type = 300
+sha256 = "c28bfe519b551fbd4babb2dacb2444dfbd511936ad75ef21c1d0706eeb9e1b3e"
+
+[sets.scratch]
+seed = "1"
+per_type = 1000
+sha256 = "20e02216905c7957f34a180796e2029114a79ae25ce50b74acf666a89ae70279"
+
+[sets.promotion]
+seed = "2"
+per_type = 1000
+sha256 = "480e15c4b0985f0261bdc2447f04f457b4eec32c973955049269f8330dd61d3b"
