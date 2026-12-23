@@ -113,6 +113,13 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest
+      # The economy habitat uses only the SDK, so its tests run in the SDK's environment (MVP1.19).
+      # From the root, ruff sorts sporo_sim as a dependency.
+      - run: |
+          ruff check --config sdk/python/pyproject.toml habitats/economy
+          ruff format --check --config sdk/python/pyproject.toml habitats/economy
+          python -m pytest -q habitats/economy/tests
+        working-directory: .
 
   number-tuning:
     name: Reproduce number-tuning component
