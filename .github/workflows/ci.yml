@@ -90,6 +90,13 @@ jobs:
       - run: cargo test --workspace --locked
         env:
           SPORO_TEST_PYTHON: ${{ steps.fixture-python.outputs.python-path }}
+      # The Bytes row of the economy pilot (RFC 0002 §10)
+      - name: Check the economy habitat
+        run: |
+          python3 -I habitats/economy/generate.py tuning --seed 1
+          cargo build --manifest-path engine/Cargo.toml --bin sporo --locked
+          engine/target/debug/sporo habitat check examples/economy.toml --cases habitats/economy/out/tuning.jsonl
+        working-directory: .
 
   sdk:
     name: Python SDK (${{ matrix.os }}, Python ${{ matrix.python }})
