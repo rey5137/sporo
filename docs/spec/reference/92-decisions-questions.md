@@ -1235,6 +1235,22 @@ Changes D-18 (days, not months), D-68 (the baseline and its hand pass) and RFC 0
    0.229 on the tuning players. So the tuning set can no longer serve as an unseen check.
 → R-M1-06, D-60, D-68, D-88, D-90, AC-M1-25, AC-M1-38.
 
+**D-93 — The third card run passes its promotion test.** Run once, 2026-12-24, with the maintainer's approval.
+
+1. **Workers.** The 100-season search (D-89) gave the same elites, scores and organ states with one and with four
+   workers on Ubuntu 24.04 x86_64. `inv_1_same_fossil_for_any_workers` covers the fossil's bytes on a small run. The full
+   run made its fossil once, from the four-worker store.
+2. **Result.** On the 300 decks of seed 4 (D-91) the winner scored 0.121 with a lower bound of 0.087, above the 0.05 that
+   a pass needs. The verdict is "pass", and the set is spent (D-60). It changes 45 numbers of 35 cards, by 54 points
+   in all. The fossil is `fossils/bot_matches-2db18f88….toml`.
+3. **What it does not show.** The train score was 0.292, so well under half of the train gain carried over to unseen
+   decks. The gain holds for these bots and this deck generator. It is measured against the published cards, not against
+   another tuning method.
+4. **Earlier tests.** This is the second promotion test of the engine on cards. The first, with another setup, was a
+   "no" on the set of seed 3 (D-86). The second search was scored on scratch decks only.
+
+→ AC-M1-24, D-60, D-86, D-87, D-89, D-91.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

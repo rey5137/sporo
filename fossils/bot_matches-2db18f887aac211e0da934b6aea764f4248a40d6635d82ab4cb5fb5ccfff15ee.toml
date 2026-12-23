@@ -1,0 +1,128 @@
+[engine_fossil]
+format = 1
+id = "2db18f887aac211e0da934b6aea764f4248a40d6635d82ab4cb5fb5ccfff15ee"
+engine = "0.1.0"
+derivation = 1
+run = "5c2da105803892914f06e38671c48c933f5233eb755d183483af2bc095982fdb"
+candidate = "18d2cfa7ee7ef61628c3eed480f8b1057294c5c170fda98b91d1a721ac00898a"
+plan = "e424f3b2eb5049e80ac10514a380c5fa5756b6ffb880bb5bb64f4edb03595c41"
+template = "414cd7dcbec92d930ffc3a3c462b4de303753a791f21eb90364619fe49db957b"
+genome = "db1269062a74141eb30df4ed41d483d630733149cfb1d343d57adb65ac13106e"
+body = "3fc558b94b4fde4fb1e27b95ce059617b7f48e75470d8c1984460f4c4e712828"
+senses = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+senses_mode = "frozen"
+
+[birth]
+project_seed = "42"
+season = 99
+season_seed = "371b5b725c71319a72d4dd4866529ce2884aaa5c63bd057c3f5070dc23966155"
+niche = ""
+child = 42
+kind = "bred"
+parents = ["ac7e1d901322a261bdb8056c3e2fab86b57052864892605e6d8dfc6f8d4f4d59", "2086d078e958124043da6f8fc51d8dfb74c7bd2e41415bb3359baf831416c4d4"]
+
+[simulator]
+name = "bot_matches"
+sim_id = "679483528f3c96a28bcb8d67b0f9e0e7f2ec920a5cfb6bc0551f6ddebc5f3846"
+settings = "2a17f1c18a628d31cf96ad4e2a64ccb19d56c0754826973f1a833d2a95d33741"
+language = "python"
+language_version = "cpython-3.12.10"
+sdk_version = "0.1.0"
+guarantee = "checked"
+
+[sandbox]
+settings = "00955c6aa5eb4c38eb5736dc46ac4fe6cc39c74b5140d09c2b6bf467d2ada010"
+runtime = "wasmtime"
+runtime_version = "52.0.0"
+toolchain = "1.100.1"
+world = "sporo:body/number-tuning@0.1.0"
+fuel = "10000000"
+memory_pages = 64
+table_elements = 10000
+
+[judge]
+version = 1
+measure_id = "89a0ca935b15c9c21536811cd400b5e0da4218c5b7fa7ab9c90ced92d1c05466"
+score_plan = "f43b6cbf0f1509ea4db5b9f5a4b60a4447b6ebff2ec950a90616c864dde86765"
+
+[train]
+inputs = "8c062090cea92aa9ed7b61814770ac4ed58c59fe9966b9baf1db594ed0a08773"
+
+[[train.scores]]
+score = { bits = "f64:3fd2b1b86bdadad0", text = "0.29209719212250906" }
+lines = [
+  { measure = "distance_from_50pct_win_rate", scope = "all", direction = "less", baseline = { bits = "f64:3fc3982a73982a70", text = "0.1530812324929971" }, candidate = { bits = "f64:3fb51e42d51e42d3", text = "0.08249299719887952" }, gain = { bits = "f64:3fdd82ed7f2e240e", text = "0.46111619396157344" } },
+  { measure = "changes_from_current_cards", scope = "all", direction = "less", baseline = { bits = "f64:0000000000000000", text = "0" }, candidate = { bits = "f64:404b000000000000", text = "54" }, gain = { bits = "f64:bff599999999999a", text = "-1.35" } },
+  { measure = "decks_played", scope = "all", direction = "more", baseline = { bits = "f64:40454b19a1a0291f", text = "42.58671970672935" }, candidate = { bits = "f64:404b004591d7b31a", text = "54.00212309868057" }, gain = { bits = "f64:3fd127be745b0d34", text = "0.26805077898844165" } },
+]
+
+[promotion]
+inputs = "bc17718e581d49ea6d957f2ee55b2c3f875e71debcab1d5dbf4080abaa0e9ece"
+settings = "cc029f2c7b0318c2793c29c01e7592f8fea8271527ba1ca3ce602abaf37c20dd"
+test = "761700d27967387e5600af8ffd324144b301fa9be74eaee28615facc8a055760"
+resamples = 10000
+lower_index = 500
+minimum_gain = { bits = "f64:3fa999999999999a", text = "0.05" }
+units_per_stratum = 20
+units_total = 60
+units = 300
+verdict = "pass"
+lower = { bits = "f64:3fb625fb09f20465", text = "0.08651703827674025" }
+whole = { bits = "f64:3fbf1457554d26ec", text = "0.12140413124611954" }
+
+[changes]
+"creatures.1.attack" = [2, 1]
+"creatures.10.cost" = [3, 4]
+"creatures.11.cost" = [3, 5]
+"creatures.13.cost" = [4, 3]
+"creatures.14.attack" = [9, 10]
+"creatures.17.attack" = [4, 5]
+"creatures.18.attack" = [7, 5]
+"creatures.18.cost" = [4, 5]
+"creatures.18.defense" = [4, 5]
+"creatures.19.cost" = [5, 1]
+"creatures.2.attack" = [1, 0]
+"creatures.2.cost" = [1, 0]
+"creatures.20.cost" = [5, 4]
+"creatures.22.defense" = [5, 6]
+"creatures.24.attack" = [1, 0]
+"creatures.25.cost" = [2, 3]
+"creatures.26.cost" = [2, 3]
+"creatures.3.attack" = [2, 1]
+"creatures.3.cost" = [1, 2]
+"creatures.3.defense" = [2, 3]
+"creatures.30.attack" = [4, 3]
+"creatures.33.cost" = [4, 5]
+"creatures.38.attack" = [1, 0]
+"creatures.40.attack" = [2, 1]
+"creatures.40.cost" = [3, 4]
+"creatures.43.attack" = [5, 6]
+"creatures.43.cost" = [6, 3]
+"creatures.47.cost" = [2, 3]
+"creatures.48.attack" = [1, 0]
+"creatures.49.cost" = [2, 3]
+"creatures.5.attack" = [4, 2]
+"creatures.5.cost" = [2, 3]
+"creatures.67.attack" = [5, 6]
+"creatures.7.attack" = [2, 1]
+"creatures.73.cost" = [4, 2]
+"creatures.8.attack" = [2, 1]
+"creatures.8.defense" = [3, 2]
+"creatures.80.attack" = [8, 9]
+"creatures.83.attack" = [1, 0]
+"creatures.84.attack" = [1, 0]
+"creatures.88.cost" = [5, 4]
+"creatures.9.attack" = [3, 2]
+"creatures.91.attack" = [1, 0]
+"creatures.91.cost" = [0, 1]
+"creatures.96.cost" = [2, 3]
+
+[blobs]
+plan = "ceef7a92737dc695528262db8874e65702217eea5910f6665920e29ddc450e37"
+baseline = "2f8f07b0484a13533990347a6e550127e77c70a4b4a691ae679fe1acfc52d38a"
+genome = "aa29a05928f2c3d86328f1d2001595e52af520ae4d63d944bf505852a97c051b"
+template_manifest = "ccf70645cc9d27baf358b8153df79bc00092396b3a630a6ecca0e3b6fe13e85f"
+template_component = "42d350421b4cb4cbd53e9f5fee573a151e554642c90a7fc22cdc6e942d1470e8"
+simulator = "679483528f3c96a28bcb8d67b0f9e0e7f2ec920a5cfb6bc0551f6ddebc5f3846"
+simulator_settings = "2a17f1c18a628d31cf96ad4e2a64ccb19d56c0754826973f1a833d2a95d33741"
+output = "74ecef2c3888a9cb627515cc9fdc472b132f0abd5e00d0aa0eafa40f000cf0d2"
