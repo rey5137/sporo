@@ -1,0 +1,36 @@
+[habitat]
+name = "CardGame"
+input = "decks"
+simulate = "bot_matches"
+matches_per_season = 14280  # the size of the wide train set; every candidate plays all of it
+
+[seed]
+name = "Cards"
+genes = [
+  { name = "cost",    each = "creature", min = 0, max = 12 },
+  { name = "attack",  each = "creature", min = 0, max = 12 },
+  { name = "defense", each = "creature", min = 1, max = 12 },
+]
+
+[thrive]
+must = [{ check = "cards_changed_at_most", value = 40 }]
+less = [
+  { measure = "distance_from_50pct_win_rate", weight = 10 },
+  { measure = "changes_from_current_cards",  weight = 1, scale = 40 },
+]
+more = [{ measure = "decks_played", weight = 2 }]
+population = 60            # children in each season
+baseline = "examples/baseline_cards.toml"
+
+[breed]
+parents_top_pct = 20
+mutate_pct = 1             # a chance for each gene
+mix_from_parents = 2
+
+[run]
+project_seed = 42
+seasons = 100
+mode = "fast"              # fast = seasons back-to-back on saved data
+
+[fossil]
+every = "patch"

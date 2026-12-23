@@ -1082,7 +1082,7 @@ the TOML file. A bundle is made on request.
    x86_64 and arm64 and on macOS arm64: a made-up project that writes a proposed fossil, and a tiny cut of the card
    setup with no promotion rows. Fixtures hold seasons and organ states, elites and scores, with blobs by hash, and no
    field with a clock value. They change only by hand, with `SPORO_WRITE_GOLDEN=1`, which also fails the test.
-5. **Card search.** `.github/workflows/card-search.yml` runs `examples/cardgame_short.toml` (changed by D-87) with one
+5. **Card search.** `.github/workflows/card-search.yml` runs `examples/cardgame_short.toml` (changed by D-87 and D-89) with one
    and with four workers on Ubuntu 24.04, keeps each store as an artifact and compares the two with
    `.github/scripts/compare_stores.py`. It is started by hand, or by a push to the branch `card-search`, and can go on
    from an earlier run's stores. The promotion set is deleted before the search, so the promotion test is never run
@@ -1165,6 +1165,30 @@ the TOML file. A bundle is made on request.
 
 Changes D-18 (days, not months), D-68 (the baseline and its hand pass) and RFC 0002 §10.
 → R-M1-06, D-17, D-18, D-35, D-68, D-73, AC-M1-25, AC-M1-38, FF-12.
+
+**D-89 — The third card run keeps one population and takes 100 seasons.** Approved 2026-12-23.
+
+1. **Measured reason.** The second run (D-87) kept each niche's elites by the score on that niche's own decks, which
+   need not raise the overall score. Local searches on the same train set compared the settings. Each winner was then
+   scored on 240 scratch decks:
+
+   | Setting | Seasons | Train score | Scratch score |
+   |---|---|---|---|
+   | D-87, niches by play style, 20 children each | 25 | 0.026 | 0.014 |
+   | the same with `mutate_pct = 4` | 25 | 0.020 | -0.037 |
+   | no niches, 60 children | 25 | 0.109 | 0.067 |
+   | no niches, 60 children, `mutate_pct = 4` | 25 | 0.105 | 0.050 |
+
+   The third setting went on to 50 seasons and scored 0.194 on the train set. On 240 other scratch decks it scored
+   0.103, where its winner at 25 seasons scored 0.039. The train score was still rising at the end.
+2. **Setup.** `examples/cardgame_long.toml` is `examples/cardgame_wide.toml` with no `niches`, a population of 60 and
+   100 seasons. Each season still has 60 children. The goals, weights, gate and sets are those of D-87.
+3. **The test.** Without niches, the bootstrap draws from all decks together, not from each play style. The test rule,
+   its confidence, the minimum gain and one test per set stay. The promotion set is still the unspent one of seed 4.
+4. **Order of the run.** As in D-87 item 5: search in CI, score the winner on scratch decks of new seeds, then the
+   owner decides on the promotion test.
+5. **AC-M1-11** still runs a setup with niches: the second run did that. AC-M1-24 now asks for a pass with this setup.
+→ AC-M1-11, AC-M1-24, D-35, D-60, D-85, D-86, D-87.
 
 ## 2. Questions and how they were settled
 

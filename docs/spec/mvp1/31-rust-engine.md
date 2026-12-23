@@ -38,7 +38,7 @@ engine/                        Cargo workspace and Cargo.lock
 sdk/python/                    sporo-sim
 habitats/locm/                 wrapper, cases, measures and baseline
 habitats/economy/              second simulator, cases, measures and baseline
-examples/                      cardgame.toml, cardgame_short.toml, cardgame_wide.toml, economy.toml and language Level 1 equivalents
+examples/                      cardgame.toml, cardgame_short.toml, cardgame_wide.toml, cardgame_long.toml, economy.toml and language Level 1 equivalents
 ```
 
 ## 3. Engine rules
@@ -130,7 +130,7 @@ version from stored data and decisions.
 | **AC-M1-21** | R-QA-06, R-DET-12, R-DET-14 | Replay a stored season to the same winners with no rebuild, no simulator call and no measure call. Refuse another engine version (D-83). |
 | **AC-M1-22** | R-ARC-07, R-ARC-08, R-SEA-12 | On fixtures, `why` traces the deciding genes and rules, `diff` shows changed answers, the five biggest changes, measures and cost, and `debug` shows a named backtrace and fuel profile. For promotion show only category and count (D-84). |
 | **AC-M1-23** | R-SCL-04, D-40 | Measure sandbox start, simulator batch round trip and cases per second. Commit constants without host or path and derive job and worker defaults from them. |
-| **AC-M1-24** | R-SEA-09, R-M1-03, R-QA-08 | The full card run beats published values on fresh promotion data, with the wide setup and sets of D-87. With one and four workers the fossil, elites, scores and organ state are byte-identical. Record a failure as a “no” with no fossil. |
+| **AC-M1-24** | R-SEA-09, R-M1-03, R-QA-08 | The full card run beats published values on fresh promotion data, with the long setup of D-89 and the sets of D-87. With one and four workers the fossil, elites, scores and organ state are byte-identical. Record a failure as a “no” with no fossil. |
 | **AC-M1-25** | R-CORE-13, R-CORE-14, R-CORE-15, R-CORE-16, R-CORE-17, R-M1-06, D-18 | The economy beats its frozen baseline using only the contract and SDK. Report raw baseline measures, the frozen heuristic and the equal-budget random comparison. A PR path check allows only `habitats/economy/`, `habitats/economy.sim.toml`, `examples/economy.toml`, `examples/baseline_economy.toml` and `NOTICE` (FF-12). The template's gene names come in an earlier commit of their own (D-88). |
 | **AC-M1-26** | R-LANG-07, D-38 | Under its own RFC, language Level 1 gives the same plan hash as TOML for both examples. This is outside the exit criteria. |
 | **AC-M1-27** | R-REL-10 | `CHANGELOG.md` follows Keep a Changelog. The release and its fossil both give SemVer 0.1.0. |

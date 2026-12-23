@@ -55,11 +55,11 @@ python3 -I habitats/locm/export.py --wide --train-only
 
 ## The card search in CI
 
-The workflow "Card search" runs `examples/cardgame_wide.toml` on the wide train set with one and with four workers and
-compares the two stores (D-85, D-87). Start it by hand, or push the branch `card-search` while the workflow is not on
+The workflow "Card search" runs `examples/cardgame_long.toml` on the wide train set with one and with four workers and
+compares the two stores (D-85, D-87, D-89). Start it by hand, or push the branch `card-search` while the workflow is not on
 `main`. It exports no promotion file, so no promotion test runs there. Each job uploads its `.sporo/` as `store-1` or
 `store-4`, also when it fails or runs out of time. To go on from those stores, start it by hand with the run's id as
-`resume_run_id`. A store of the first run holds another setup, so do not resume from it.
+`resume_run_id`. A store of the first or second run holds another setup, so do not resume from it.
 
 After the search, score its winner on scratch decks from seeds that are never used for a set. Then the owner decides on
 the promotion test. The scratch score only decides whether to test. It never changes the candidate, the plan or the
@@ -74,7 +74,7 @@ cargo build --release --workspace --manifest-path engine/Cargo.toml
 python3 -I habitats/locm/export.py --wide --seed 4
 engine/target/release/sporo promotion import-log --public-only
 engine/target/release/sporo inputs import --split promotion habitats/locm/out/promotion.jsonl
-engine/target/release/sporo run examples/cardgame_wide.toml
+engine/target/release/sporo run examples/cardgame_long.toml
 ```
 
 The test spends the set, so keep that store.

@@ -51,13 +51,13 @@ jobs:
           github-token: ${{ github.token }}
       - name: Import the train rows
         run: engine/target/release/sporo inputs import --split train habitats/locm/out/train.jsonl
-      - run: engine/target/release/sporo plan show examples/cardgame_wide.toml
+      - run: engine/target/release/sporo plan show examples/cardgame_long.toml
       # Shorter than the job, so the store is still uploaded
       - name: Search
         shell: bash
         run: |
           timeout --kill-after=1m 320m \
-            engine/target/release/sporo run examples/cardgame_wide.toml --workers ${{ matrix.workers }} \
+            engine/target/release/sporo run examples/cardgame_long.toml --workers ${{ matrix.workers }} \
             | tee "$RUNNER_TEMP/run.log"
           grep -qF 'promotion not tested: no fresh promotion inputs' "$RUNNER_TEMP/run.log"
       - name: Keep the store

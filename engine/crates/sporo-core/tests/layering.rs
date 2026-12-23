@@ -938,6 +938,31 @@ fn wide_example() {
     );
 }
 
+/// AC-M1-11, D-89. The long card setup is the wide one with one population of 60, no niches and 100 seasons.
+#[test]
+fn long_example() {
+    let examples = crate_dir().ancestors().nth(3).unwrap().join("examples");
+    let mut setup = fs::read_to_string(examples.join("cardgame_wide.toml")).unwrap();
+    for (from, to) in [
+        (
+            "population = 20            # children for each niche in each season",
+            "population = 60            # children in each season",
+        ),
+        (
+            "[niches]\nby = \"play_style\"          # fast, slow, combo\n\n",
+            "",
+        ),
+        ("seasons = 25", "seasons = 100"),
+    ] {
+        assert_eq!(setup.matches(from).count(), 1);
+        setup = setup.replace(from, to);
+    }
+    assert_eq!(
+        fs::read_to_string(examples.join("cardgame_long.toml")).unwrap(),
+        setup
+    );
+}
+
 fn driver(target: &str) -> bool {
     matches!(
         target,
