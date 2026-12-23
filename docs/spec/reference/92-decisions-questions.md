@@ -89,9 +89,10 @@ writes only the simulator, the measures and the setup file, which shrinks Q-5 fo
 which languages, and how the engine calls it were settled later by D-29. → `concept/10` §6, `engine/20` §2.
 
 **D-18 — MVP 1's second test habitat is a game economy.**
-It serves audience 1 and has a different shape from card balance: a season is simulated months and the targets are not
-50% win rates, so it shows the engine is not built around one game. Data cleaning served no first-row audience and
-needs `pain` and `immune`, which MVP 1 lacks. The cost is a believable player model. → `concept/13` §5, `delivery/62`.
+It serves audience 1 and has a different shape from card balance: a season is simulated months (days since D-88) and
+the targets are not 50% win rates, so it shows the engine is not built around one game. Data cleaning served no
+first-row audience and needs `pain` and `immune`, which MVP 1 lacks. The cost is a believable player model. →
+`concept/13` §5, `delivery/62`.
 
 **D-19 — The niche archive is in MVP 1; only the runtime hook waits for MVP 3.**
 A best answer per play style is the main thing audience 1 gets, and MVP 1 must still run the MVP 0 setup file with its
@@ -590,7 +591,8 @@ owner-coded `output` code, not an engine built-in.
 
 → R-M1-02, R-LANG-08, R-LANG-09, R-SEA-06, AC-M1-14, AC-M1-15.
 
-**D-68 — Economy fallback design and freeze rule.** Approved 2026-12-21.
+**D-68 — Economy fallback design and freeze rule.** Approved 2026-12-21. D-88 changes the baseline and the
+tuning set's use.
 
 The economy habitat is designed on paper in RFC 0002 §10. Its baseline uses closed-form rates plus one time-boxed hand
 pass of at most 20 evaluations, on a tuning set separate from train and promotion. The promotion set size comes from
@@ -1121,7 +1123,44 @@ the TOML file. A bundle is made on request.
 5. **Order of the run.** First the search in CI. Then score its winner on scratch decks drawn from seeds that are
    never used for a set. Then the owner decides on the promotion test. The scratch score only decides whether to
    test. It never changes the candidate, the plan or the search.
+6. **Result.** The search gave the same elites and scores with one and with four workers. Its best elite scored 0.026
+   on the train set, below the 0.05 a pass needs, so the promotion test was not run and no promotion set was made.
+   AC-M1-24 stays open.
 → AC-M1-11, AC-M1-24, D-35, D-36, D-60, D-85, D-86.
+
+**D-88 — The economy habitat simulates Particle Clicker.** Approved 2026-12-23.
+
+1. **Game.** MVP 1's second habitat models the rules and published numbers of Particle Clicker (MIT, commit
+   `d6762d54eced10cca613262072fe5b44d157aa38`) in integer arithmetic. No art or text is taken, and tiers are named by
+   number. The licence text goes in the habitat folder and one line in `NOTICE`. The baseline is the published numbers,
+   so nobody tunes it by hand.
+2. **Genes.** Up to 38: the start cost and rate of 8 workers, and the start cost and reputation of 11 research tiers.
+   Each is a step from 0 to 20 where 10 is the published number and one step is about 15%, so a value spans 0.25x to
+   4x. Cost growth factors and upgrades are fixed. A tier that under 10% of the tuning players reach is a constant,
+   not a gene.
+3. **Players.** `clicker`, `idler` and `planner`, each over 7 days, with one random draw a day (RFC 0002 §10). The game
+   earns nothing while its page is closed.
+4. **Goals.** `less longest_wait_share` (weight 4), `less unlocks_missed` (2) and `less changes_from_published` (1).
+   They are Sporo's own: the authors state no targets. A pass means "the search improved these stated goals for these
+   simulated players", never "the game is better".
+5. **Selection.** Every score line has scope `all`, so each niche keeps its elites by the overall score. `niches` by
+   `player_type` still gives the strata of the test.
+6. **Sets.** The train and promotion sets hold 3 000 players each, 1 000 of each type. A pilot measures σ, and above 1
+   the promotion set is 9 000. The pass rule is unchanged. A shared-shift heuristic and the best of N random genomes
+   are frozen before the search and reported on a scratch set. Neither decides the pass.
+7. **Pilot.** It uses train and tuning data only, runs no search and must pass before the freeze. If the heuristic
+   finds no headroom, the goals may change before the freeze, at most twice, and each change is logged here. After
+   that the result is "the published numbers are already near the best for these goals".
+8. **Template first.** The number-tuning manifest lists only card genes, so the setup is refused today (SP0066). A
+   commit of its own, before the habitat, adds the kinds `worker` and `research` and the genes `cost_step`,
+   `rate_step`, `price_step` and `reputation_step`: six lines of data and no engine code. It changes the template hash, so the golden
+   files are written again. FF-12 then holds for the habitat, but D-17's aim does not yet: a new game still needs its
+   gene names in the shipped manifest. Taking them from the setup file needs an RFC.
+9. **Mutation.** With a range of 20, D-73 gives a step of 1 for any `mutate_pct` below 10. No `mutate_step_pct` is
+   needed.
+
+Changes D-18 (days, not months), D-68 (the baseline and its hand pass) and RFC 0002 §10.
+→ R-M1-06, D-17, D-18, D-35, D-68, D-73, AC-M1-25, AC-M1-38, FF-12.
 
 ## 2. Questions and how they were settled
 

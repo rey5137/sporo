@@ -3,7 +3,7 @@
 - **Status:** accepted (2026-12-21, by the maintainer)
 - **Affects:** R-CORE-18..21, R-M1-01, R-M1-02, R-M1-03, R-M1-06, R-LANG-04, R-LANG-08, R-LANG-09, R-IFC-04,
   R-IFC-09, R-SEC-09, R-STO-07, D-56, D-61; AC-M1-04, -05, -06, -11, -14, -25, -32, -33, -36, -38. New decisions
-  D-64..D-68.
+  D-64..D-68. Section 10 is changed by D-88.
 - **Discussion:** to be opened
 
 ## Summary
@@ -302,42 +302,42 @@ stored in the vault matrix as `-inf` (question 5, D-67).
 The unchanged card file needs no new key. Every default comes from `habitats/bot_matches.sim.toml`.
 
 ```toml
-# examples/economy.toml
+# examples/economy.toml (D-88)
 [habitat]
 name = "Economy"
 input = "players"
-simulate = "player_days"       # -> habitats/player_days.sim.toml
+simulate = "economy"           # -> habitats/economy.sim.toml
 cases_per_season = 3000
 
 [seed]
-name = "Rates"
-genes = [
-  { name = "gold_drop", each = "stage",   min = 5,   max = 500 },
-  { name = "price",     each = "upgrade", min = 10,  max = 10000 },
-  { name = "xp_needed", each = "level",   min = 100, max = 50000 },
+name = "Steps"
+genes = [                      # 10 is the published number; each step is about 15%
+  { name = "cost_step",       each = "worker",   min = 0, max = 20 },
+  { name = "rate_step",       each = "worker",   min = 0, max = 20 },
+  { name = "price_step",      each = "research", min = 0, max = 20 },
+  { name = "reputation_step", each = "research", min = 0, max = 20 },
 ]
 
 [thrive]
 must = [
-  { check = "increasing", gene = "price" },
-  { check = "increasing", gene = "xp_needed" },
-  { measure = "lowest_type_share_reaching_level_10", at_least = 0.9 },
+  { check = "in_tier_order" },
+  { measure = "lowest_type_share_with_5_unlocks", at_least = 0.9 },
 ]
 less = [
-  { measure = "distance_from_8h_to_level_10", weight = 4, scope = "niche" },
-  { measure = "gold_unspent_at_day_30",       weight = 1 },
-  { measure = "changes_from_current_rates",   weight = 1, scale = 20 },
+  { measure = "longest_wait_share",     weight = 4, scope = "all" },
+  { measure = "unlocks_missed",         weight = 2, scope = "all" },
+  { measure = "changes_from_published", weight = 1, scale = 19 },
 ]
 population = 20
-baseline = "examples/baseline_rates.toml"
+baseline = "examples/baseline_economy.toml"
 
 [breed]
 parents_top_pct = 20
-mutate_pct = 1
+mutate_pct = 3                 # about one changed gene for each child; the step stays 1 (D-73)
 mix_from_parents = 2
 
 [niches]
-by = "player_type"             # casual, daily, expert
+by = "player_type"             # clicker, idler, planner
 
 [run]
 project_seed = 7
@@ -382,77 +382,89 @@ The SDK registers functions by decorator: `@simulate`, `@summarize`, `@measure(n
 It also ships `Rng(seed)`, which implements D-63 (ChaCha20, `below`, shuffle) with the same vectors as `sporo-core`. A
 habitat can then share luck rules with the engine. The economy habitat uses `Rng`. LOCM keeps `sporo0.streams`.
 
-### 10. Economy habitat: paper design (R-M1-06, D-18)
+### 10. Economy habitat: paper design (R-M1-06, D-18, D-88)
 
-**Search first.** MVP1.19 first runs a time-boxed search, at most two working days, for a game with a permissive OSI
-licence (MIT, BSD, Apache-2.0 or zlib) whose economy runs headless from source with a seed. If one is found, the owner
-still writes the player model and bots against it, and the freeze rule below still applies. Otherwise MVP1.19 builds
-the fallback below.
+D-88 replaced the fallback game first drafted here. The search for a permissively licensed game found Particle Clicker
+(MIT, commit `d6762d54eced10cca613262072fe5b44d157aa38`). Every time, noise and headroom figure below is open until the
+pilot.
 
-**Player model.**
+**Rules.** Each second, money grows by 5 times the reputation, and data by the sum of hired workers times their rate. A
+click adds data. Research costs data and adds reputation. Hiring costs money. After each purchase the price becomes
+`floor(price x growth)`. The 63 one-time upgrades multiply or add whole numbers. The game has no randomness, and it earns
+nothing while its page is closed.
 
-- One case is one player for 30 days and has one unit.
-- The unit tag is `player_type`, with values `casual`, `daily` and `expert`. These are also the strata and the niches.
-- Traits are integers drawn by the generator and stored in the input, never drawn by the simulator:
-  - `minutes_per_day`: casual 20–40, daily 60–90, expert 150–240;
-  - `play_days`: a 7-bit weekly mask; casual plays 5 of 7 days, the others play every day;
-  - `skill_permille`: casual 300–600, daily 400–700, expert 600–950;
-  - `spender`: 10% per type. Spenders get a fixed 500 gold on day 1 and day 15.
-- Each play day, `Rng(seed)` jitters the minutes by ±20%. A fight takes 3 minutes.
-- The player picks the highest unlocked stage whose win chance is at least 60%. The win chance is a fixed integer
-  formula of skill, power and stage, frozen in MVP1.19.
-- A win pays `gold_drop[stage]` and `10·stage` XP. The player buys the next upgrade, in order, as soon as it is
-  affordable; each upgrade adds one power. The player levels up when XP reaches `xp_needed[level]`. Stage `s` unlocks
-  at level `⌈s/2⌉`.
-- There are 20 stages, 12 upgrades and 20 levels, giving 52 integer genes. Time is counted in whole minutes, so there
-  is no float drift.
+**Genes.** `cost_step` and `rate_step` for 8 workers, `price_step` and `reputation_step` for 11 research
+tiers: 38 genes. A setup file needs distinct gene names, so a research tier's start cost is its `price_step`.
 
-**Record per player:**
-`{reached_10, minutes_to_10_or_played, gold_unspent_day_30, level_day_30, upgrades_bought}`.
+- The value is `published x M[step] / 1000`, held in thousandths, with `M = 250, 287, 330, 379, 435, 500, 574, 660, 758,
+  871, 1000, 1149, 1320, 1516, 1741, 2000, 2297, 2639, 3031, 3482, 4000`.
+- Growth factors, upgrades, data per click, the factor 5 and the rule that shows an item are fixed.
+- A tier that under 10% of the tuning players reach is left out of the baseline file and held as a constant.
+
+**Player model.** One case is one player for 7 days and has one unit, tagged `player_type`. Traits are integers drawn by
+the generator and stored in the input.
+
+| Type | Open per day | Attends | Clicks per 10 s | Buys |
+|---|---|---|---|---|
+| `clicker` | 20 to 40 min | all of it | 30 to 60 | the newest affordable item |
+| `idler` | 2 to 6 h | 60 s every 20 to 40 min | 10 | the newest affordable item |
+| `planner` | 60 to 120 min | all of it | 20 to 40 | the best gain per cost among visible items |
+
+- `Rng(seed)` gives exactly one draw per day, for 80% to 120% of the open time. Both sides of a pair share it.
+- Income is constant between purchases, so the simulator jumps to the next purchase. A plain per-second version stays as
+  a test, and both must agree on 20 players.
+- Everything is integer arithmetic. A measure sums integers and divides once.
 
 **Measures:**
 
 | Measure | Kind | Definition |
 |---|---|---|
-| `distance_from_8h_to_level_10` | records, scope `niche` | Mean of `|h − 8|` hours. A player who never reached level 10 uses the hours played, plus 8. |
-| `gold_unspent_at_day_30` | records, scope `all` | Mean gold left at day 30. |
-| `lowest_type_share_reaching_level_10` | records | The minimum, over types present, of the share that reached level 10 by day 30. |
-| `changes_from_current_rates` | output | Number of changed items (stage, upgrade or level), each counted once. |
+| `longest_wait_share` | records, scope `all` | Mean over players of the longest open time with no first unlock (11 research tiers, 8 worker tiers; start and end count), in permille of the player's open time. |
+| `unlocks_missed` | records, scope `all` | Mean number of the 19 first unlocks a player never reached. |
+| `lowest_type_share_with_5_unlocks` | records | The minimum, over types present, of the share that reached 5 first unlocks. |
+| `changes_from_published` | output | Number of genes that are not 10. |
 
-The check `increasing` (param `gene`) requires each item's value to be strictly above the one before it.
+The check `in_tier_order` requires the start costs of the workers, and those of the research tiers, to rise strictly.
+The pilot sets the number in the `must` measure line so that the baseline clears it by 0.05.
 
-**Targets and gates** are the lines in the TOML above.
+**Baseline.** The published numbers: every gene is 10. Nobody tunes it.
 
-**Baseline** (Unresolved question 6):
-
-- Geometric rates, `gold_drop[s] = round(5·1.25^s)`, `price[u] = round(10·1.9^u)` and `xp_needed[l] =
-  round(100·1.35^l)`.
-- The constants are picked so that a median daily player reaches level 10 near 8 hours on expected values.
-- Then one hand pass, of at most 20 evaluations, on a separate tuning set that is neither train nor promotion. Its log
-  is committed.
-- The baseline must pass every gate.
-
-**Generators.** One generator writes JSONL for each split with its own fixed seed: train has 1 000 players per type;
-promotion has the size below. Player ids are content hashes, and import refuses any shared case or unit (AC-M1-29). A
-later test uses a new promotion seed, and the old set is marked spent (D-60).
+**Sets.** One generator writes JSONL for each split, each from its own stream: train 1 000 players per type, tuning 300,
+scratch 1 000, and promotion last. Player ids are content hashes, and import refuses any shared case or unit
+(AC-M1-29). A later test uses a new promotion seed, and the old set is marked spent (D-60).
 
 **Sample size.** The bound is `n ≥ ((1.645 + 0.84)·σ/(δ − 0.05))²`, where 1.645 gives one-sided 95% and 0.84 gives 80%
-power:
+power. The whole score is a ratio, not a mean, so `n` includes 25% more. σ is the per-unit standard deviation of the
+paired whole-score gain: `√n_pilot ·` the bootstrap SD of the gain, the median over 5 genomes near the baseline that pass
+the gates, on train data only. With 3 000 players the test finds a true gain `δ = 0.05 + 0.051·σ` four times in five.
+When σ is above 1, the promotion set has 9 000. The freeze commit records σ and δ.
 
-- **δ** is the planning gain, recorded in the freeze commit. The recommendation is 0.15.
-- **σ** is the per-unit standard deviation of the paired whole-score gain. Estimate it on train data only, as
-  `√n_pilot ·` the bootstrap SD of the gain, and take the median over 5 random genomes that pass the gates.
-- The whole score is a ratio, not a mean, so add 25%. Round up to a multiple of 3 and split equally across types.
-- R-M1-03 still requires at least 20 per stratum and at least 60 in total.
-- Example: σ = 0.6 gives 223. After +25% that is 279 (93 per type).
+**Pilot.** It uses train and tuning data only and runs no search. All of these must hold before the freeze:
+
+| Check | Must show | If not |
+|---|---|---|
+| Time | 3 000 players in 10 s on one quiet core | fewer days, or 500 train players per type |
+| Reach | the median clicker gets about half the unlocks at the published numbers | change the days, fix dead tiers |
+| Headroom | the heuristic scores 0.08 to 0.5 on tuning | change the goals, at most twice, logged in D-88 |
+| Fit | train and tuning scores of 30 genomes correlate at 0.9 or more | enlarge train |
+| Gate | the baseline clears it by 0.05, and 10 improved genomes are not within 2 standard errors | move the gate |
+| Bytes | `habitat check` passes, with the same bytes on macOS arm64 and Linux x86_64 | fix it first |
+
+**Comparators.** Both are frozen before the search, scored on scratch and reported. Neither decides the pass.
+
+- The heuristic is one shared shift for each of the four gene families, found by two rounds of one-at-a-time search on
+  tuning, at most 80 evaluations.
+- The best of N random genomes, with N equal to the search's own count of candidates. Each gene is uniform from 0 to 20, with
+  the same gates and train set. The report gives how many passed the gates.
 
 **Freeze rule (AC-M1-38).** One commit adds `habitats/economy/FREEZE.toml`. It holds the SHA-256 of:
 
 - the player model sources;
 - the judging sources;
 - `examples/economy.toml` (targets and gates);
-- the baseline file and its tuning log;
-- the generator source, the train and promotion seeds, and the generated promotion set's hash;
+- the baseline file, the published-number table and the game's commit;
+- the heuristic genome and the pilot's log, with N and the random genomes' seed;
+- the generator source, the seed of every set, and the generated promotion set's hash;
 - δ and σ.
 
 No economy run may start unless `HEAD` contains that commit and every hash still matches. Changing a frozen input
@@ -521,7 +533,8 @@ promotion cases. The judge refuses to test if its handshake gives a SimId differ
    (D-67). Rejected: train-only gates.
 5. **A non-finite resample.** Decided: count it as gain −∞, stored as such (D-67). Rejected: abort the test as a "no".
 6. **Economy baseline tuning.** Decided: closed-form rates plus one time-boxed hand pass of at most 20 evaluations, on
-   a separate tuning set (D-68). Rejected: closed-form only.
+   a separate tuning set (D-68). Rejected: closed-form only. Changed by D-88: the baseline is a real game's published
+   numbers.
 
 ## Spec edits on acceptance
 

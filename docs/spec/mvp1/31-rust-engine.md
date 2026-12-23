@@ -91,13 +91,12 @@ Apply D-75 for checks, restarts, reporting and `sporo run abandon`. A timeout is
 Ask it to check the set before the first season and to test the best candidate after the last (D-79).
 Search writes only to `.sporo/`. The fossil step may also write a proposed fossil (D-82). A person commits the proposal.
 
-**R-M1-06** `MVP1` **Economy.** Put the paper design in RFC 0002. Time-box a search for a permissively licensed
-game and simulate it from its source if found. Otherwise build the fallback economy and document how the baseline
-was tuned to its targets independently of the search. In either case freeze the player model, measures, targets,
-gates, baseline and promotion generator with their hashes in one commit before the first economy search.
-Use cohorts stratified by player type. Size the sample for the expected gain δ above 0.05 and standard deviation σ
-with `n ≥ ((1.645 + 0.84)·σ/(δ − 0.05))²`, subject to R-M1-03. Report the baseline's raw measures, N and the
-best of N random genomes with the same budget.
+**R-M1-06** `MVP1` **Economy.** Simulate Particle Clicker from its rules and published numbers, by the design in RFC 0002
+§10 (D-88). The baseline is the published numbers. Pass the pilot on train and tuning data. Then freeze the player model,
+measures, targets, gates, baseline and promotion generator with their hashes in one commit before the first economy
+search. Use cohorts stratified by player type: 3 000 promotion players, or 9 000 if the pilot's σ is above 1, subject to
+R-M1-03. Report the baseline's raw measures, and on a scratch set the frozen heuristic, N and the best of N random genomes
+with the same budget.
 
 **R-M1-07** `MVP1` **Fossil.** RFC 0003 fixes the engine format, the bundle and their commands (D-80 to D-82). Identify a
 fossil by content. Record SimId, MeasureId, `guarantee = "checked"`, the template hash, pins, engine version and
@@ -132,7 +131,7 @@ version from stored data and decisions.
 | **AC-M1-22** | R-ARC-07, R-ARC-08, R-SEA-12 | On fixtures, `why` traces the deciding genes and rules, `diff` shows changed answers, the five biggest changes, measures and cost, and `debug` shows a named backtrace and fuel profile. For promotion show only category and count (D-84). |
 | **AC-M1-23** | R-SCL-04, D-40 | Measure sandbox start, simulator batch round trip and cases per second. Commit constants without host or path and derive job and worker defaults from them. |
 | **AC-M1-24** | R-SEA-09, R-M1-03, R-QA-08 | The full card run beats published values on fresh promotion data, with the wide setup and sets of D-87. With one and four workers the fossil, elites, scores and organ state are byte-identical. Record a failure as a “no” with no fossil. |
-| **AC-M1-25** | R-CORE-13, R-CORE-14, R-CORE-15, R-CORE-16, R-CORE-17, R-M1-06, D-18 | The economy beats its frozen baseline using only the contract and SDK. Report raw baseline measures and the equal-budget random comparison. A PR path check allows only `habitats/economy/` and its setup file `examples/economy.toml` (FF-12). |
+| **AC-M1-25** | R-CORE-13, R-CORE-14, R-CORE-15, R-CORE-16, R-CORE-17, R-M1-06, D-18 | The economy beats its frozen baseline using only the contract and SDK. Report raw baseline measures, the frozen heuristic and the equal-budget random comparison. A PR path check allows only `habitats/economy/`, `habitats/economy.sim.toml`, `examples/economy.toml`, `examples/baseline_economy.toml` and `NOTICE` (FF-12). The template's gene names come in an earlier commit of their own (D-88). |
 | **AC-M1-26** | R-LANG-07, D-38 | Under its own RFC, language Level 1 gives the same plan hash as TOML for both examples. This is outside the exit criteria. |
 | **AC-M1-27** | R-REL-10 | `CHANGELOG.md` follows Keep a Changelog. The release and its fossil both give SemVer 0.1.0. |
 | **AC-M1-28** | R-QA-07, R-QA-08 | Every CI runner repeats the same short seeded golden run. Compare the fossil, elites, scores and organ state byte for byte with the same fixture on every platform (FF-4). Pin one exact Python version, since SimId includes it (D-66). |
@@ -145,7 +144,7 @@ version from stored data and decisions.
 | **AC-M1-35** | R-ARC-01, R-CORE-10, INV-8 | A recording store verifies that engine reads and writes use only hashes. Refuse a reference by mutable name or path. |
 | **AC-M1-36** | R-IFC-09, R-CORE-18 | Round-trip the versioned plan, simulator and template manifests, organ state and store layout and check the protocol handshake version. For each format name and refuse an unknown version. Layout 2 refuses layout 1 before querying its tables. |
 | **AC-M1-37** | R-ARC-01, R-M1-05, INV-4 | Audit `sporo run` on pass and fail. Only the store and a proposed fossil may be written. The app stays untouched and no approval or commit is made. Hash every file including HEAD and index on success, baseline gate failure and divergence. Only `.sporo/` changes during search. Crash at each fossil step and repeat. A file with other bytes under the fossil's name stays untouched (D-82). |
-| **AC-M1-38** | R-M1-06, R-RDM-05 | Check the game license and source or the fallback tuning method. Verify one commit pins all six design inputs by hash before any economy search. Check cohort strata and sample size. |
+| **AC-M1-38** | R-M1-06, R-RDM-05 | Check that the game's licence file is present, its commit is recorded and the published-number table matches its hash (D-88). Check that the pilot passed. Verify one commit pins all six design inputs by hash before any economy search. Check cohort strata and sample size. |
 
 ## 5. The MVP 1 form of the general rules
 

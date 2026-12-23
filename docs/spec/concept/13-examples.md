@@ -139,7 +139,7 @@ so this simulator is the cheapest of the four.
 
 ## 5. Game economy
 
-The MVP 1 paper design of this habitat is in RFC 0002 §10 (D-68).
+MVP 1's own economy habitat simulates a published game instead (D-88, RFC 0002 §10). This section stays as an example.
 
 A free game gives gold from fights and sells upgrades. Some players run out of gold at level 6; others have nothing
 left to buy at level 20.
