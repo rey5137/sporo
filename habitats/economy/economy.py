@@ -17,10 +17,10 @@ UPGRADES = PUBLISHED["upgrades"]
 GROWTH = {table: [row["growth"] for row in PUBLISHED[table]] for table in ("workers", "research")}
 # Upgrades that raise nothing but the reputation of later research.
 FOR_RESEARCH = [all(target[0] == "research" for target in upgrade["raises"]) for upgrade in UPGRADES]
-UNLOCKS_BY = {}  # what is bought -> the upgrades that require it
+UNLOCKS_BY = {}  # a table, a tier and how many are owned -> the upgrades that require just that
 for index, upgrade in enumerate(UPGRADES):
-    for table, tier, _ in upgrade["needs"]:
-        UNLOCKS_BY.setdefault((table, tier), []).append(index)
+    for table, tier, count in upgrade["needs"]:
+        UNLOCKS_BY.setdefault((table, tier, count), []).append(index)
 
 
 def open_seconds(minutes: int, seed: int) -> list[int]:
@@ -82,7 +82,11 @@ def best(offers: list[tuple[int, int, int]]) -> int | None:
 
 def newest(seen: dict[int, int], costs: list[int], purse: int) -> int | None:
     """The affordable item seen most recently. Ties go to the higher published position."""
-    return max((item for item in seen if costs[item] <= purse), key=lambda item: (seen[item], item), default=None)
+    top, latest = None, -1
+    for item, at in seen.items():
+        if costs[item] <= purse and (at > latest or (at == latest and item > top)):
+            top, latest = item, at
+    return top
 
 
 def cheapest(offers: list[tuple[int, int]], purse: int) -> int | None:
@@ -114,27 +118,34 @@ def play(tuned: dict, player: dict, seed: int) -> dict:
     hidden_research = list(range(len(prices)))
     hidden_goods = [*range(WORKERS), *(WORKERS + i for i, upgrade in enumerate(UPGRADES) if not upgrade["needs"])]
     seen_research, seen_goods = {}, {}
+    for_research = []  # the seen upgrades of FOR_RESEARCH
+    # What the planner wants most, whatever it holds. A purchase or a newly seen item makes it stale.
+    wanted_research = wanted_good = None
+    stale_research = stale_goods = True
 
     def meets(index):
         return all(owned[table][tier - 1] >= count for table, tier, count in UPGRADES[index]["needs"])
 
     def look():
         """An item is seen for good once its owner holds half its cost."""
-        for hidden, seen, cost, purse in (
-            (hidden_research, seen_research, prices, data),
-            (hidden_goods, seen_goods, costs, money),
-        ):
-            for item in [i for i in hidden if 2 * purse >= cost[i]]:
-                hidden.remove(item)
-                seen[item] = second
+        nonlocal stale_research, stale_goods
+        for item in [i for i in hidden_research if 2 * data >= prices[i]]:
+            hidden_research.remove(item)
+            seen_research[item] = second
+            stale_research = True
+        for item in [i for i in hidden_goods if 2 * money >= costs[i]]:
+            hidden_goods.remove(item)
+            seen_goods[item] = second
+            if item >= WORKERS and FOR_RESEARCH[item - WORKERS]:
+                for_research.append(item)
+            stale_goods = True
 
     def bought(table, tier):
-        """Upgrades whose last need this purchase meets can be seen at once."""
-        for index in UNLOCKS_BY.get((table, tier + 1), ()):
-            good = WORKERS + index
-            if not used[index] and good not in seen_goods and good not in hidden_goods and meets(index):
-                hidden_goods.append(good)
-        look()
+        """Upgrades whose last need this purchase meets can be seen at once. Spending shows no other item."""
+        met = [i for i in UNLOCKS_BY.get((table, tier + 1, owned[table][tier]), ()) if meets(i)]
+        if met:
+            hidden_goods.extend(WORKERS + i for i in met)
+            look()
 
     def gain(good):
         """Added data per 10 seconds."""
@@ -149,23 +160,29 @@ def play(tuned: dict, player: dict, seed: int) -> dict:
                 added += 10 * hired[tier] * (rates[tier] * (upgrade["factor"] - 1) + upgrade["add"] * UNIT)
         return added
 
-    def for_research():
-        return [(costs[i], i) for i in seen_goods if i >= WORKERS and FOR_RESEARCH[i - WORKERS]]
-
     # What to buy next, or None. The planner may name an item that it still has to wait for.
     def next_research():
-        if planner:
-            return best([(reputations[i], prices[i], i) for i in seen_research])
-        return newest(seen_research, prices, data)
+        nonlocal wanted_research, stale_research
+        if not planner:
+            return newest(seen_research, prices, data)
+        if stale_research:
+            wanted_research = best([(reputations[i], prices[i], i) for i in seen_research])
+            stale_research = False
+        return wanted_research
 
     def next_good():
+        nonlocal wanted_good, stale_goods
         if not planner:
             return newest(seen_goods, costs, money)
-        item = cheapest(for_research(), money)
-        return best([(gain(i), costs[i], i) for i in seen_goods]) if item is None else item
+        if for_research and (item := cheapest([(costs[i], i) for i in for_research], money)) is not None:
+            return item
+        if stale_goods:
+            wanted_good = best([(gain(i), costs[i], i) for i in seen_goods])
+            stale_goods = False
+        return wanted_good
 
     def buy_research():
-        nonlocal data, reputation
+        nonlocal data, reputation, stale_research
         item = next_research()
         if item is None or prices[item] > data:
             return False
@@ -173,20 +190,23 @@ def play(tuned: dict, player: dict, seed: int) -> dict:
         reputation += reputations[item]
         prices[item] = grown(prices[item], GROWTH["research"][item])
         levels[item] += 1
+        stale_research = True
         if levels[item] == 1:
             unlocks[item] = second
         bought("research", item)
         return True
 
     def buy_good():
-        nonlocal money, income, per_click
+        nonlocal money, income, per_click, stale_research, stale_goods
         good = next_good()
         if good is None or costs[good] > money:
             return False
         money -= costs[good]
+        stale_goods = True
         if good < WORKERS:
             costs[good] = grown(costs[good], GROWTH["workers"][good])
             hired[good] += 1
+            income += rates[good]
             if hired[good] == 1:
                 unlocks[len(prices) + good] = second
             table, tier = "workers", good
@@ -194,14 +214,17 @@ def play(tuned: dict, player: dict, seed: int) -> dict:
             table, tier = "upgrades", good - WORKERS
             upgrade = UPGRADES[tier]
             used[tier] = 1
+            stale_research = True
             del seen_goods[good]
+            if FOR_RESEARCH[tier]:
+                for_research.remove(good)
             for target in upgrade["raises"]:
                 if target[0] == "click":
                     per_click = per_click * upgrade["factor"] + upgrade["add"] * UNIT
                 else:
                     values = rates if target[0] == "workers" else reputations
                     values[target[1] - 1] = values[target[1] - 1] * upgrade["factor"] + upgrade["add"] * UNIT
-        income = sum(n * rate for n, rate in zip(hired, rates, strict=True))
+            income = sum(n * rate for n, rate in zip(hired, rates, strict=True))
         bought(table, tier)
         return True
 
@@ -213,7 +236,7 @@ def play(tuned: dict, player: dict, seed: int) -> dict:
             item, good = next_research(), next_good()
             of_data += [] if item is None else [prices[item]]
             of_money += [] if good is None else [costs[good]]
-            of_money += [cost for cost, _ in for_research()]
+            of_money += [costs[i] for i in for_research]
         elif watched:
             of_data += [prices[i] for i in seen_research]
             of_money += [costs[i] for i in seen_goods]
