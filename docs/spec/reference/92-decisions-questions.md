@@ -231,22 +231,23 @@ The paired unit is a promotion deck: the baseline and the candidate play the sam
 win rates. Decks are resampled within each play style 10 000 times; each resample recomputes every `thrive` line for
 both sides and the score of D-32. The candidate passes if the 5th percentile of the score is above the minimum gain,
 0.05. One rule covers the confidence (95%, one-sided), the gain and the per-candidate line, which a sign test cannot.
-The set has 60 decks, from a power estimate: with a per-deck spread of about 0.46 in score, a true gain of 0.20 is
-found four times in five. A run proposes one candidate (D-33), so several niches cannot inflate a pass. A promotion set
-is tested once: every test is a row in a log kept in git, and a new attempt needs a newly generated set (D-4, D-23). A
-test of the test checks that candidates no better than the baseline pass no more often than the confidence allows. A
-"no" is a result: it is logged, no fossil is written, and after three attempts that changed only `seasons` or
-`population` the answer "the search did not beat the published values" is recorded as a decision, and MVP 1 then needs
-an RFC. Decks share matches, so they are not fully independent; the test of the test is the guard.
+The set has 60 decks (changed by D-87), from a power estimate: with a per-deck spread of about 0.46 in score, a true
+gain of 0.20 is found four times in five. A run proposes one candidate (D-33), so several niches cannot inflate a pass.
+A promotion set is tested once: every test is a row in a log kept in git, and a new attempt needs a newly generated set
+(D-4, D-23). A test of the test checks that candidates no better than the baseline pass no more often than the
+confidence allows. A "no" is a result: it is logged, no fossil is written, and after three attempts that changed only
+`seasons` or `population` the answer "the search did not beat the published values" is recorded as a decision, and MVP 1
+then needs an RFC. Decks share matches, so they are not fully independent; the test of the test is the guard.
 → `mvp0/30` R-M0-07, R-M0-11, R-M0-17, `engine/23` R-SEA-09.
 
 **D-36 — Matches run in parallel worker processes, and the run is sized for one to two hours on 8 cores.**
 A LOCM match takes about 1 to 2 ms in Python. Each match has its own seed and no state (R-M0-10), so matches are spread
 over worker processes and joined in input order; the worker count never changes a byte of any result. The train set is
-30 decks (10 per play style), every pair played 8 times, 3 480 matches for each candidate. With 20 children for each
-of 3 niches and 100 seasons, a run is at most 6 000 candidates, about 21 million matches: 6 to 12 CPU-hours, so about
-one to two hours on 8 cores. The promotion set (60 decks, every pair played 6 times, 10 620 matches) is played only by
-the baseline and the one proposed candidate, so its size costs almost nothing and D-35's power estimate stands.
+30 decks (10 per play style), every pair played 8 times, 3 480 matches for each candidate (changed by D-87). With 20
+children for each of 3 niches and 100 seasons, a run is at most 6 000 candidates, about 21 million matches: 6 to 12
+CPU-hours, so about one to two hours on 8 cores. The promotion set (60 decks, every pair played 6 times, 10 620 matches)
+is played only by the baseline and the one proposed candidate, so its size costs almost nothing and D-35's power
+estimate stands.
 → `mvp0/30` R-M0-04, R-M0-13.
 
 **D-37 — `grow` is a deterministic, depth-capped expansion; its math waits for a template that needs it (Q-3).**
@@ -1079,8 +1080,8 @@ the TOML file. A bundle is made on request.
    x86_64 and arm64 and on macOS arm64: a made-up project that writes a proposed fossil, and a tiny cut of the card
    setup with no promotion rows. Fixtures hold seasons and organ states, elites and scores, with blobs by hash, and no
    field with a clock value. They change only by hand, with `SPORO_WRITE_GOLDEN=1`, which also fails the test.
-5. **Card search.** `.github/workflows/card-search.yml` runs `examples/cardgame_short.toml` with one and with four
-   workers on Ubuntu 24.04, keeps each store as an artifact and compares the two with
+5. **Card search.** `.github/workflows/card-search.yml` runs `examples/cardgame_short.toml` (changed by D-87) with one
+   and with four workers on Ubuntu 24.04, keeps each store as an artifact and compares the two with
    `.github/scripts/compare_stores.py`. It is started by hand, or by a push to the branch `card-search`, and can go on
    from an earlier run's stores. The promotion set is deleted before the search, so the promotion test is never run
    there (D-60).
@@ -1100,6 +1101,27 @@ the TOML file. A bundle is made on request.
    Build the next version of the component at a fixed path and compare every byte again.
 
 → AC-M1-10, AC-M1-24, D-60, D-85.
+
+**D-87 — The second card run uses 120 train decks and 120 promotion decks.** Approved 2026-12-23.
+
+1. **Measured reason.** The first run (D-86) fitted its 30 train decks: its best candidate scored 0.102 on them, 0.041
+   on the promotion set (lower bound -0.024) and about 0.01 on 240 other decks. On 56 of its candidates, the
+   correlation between a train score and the score on 120 unseen decks was 0.53 for 30 decks with 4 matches per pair,
+   0.64 for 60 with 2, 0.77 for 60 with 4, 0.81 for 90 with 2, and 0.90 for 120 with 2 or with 4. The mean distance
+   from score to lower bound was 0.060 with 60 promotion decks and 0.043 with 120, with 2 or 4 matches per pair alike.
+2. **Wide sets.** `habitats/locm/export.py --wide` writes a train and a promotion set of 120 decks each, 40 for each
+   play style, with every pair played twice, once with each deck first: 14 280 cases. Both use streams of their own
+   (`locm/wide/v1`). The train seed is 1 and its hash is committed. A promotion seed is at least 4. No promotion deck
+   is in a train set or in the public or spent set, and no match seed is in a train set. The default export is
+   unchanged, and the exporter is not part of the simulator, so SimId stays.
+3. **Setup and size.** `examples/cardgame_wide.toml` is `examples/cardgame_short.toml` with
+   `matches_per_season = 14280`: 25 seasons and a population of 20 as before. For this habitat, this replaces the
+   60-deck promotion set of D-35 and the 30-deck train set and match counts of D-36.
+4. **Unchanged.** The test rule, its confidence, the minimum gain, one test per set and D-35's count of attempts stay.
+5. **Order of the run.** First the search in CI. Then score its winner on scratch decks drawn from seeds that are
+   never used for a set. Then the owner decides on the promotion test. The scratch score only decides whether to
+   test. It never changes the candidate, the plan or the search.
+→ AC-M1-11, AC-M1-24, D-35, D-36, D-60, D-85, D-86.
 
 ## 2. Questions and how they were settled
 

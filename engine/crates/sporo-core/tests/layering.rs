@@ -924,6 +924,20 @@ fn short_example() {
     );
 }
 
+/// AC-M1-11, D-87. The wide card setup differs from the short one only in its match count.
+#[test]
+fn wide_example() {
+    let examples = crate_dir().ancestors().nth(3).unwrap().join("examples");
+    let short = fs::read_to_string(examples.join("cardgame_short.toml")).unwrap();
+    let from = "matches_per_season = 3480  # the size of the train set;";
+    let to = "matches_per_season = 14280  # the size of the wide train set;";
+    assert_eq!(short.matches(from).count(), 1);
+    assert_eq!(
+        fs::read_to_string(examples.join("cardgame_wide.toml")).unwrap(),
+        short.replace(from, to)
+    );
+}
+
 fn driver(target: &str) -> bool {
     matches!(
         target,

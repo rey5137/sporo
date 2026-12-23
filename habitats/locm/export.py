@@ -1,4 +1,4 @@
-"""Rebuild both JSONL files with python3 -I habitats/locm/export.py [--seed N] [promotion_tests.toml]."""
+"""Rebuild the JSONL files with python3 -I habitats/locm/export.py [--wide] [--train-only] [--seed N] [log]."""
 
 import argparse
 import json
@@ -9,7 +9,9 @@ from pathlib import Path
 
 here = Path(__file__).resolve().parent
 mvp = here.parents[1] / "mvp0"
-sys.path.insert(0, str(mvp))
+sys.path[:0] = [str(here), str(mvp)]
+
+import wide  # noqa: E402
 
 from sporo0.generate import generate  # noqa: E402
 from sporo0.inputs import load_train, parse_inputs  # noqa: E402
@@ -35,24 +37,47 @@ def rows(inputs):
         }
 
 
-def export(directory, log=None, chosen=None):
-    train = load_train(mvp / "data/train")
-    old = mvp / "data/promotion"
-    public = parse_inputs(((old / "decks.toml").read_bytes(), (old / "pairings.toml").read_bytes()), "promotion", train)
-    spent = {public.set_hash}
-    if log:
-        spent.update(row["promotion_hash"] for row in tomllib.loads(log.read_text())["tests"])
-    seed = chosen or 3
-    while (fresh := generate("promotion", seed)).set_hash in spent:
-        if chosen:
-            sys.exit(f"seed {chosen} is spent")
-        seed += 1
-    parse_inputs(fresh.encode(), "promotion", train)
+def export(directory, log=None, chosen=None, wide_sets=False, train_only=False):
+    if wide_sets:
+        train = wide.wide("train", wide.TRAIN_SEED)
+        if train.set_hash != wide.TRAIN_HASH:
+            sys.exit(f"wide train set {train.set_hash} is not the committed {wide.TRAIN_HASH}")
+    else:
+        train = load_train(mvp / "data/train")
+    sets = [train]
+    if not train_only:
+        sets.append(promotion(train, log, chosen, wide_sets))
     directory.mkdir(parents=True, exist_ok=True)
-    for inputs in (train, fresh):
+    if train_only:
+        (directory / "promotion.jsonl").unlink(missing_ok=True)
+    for inputs in sets:
         with (directory / f"{inputs.name}.jsonl").open("w", encoding="utf-8") as stream:
             for row in rows(inputs):
                 print(json.dumps(row, sort_keys=True, separators=(",", ":")), file=stream)
+
+
+def promotion(train, log, chosen, wide_sets):
+    old = mvp / "data/promotion"
+    if wide_sets:
+        excluded = (train, *wide.earlier())
+        draw, first = lambda seed: wide.wide("promotion", seed, excluded), wide.FIRST_PROMOTION_SEED
+        spent = set()
+    else:
+        public = parse_inputs(
+            ((old / "decks.toml").read_bytes(), (old / "pairings.toml").read_bytes()), "promotion", train
+        )
+        draw, first = lambda seed: generate("promotion", seed), 3
+        spent = {public.set_hash}
+    if log:
+        spent.update(row["promotion_hash"] for row in tomllib.loads(log.read_text())["tests"])
+    seed = chosen or first
+    while (fresh := draw(seed)).set_hash in spent:
+        if chosen:
+            sys.exit(f"seed {chosen} is spent")
+        seed += 1
+    if not wide_sets:
+        parse_inputs(fresh.encode(), "promotion", train)
+    return fresh
 
 
 def promotion_seed(text):
@@ -66,6 +91,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("log", nargs="?")
     parser.add_argument("directory", nargs="?", type=Path, default=here / "out")
-    parser.add_argument("--seed", type=promotion_seed, help="promotion seed, at least 3")
+    parser.add_argument("--seed", type=promotion_seed, help="promotion seed, at least 3, or 4 with --wide")
+    parser.add_argument("--wide", action="store_true", help="120 decks in each set (D-87)")
+    parser.add_argument("--train-only", action="store_true", help="write no promotion file and remove an earlier one")
     args = parser.parse_args()
-    export(args.directory, Path(args.log) if args.log else None, args.seed)
+    if args.wide and args.seed is not None and args.seed < wide.FIRST_PROMOTION_SEED:
+        parser.error(f"--seed must be at least {wide.FIRST_PROMOTION_SEED} with --wide")
+    export(args.directory, Path(args.log) if args.log else None, args.seed, args.wide, args.train_only)

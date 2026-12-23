@@ -43,24 +43,38 @@ Train retains seed 1. The public seed 2 set is spent. Seed 3 is the first fresh 
 (`eab1d00f2c6d6bd97f6c8a886273c09413571602e9cf2fe25f134ca596f4c919`).
 Each row carries its MVP 0 set hash. Unit ids hash the ordered card bytes since deck numbers restart in each set.
 
+## Wide sets
+
+The second card run uses 120 decks in each set, 40 for each play style, with every pair played twice (D-87).
+`--wide` writes them to `habitats/locm/out/`. The train set is fixed, and a promotion seed is at least 4, the default.
+`--train-only` writes no promotion file and removes one from an earlier export.
+
+```sh
+python3 -I habitats/locm/export.py --wide --train-only
+```
+
 ## The card search in CI
 
-The workflow "Card search" runs `examples/cardgame_short.toml` with one and with four workers and compares the two
-stores (D-85). Start it by hand, or push the branch `card-search` while the workflow is not on `main`. Its promotion
-file is deleted before the search, so no promotion test runs there. Each job uploads its `.sporo/` as `store-1` or
+The workflow "Card search" runs `examples/cardgame_wide.toml` on the wide train set with one and with four workers and
+compares the two stores (D-85, D-87). Start it by hand, or push the branch `card-search` while the workflow is not on
+`main`. It exports no promotion file, so no promotion test runs there. Each job uploads its `.sporo/` as `store-1` or
 `store-4`, also when it fails or runs out of time. To go on from those stores, start it by hand with the run's id as
-`resume_run_id`.
+`resume_run_id`. A store of the first run holds another setup, so do not resume from it.
 
-Test the downloaded store once, locally, with CPython 3.12.10 (`python3` in `PATH`; it is part of the run's identity)
-and the same commit. Put the artifact's files in `.sporo/` of a clean checkout, then import the promotion rows and run.
-The finished search is not repeated, and only the promotion test is added:
+After the search, score its winner on scratch decks from seeds that are never used for a set. Then the owner decides on
+the promotion test. The scratch score only decides whether to test. It never changes the candidate, the plan or the
+search.
+
+Only after the owner's go, test the downloaded store once, locally, with CPython 3.12.10 (`python3` in `PATH`; it is
+part of the run's identity) and the same commit. Put the artifact's files in `.sporo/` of a clean checkout, then import
+the promotion rows of seed 4 and run. The finished search is not repeated, and only the promotion test is added:
 
 ```sh
 cargo build --release --workspace --manifest-path engine/Cargo.toml
-python3 -I habitats/locm/export.py
+python3 -I habitats/locm/export.py --wide --seed 4
 engine/target/release/sporo promotion import-log --public-only
 engine/target/release/sporo inputs import --split promotion habitats/locm/out/promotion.jsonl
-engine/target/release/sporo run examples/cardgame_short.toml
+engine/target/release/sporo run examples/cardgame_wide.toml
 ```
 
 The test spends the set, so keep that store.

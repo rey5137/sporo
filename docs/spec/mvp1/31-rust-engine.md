@@ -38,7 +38,7 @@ engine/                        Cargo workspace and Cargo.lock
 sdk/python/                    sporo-sim
 habitats/locm/                 wrapper, cases, measures and baseline
 habitats/economy/              second simulator, cases, measures and baseline
-examples/                      cardgame.toml, cardgame_short.toml, economy.toml and language Level 1 equivalents
+examples/                      cardgame.toml, cardgame_short.toml, cardgame_wide.toml, economy.toml and language Level 1 equivalents
 ```
 
 ## 3. Engine rules
@@ -118,7 +118,7 @@ version from stored data and decisions.
 | **AC-M1-08** | R-DET-06, R-DET-07, R-DET-08, R-IFC-04, R-SEC-02 | Hash sandbox settings into `run_key`. Refuse an extra import. Fuel, guest memory and trap errors fail a gate. Host memory failure is infrastructure failure. Retry an epoch stop at most three times and never score it. |
 | **AC-M1-09** | R-SEC-03, R-SCL-06, D-59 | Reuse in-memory compilations only for matching Wasmtime and CPU settings. Plant a compiled cache file on disk and prove the sandbox never reads or deserializes it. |
 | **AC-M1-10** | R-ARC-02, R-ARC-04, R-ORG-01, R-IFC-01, D-22, D-39 | `template test` passes for the number-tuning template under 50 lines with integer and choice genes. All children share one compile. Candidates cannot write the host trace. CI rebuilds with pinned tools and compares bytes outside the symbol names (D-86) and hash. Pin Wasmtime exactly. |
-| **AC-M1-11** | R-LANG-02, R-LANG-04, R-LANG-06, R-LANG-07, R-M1-01 | Compile unchanged `examples/cardgame.toml` with niches and run `examples/cardgame_short.toml`, the same setup with 25 seasons (D-76). Show the plan. A bad key gives a line and stable code. `explain` covers every code. Equal meanings hash alike. Changing manifest bytes changes the hash. |
+| **AC-M1-11** | R-LANG-02, R-LANG-04, R-LANG-06, R-LANG-07, R-M1-01 | Compile unchanged `examples/cardgame.toml` with niches and run `examples/cardgame_wide.toml`, the same setup with 25 seasons (D-76) and 14 280 matches per season (D-87). Show the plan. A bad key gives a line and stable code. `explain` covers every code. Equal meanings hash alike. Changing manifest bytes changes the hash. |
 | **AC-M1-12** | R-STO-01, R-STO-02, R-STO-03, R-SCL-01, R-SCL-02, R-CORE-10 | Pass store and queue conformance suites. Only status fields change. Inject crashes to prove blob before row. First write wins, duplicate jobs reuse results and stale attempts cannot finish. Repeat overlapping batches. Reject conflicts within and across batches atomically. Only the case index adds rows per case. |
 | **AC-M1-13** | R-STO-04, R-STO-05, R-SEC-08 | Mark and sweep keeps reachable blobs and waits out the grace period before deleting unreachable ones. Replay refuses expired data and names the reason. Race collection against publication. Collect either overlapping batch and keep shared keys until the last copy goes. A score restored from other runs or batches keeps those alive. Sweep expired promotion rows from the vault and keep every test output (D-79). |
 | **AC-M1-14** | R-SEA-06, R-CORE-17, R-LANG-08, R-M1-02, R-M1-04, INV-3 | Test registered checks and measure thresholds. Ranking a non-`Survivor` fails to compile. Normalize before weighting. Baseline `n = 1`, score 0. Zero baseline requires `scale`. Ties prefer fewer changed items, then smaller hash. |
@@ -131,7 +131,7 @@ version from stored data and decisions.
 | **AC-M1-21** | R-QA-06, R-DET-12, R-DET-14 | Replay a stored season to the same winners with no rebuild, no simulator call and no measure call. Refuse another engine version (D-83). |
 | **AC-M1-22** | R-ARC-07, R-ARC-08, R-SEA-12 | On fixtures, `why` traces the deciding genes and rules, `diff` shows changed answers, the five biggest changes, measures and cost, and `debug` shows a named backtrace and fuel profile. For promotion show only category and count (D-84). |
 | **AC-M1-23** | R-SCL-04, D-40 | Measure sandbox start, simulator batch round trip and cases per second. Commit constants without host or path and derive job and worker defaults from them. |
-| **AC-M1-24** | R-SEA-09, R-M1-03, R-QA-08 | The full card run beats published values on fresh promotion data. With one and four workers the fossil, elites, scores and organ state are byte-identical. Record a failure as a “no” with no fossil. |
+| **AC-M1-24** | R-SEA-09, R-M1-03, R-QA-08 | The full card run beats published values on fresh promotion data, with the wide setup and sets of D-87. With one and four workers the fossil, elites, scores and organ state are byte-identical. Record a failure as a “no” with no fossil. |
 | **AC-M1-25** | R-CORE-13, R-CORE-14, R-CORE-15, R-CORE-16, R-CORE-17, R-M1-06, D-18 | The economy beats its frozen baseline using only the contract and SDK. Report raw baseline measures and the equal-budget random comparison. A PR path check allows only `habitats/economy/` and its setup file `examples/economy.toml` (FF-12). |
 | **AC-M1-26** | R-LANG-07, D-38 | Under its own RFC, language Level 1 gives the same plan hash as TOML for both examples. This is outside the exit criteria. |
 | **AC-M1-27** | R-REL-10 | `CHANGELOG.md` follows Keep a Changelog. The release and its fossil both give SemVer 0.1.0. |

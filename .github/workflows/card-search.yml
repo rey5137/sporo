@@ -40,8 +40,7 @@ jobs:
       # The search gets the train rows only. The promotion test is never run here (D-60)
       - name: Export the inputs
         run: |
-          python3 -I habitats/locm/export.py
-          rm habitats/locm/out/promotion.jsonl
+          python3 -I habitats/locm/export.py --wide --train-only
       - name: Take the earlier store
         if: inputs.resume_run_id != ''
         uses: actions/download-artifact@v8
@@ -52,13 +51,13 @@ jobs:
           github-token: ${{ github.token }}
       - name: Import the train rows
         run: engine/target/release/sporo inputs import --split train habitats/locm/out/train.jsonl
-      - run: engine/target/release/sporo plan show examples/cardgame_short.toml
+      - run: engine/target/release/sporo plan show examples/cardgame_wide.toml
       # Shorter than the job, so the store is still uploaded
       - name: Search
         shell: bash
         run: |
           timeout --kill-after=1m 320m \
-            engine/target/release/sporo run examples/cardgame_short.toml --workers ${{ matrix.workers }} \
+            engine/target/release/sporo run examples/cardgame_wide.toml --workers ${{ matrix.workers }} \
             | tee "$RUNNER_TEMP/run.log"
           grep -qF 'promotion not tested: no fresh promotion inputs' "$RUNNER_TEMP/run.log"
       - name: Keep the store

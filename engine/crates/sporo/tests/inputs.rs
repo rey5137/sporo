@@ -1,9 +1,9 @@
 //! Seeded JSONL import and the train/promotion wall (AC-M1-29).
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -448,6 +448,161 @@ fn spent_log() {
     .unwrap();
     run("log.toml");
     assert_ne!(settings(THREE), settings(FOUR));
+}
+
+const WIDE_TRAIN: &str = "9da2941ef8f19c2f89522dae853737cd0fdb1c5e1f78cd651831698c71deeb22";
+
+/// D-87. The wide sets and their refusals. Every promotion seed here is from 10^9 up, so no real set is drawn.
+/// The default export keeps its bytes, which `locm` checks.
+#[test]
+fn wide_sets() {
+    let p = Project::new();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap();
+    let export = |args: &[&str], dir: &str| {
+        let out = Command::new("python3")
+            .arg("-I")
+            .arg(root.join("habitats/locm/export.py"))
+            .args(args)
+            .args([Path::new(""), &p.0.join(dir)])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.success(), text.is_empty(), "{text}");
+        text
+    };
+    let read = |file: &str| fs::read_to_string(p.0.join(file)).unwrap();
+    let python = |code: &str| {
+        let out = Command::new("python3")
+            .args(["-I", "-c"])
+            .arg(format!(
+                "import sys\nsys.path[:0]=['habitats/locm']\nimport export, wide\n{code}"
+            ))
+            .arg(p.0.join("patched"))
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let seed = ["--wide", "--seed", "1000000000"];
+    export(&seed, "one");
+    export(&seed, "two");
+    let mut decks = Vec::new();
+    let mut match_seeds = Vec::new();
+    for name in ["train", "promotion"] {
+        let data = read(&format!("one/{name}.jsonl"));
+        assert_eq!(data, read(&format!("two/{name}.jsonl")));
+        let mut styles = BTreeMap::new();
+        let mut pairs = BTreeMap::<(u64, u64), Vec<u64>>::new();
+        let mut seeds = BTreeSet::new();
+        for line in data.lines() {
+            let row: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(row["split"], name);
+            assert_eq!(row["input"]["set_hash"] == WIDE_TRAIN, name == "train");
+            assert!(seeds.insert(row["seed"].as_str().unwrap().to_owned()));
+            let number = |n: usize| row["input"]["numbers"][n].as_u64().unwrap();
+            pairs
+                .entry((number(0), number(1)))
+                .or_default()
+                .push(row["input"]["first"].as_u64().unwrap());
+            for unit in row["units"].as_array().unwrap() {
+                styles.insert(
+                    unit["id"].as_str().unwrap().to_owned(),
+                    unit["tags"]["play_style"].as_str().unwrap().to_owned(),
+                );
+            }
+        }
+        assert_eq!(seeds.len(), 14280);
+        assert_eq!(pairs.len(), 120 * 119 / 2);
+        assert!(pairs.values().all(|first| first == &[0, 1]));
+        for style in ["combo", "fast", "slow"] {
+            assert_eq!(styles.values().filter(|s| *s == style).count(), 40);
+        }
+        decks.push(styles.into_keys().collect::<BTreeSet<_>>());
+        match_seeds.push(seeds);
+    }
+    // The MVP 0 train set, the public set and the spent one.
+    export(&[], "default");
+    let (ok, old, err) = python(
+        "from hashlib import sha256\n\
+         for s in wide.earlier():\n for d in s.decks: print(sha256(bytes(d.cards)).hexdigest())",
+    );
+    assert!(ok, "{err}");
+    let old: BTreeSet<_> = old.lines().map(str::to_owned).collect();
+    assert_eq!(old.len(), 30 + 60 + 60);
+    for name in ["train", "promotion"] {
+        for line in read(&format!("default/{name}.jsonl")).lines() {
+            let row: Value = serde_json::from_str(line).unwrap();
+            for unit in row["units"].as_array().unwrap() {
+                assert!(old.contains(unit["id"].as_str().unwrap()));
+            }
+            assert!(!match_seeds[1].contains(row["seed"].as_str().unwrap()));
+        }
+    }
+    assert!(decks[1].is_disjoint(&decks[0]));
+    assert!(decks[1].is_disjoint(&old));
+    assert!(match_seeds[1].is_disjoint(&match_seeds[0]));
+
+    // Chance never repeats a deck, so exclude the very set that would be drawn to reach the rejection.
+    let (ok, _, err) = python(
+        "a = wide.wide('promotion', 10**9)\n\
+         b = wide.wide('promotion', 10**9, (a,))\n\
+         assert not {d.cards for d in a.decks} & {d.cards for d in b.decks}\n\
+         c = wide.wide('promotion', 10**9, (wide.Inputs('promotion', 10**9, (), a.pairings),))\n\
+         assert c.decks == a.decks\n\
+         assert not {p.match_seed for p in a.pairings} & {p.match_seed for p in c.pairings}\n\
+         assert wide.FIRST_PROMOTION_SEED == 4",
+    );
+    assert!(ok, "{err}");
+
+    // The exporter hands the draw every set that a wide promotion deck may not equal.
+    let (ok, _, err) = python(&format!(
+        "train, draw, got = wide.wide('train', 1), wide.wide, []\n\
+         wide.wide = lambda n, s, e=(): got.append([i.set_hash for i in e]) or draw(n, s, e)\n\
+         export.promotion(train, None, 10**9, True)\n\
+         old = [wide.generate(n, s).set_hash for n, s in (('train', 1), ('promotion', 2), ('promotion', 3))]\n\
+         assert got == [['{WIDE_TRAIN}', *old]], got"
+    ));
+    assert!(ok, "{err}");
+
+    // The CI search gets no promotion file, not even one that an earlier export left.
+    for _ in 0..2 {
+        export(&["--wide", "--train-only"], "one");
+        assert!(!p.0.join("one/promotion.jsonl").exists());
+        assert_eq!(read("one/train.jsonl"), read("two/train.jsonl"));
+    }
+    for bad in ["3", "2"] {
+        let text = export(&["--wide", "--seed", bad], "none");
+        assert!(text.contains("--seed"), "{bad} {text}");
+    }
+    let spent: Value =
+        serde_json::from_str(read("two/promotion.jsonl").lines().next().unwrap()).unwrap();
+    fs::write(
+        p.0.join("log.toml"),
+        fixture(spent["input"]["set_hash"].as_str().unwrap()),
+    )
+    .unwrap();
+    let out = Command::new("python3")
+        .arg("-I")
+        .arg(root.join("habitats/locm/export.py"))
+        .args(seed)
+        .args([p.0.join("log.toml"), p.0.join("none")])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("seed 1000000000 is spent"));
+    let (ok, _, err) = python(
+        "from pathlib import Path\n\
+         wide.TRAIN_HASH = '0' * 64\n\
+         export.export(Path(sys.argv[1]), wide_sets=True, train_only=True)",
+    );
+    assert!(!ok && err.contains("is not the committed"), "{err}");
+    assert!(!p.0.join("none").exists() && !p.0.join("patched").exists());
 }
 
 #[test]

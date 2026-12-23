@@ -82,7 +82,7 @@ Spec: `mvp1/31` (R-M1-01..07, AC-M1-01..38), `delivery/62` §1 and `reference/92
 | MVP1.15 | fossil and bundle | Implement RFC 0003. Include MeasureId, SimId, guarantee, template hash, pins and versions. Add `sporo fossil check` and `sporo fossil export`. Round-trip the bundle and test the proposed fossil write. | AC-M1-20, AC-M1-37 |
 | MVP1.16 | `sporo-engine` replay | Replay a stored season from the stores and decisions log without rebuilding or calling the simulator or measures. Refuse a different engine version. | AC-M1-21 |
 | MVP1.17 | `sporo why`, `diff`, `debug` | Explain a decision from its trace, compare behaviour and debug one case. Hide promotion details. | AC-M1-22 |
-| MVP1.18 | measurements, card run, CI | Commit D-40 constants with host and path removed. Derive defaults, run the short card setup (25 seasons, D-76) with one and four workers in a separate CI workflow started by hand and compare a short golden run on every runner. | AC-M1-11, AC-M1-23, AC-M1-24, AC-M1-28 |
+| MVP1.18 | measurements, card run, CI | Commit D-40 constants with host and path removed. Derive defaults, run the wide card setup (25 seasons, D-76; 120 decks, D-87) with one and four workers in a separate CI workflow started by hand and compare a short golden run on every runner. | AC-M1-11, AC-M1-23, AC-M1-24, AC-M1-28 |
 | MVP1.19 | `habitats/economy/` design | Time-box a search for a permissively licensed game to simulate from source. Otherwise document independent baseline tuning. Freeze the player model, measures, targets, gates, baseline and promotion generator with hashes in one commit before any search. | AC-M1-38 |
 | MVP1.20 | `habitats/economy/`, `examples/economy.toml` | Use only the protocol and SDK. Enforce the PR path check. Beat the frozen baseline and report its raw measures and the best of N random genomes on the same budget. | AC-M1-25 |
 | MVP1.21 | `sporo-plan`, `examples/`, `CHANGELOG.md` | Add language Level 1 under its RFC. Compile both examples to the same plans as TOML. Publish the changelog for SemVer 0.1.0. | AC-M1-26, AC-M1-27 |
@@ -91,6 +91,8 @@ For a criterion shared across slices, test the part introduced by each slice. Fo
 compilation of the card setup and MVP1.18 checks the run itself.
 
 **Card search in CI (MVP1.18).** The search runs on GitHub's standard Linux runners, outside the checks of each push.
+It runs `examples/cardgame_wide.toml` on the wide train set (D-87). Then the winner is scored on scratch decks, and the
+owner decides on the promotion test.
 
 - Start it by hand (`workflow_dispatch`). GitHub offers that only once the workflow file is on `main`; before that, start it
   by a push to a branch kept for it.
