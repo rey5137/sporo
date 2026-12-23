@@ -32,6 +32,13 @@ fn plan(values: &[&str]) -> Plan {
     Plan::read(&serde_json::to_vec(&p).unwrap()).unwrap()
 }
 
+/// `plan` with its own step percent.
+fn stepped(plan: &Plan, pct: u8) -> Plan {
+    let mut p: Value = serde_json::from_slice(plan.bytes()).unwrap();
+    p["breed"]["mutate_step_pct"] = pct.into();
+    Plan::read(&serde_json::to_vec(&p).unwrap()).unwrap()
+}
+
 fn bounds(g: &Genome) -> Bounds {
     g.genes().keys().map(|p| (p.clone(), 0..=12)).collect()
 }
@@ -322,6 +329,46 @@ fn exact_schedule_and_fresh_steps() {
                     genome(1, 1, 4)
                 }
             );
+        }
+    }
+}
+
+/// AC-M1-16, D-90. Fresh and bred children both take the plan's chance and its step.
+#[test]
+fn births_use_the_step_percent() {
+    let plan = stepped(&plan(&[]), 100);
+    assert_eq!((plan.mutate_pct(), plan.mutate_step_pct()), (1, 100));
+    let base = genome(1, 1, 5);
+    let state = Niches::new(&base, &bounds(&base), &[])
+        .unwrap()
+        .update([record(&base, "", 0, base.clone(), 1.).offer()])
+        .unwrap();
+    let stream = || {
+        let mut s = Stream::new(StreamKey(Sha256([0; 32])));
+        s.word();
+        s
+    };
+    let mut oracle = stream();
+    // The chance fails, so the only gene moves up by 1 + 5 of its S = 12.
+    let drawn = [100, 1, 2, 12].map(|n| oracle.below(n));
+    assert_eq!(drawn, [56, 0, 1, 5]);
+    for season in [0, 1] {
+        let run = || {
+            births(&plan, &state, season, season_seed(42, season), |_, _, _| {
+                stream()
+            })
+            .unwrap()
+        };
+        let children = run();
+        assert_eq!(children, run());
+        let kinds: Vec<_> = children.iter().map(|c| c.birth.kind).collect();
+        use Kind::*;
+        assert_eq!(
+            kinds,
+            [[Baseline, Fresh, Fresh, Fresh], [Bred, Bred, Fresh, Fresh]][season as usize]
+        );
+        for c in children.iter().filter(|c| c.birth.kind != Baseline) {
+            assert_eq!(c.genome, genome(1, 1, 11), "{:?}", c.birth.kind);
         }
     }
 }

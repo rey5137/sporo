@@ -59,6 +59,10 @@ pub fn births(
     frozen.check_names(plan.niches().1)?;
     let baseline = &frozen.baseline;
     let bounds = &frozen.bounds;
+    let mutation = breed::Mutation {
+        chance_pct: plan.mutate_pct(),
+        step_pct: plan.mutate_step_pct(),
+    };
     let mut children = Vec::new();
     for (name, archive) in &frozen.archives {
         let mut ranked: Vec<_> = archive.values().collect();
@@ -77,11 +81,16 @@ pub fn births(
                 kind: Kind::Baseline,
                 parents: vec![],
             };
-            let pct = plan.mutate_pct();
             children.push(if season == 0 && child == 0 {
                 seed::baseline(birth, baseline)
             } else if season == 0 || index >= plan.population() - 2 {
-                seed::fresh(birth, baseline, bounds, pct, &mut stream(Purpose::Fresh))?
+                seed::fresh(
+                    birth,
+                    baseline,
+                    bounds,
+                    mutation,
+                    &mut stream(Purpose::Fresh),
+                )?
             } else {
                 let pair = breed::parents(
                     &ranked,
@@ -94,7 +103,7 @@ pub fn births(
                 let mixed = breed::mix(pair, &mut stream(Purpose::Mix))?;
                 Child {
                     birth,
-                    genome: breed::mutate(&mixed, bounds, pct, &mut stream(Purpose::Mutate))?,
+                    genome: breed::mutate(&mixed, bounds, mutation, &mut stream(Purpose::Mutate))?,
                 }
             });
         }

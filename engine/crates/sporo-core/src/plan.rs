@@ -96,6 +96,11 @@ impl Plan {
     pub fn mutate_pct(&self) -> u8 {
         self.1.breed.mutate_pct
     }
+    /// D-90. The largest step, as a percent of the gene's range.
+    pub fn mutate_step_pct(&self) -> u8 {
+        let b = &self.1.breed;
+        b.mutate_step_pct.unwrap_or(b.mutate_pct)
+    }
     pub fn project_seed(&self) -> u64 {
         self.1.run.project_seed.parse().expect("validated seed")
     }
@@ -234,6 +239,8 @@ struct Threshold {
 struct Breed {
     parents_top_pct: u8,
     mutate_pct: u8,
+    #[serde(default, deserialize_with = "present")]
+    mutate_step_pct: Option<u8>,
     mix_from_parents: u8,
 }
 #[derive(Debug, PartialEq, Clone, Deserialize)]
@@ -313,6 +320,9 @@ impl Compiled {
             && self.fossil.every == "patch"
             && (1..=100).contains(&b.parents_top_pct)
             && b.mutate_pct <= 100
+            // D-90. A step equal to `mutate_pct` would give one meaning two plan hashes.
+            && b.mutate_step_pct
+                .is_none_or(|n| (1..=100).contains(&n) && n != b.mutate_pct)
             && b.mix_from_parents == 2
             && !self.seed.genes.is_empty()
             && self.seed.genes.iter().all(|g| {

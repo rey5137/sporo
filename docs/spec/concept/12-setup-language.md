@@ -123,7 +123,8 @@ file above, and the error names the table and the key: the standard TOML reader 
 (`docs/code-conventions.md` CC-PY-03). From MVP 1 the error names the line. `matches_per_season` is the number of
 matches in the train set; a file whose number differs from the set on disk is refused. `MVP1` The key set adds a
 measure's `scope`, `at_least`, `at_most` and `cases_per_season`, and relative paths such as `baseline` resolve against
-the project root (D-65, D-67).
+the project root (D-65, D-67). In `[breed]`, the optional `mutate_step_pct` (1 to 100) is the largest change as a
+percent of the gene's range. Without it `mutate_pct` sets the chance and the size (D-90).
 
 **R-LANG-05** `MVP0` A gene is `{ name, each, min, max }`: an integer per `each` item, bounds inclusive. In MVP 0 the
 only item kind is `creature`, and the gene names are `cost`, `attack` and `defense` (D-30). A baseline value outside

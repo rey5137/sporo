@@ -43,6 +43,101 @@ fn card_plan() {
             && !text.contains("examples/")
     );
 }
+/// AC-M1-11, D-90. These hashes were taken before the plan had `mutate_step_pct`.
+#[test]
+fn examples_keep_their_hash() {
+    let economy = include_str!("../../../../habitats/economy.sim.toml");
+    let economy_base = include_bytes!("../../../../examples/baseline_economy.toml");
+    macro_rules! example {
+        ($name:literal) => {
+            include_str!(concat!("../../../../examples/", $name, ".toml"))
+        };
+    }
+    for (text, hash) in [
+        (
+            SETUP,
+            "348a78049af5ba1d4021fcd155a843639fbd869ce2245141bae3e4c108ff0f29",
+        ),
+        (
+            example!("cardgame_long"),
+            "e424f3b2eb5049e80ac10514a380c5fa5756b6ffb880bb5bb64f4edb03595c41",
+        ),
+        (
+            example!("cardgame_short"),
+            "bf4ab07b315ecb6b86ce56f6f768ff30b02a7466cf5a295378958331474a2c4d",
+        ),
+        (
+            example!("cardgame_wide"),
+            "475d76d46c7510968902e591db7a7354aeabcd266cec2bf49fc189aab22b22cd",
+        ),
+        (
+            example!("economy"),
+            "7cb001bf20167b7d8bab140a8313c19f7da76278e21dad0119ea010c9411b70e",
+        ),
+    ] {
+        let s = setup(text.as_bytes()).unwrap();
+        let (sim, base) = match s.simulator() {
+            "economy" => (economy, economy_base.as_slice()),
+            _ => (SIM, BASE),
+        };
+        let m = manifest(sim.as_bytes(), s.simulator()).unwrap();
+        let p = s.compile(NUMBER_TUNING, &m, base).unwrap();
+        assert_eq!(p.plan_hash().0.to_string(), hash);
+        assert_eq!(p.mutate_step_pct(), p.mutate_pct());
+    }
+}
+/// `cardgame.toml` with `mutate_step_pct` on line 28.
+fn with_step(value: &str) -> String {
+    let (head, tail) = SETUP.split_once("mix_from_parents").unwrap();
+    format!("{head}mutate_step_pct = {value}\nmix_from_parents{tail}")
+}
+/// AC-M1-11, D-90. The key changes the plan only when it says something new.
+#[test]
+fn mutation_step() {
+    let absent = compile(SETUP, SIM, BASE);
+    assert_eq!(compile(&with_step("1"), SIM, BASE).bytes(), absent.bytes());
+    let mut hashes = std::collections::BTreeSet::from([absent.plan_hash().0]);
+    for n in [2, 40, 100] {
+        let p = compile(&with_step(&n.to_string()), SIM, BASE);
+        assert_eq!((p.mutate_pct(), p.mutate_step_pct()), (1, n));
+        assert_eq!(Plan::read(p.bytes()).unwrap(), p);
+        assert!(hashes.insert(p.plan_hash().0), "{n}");
+    }
+    for (value, code) in [
+        ("0", "SP0030"),
+        ("101", "SP0030"),
+        ("-1", "SP0030"),
+        ("40.0", "SP0011"),
+        ("\"40\"", "SP0011"),
+        ("true", "SP0011"),
+    ] {
+        let e = setup(with_step(value).as_bytes()).err().unwrap();
+        assert_eq!((e.code, e.line), (code, 28), "{value}: {e:?}");
+    }
+    // A step of 0 is refused even where it repeats a chance of 0.
+    let never = |step| with_step(step).replace("mutate_pct = 1 ", "mutate_pct = 0 ");
+    let e = setup(never("0").as_bytes()).err().unwrap();
+    assert_eq!((e.code, e.line), ("SP0030", 28), "{e:?}");
+    let p = compile(&never("40"), SIM, BASE);
+    assert_eq!((p.mutate_pct(), p.mutate_step_pct()), (0, 40));
+    assert_eq!(Plan::read(p.bytes()).unwrap(), p);
+}
+/// AC-M1-36, D-90. A stored plan never repeats `mutate_pct` as the step, since that plan has another spelling.
+#[test]
+fn stored_mutation_step() {
+    let p = compile(&with_step("40"), SIM, BASE);
+    let text = std::str::from_utf8(p.bytes()).unwrap();
+    let key = r#""mutate_step_pct":40"#;
+    assert_eq!(text.matches(key).count(), 1);
+    for value in ["1", "0", "101", "256", "-1", "1.5", "\"40\"", "null"] {
+        let edited = text.replace(key, &format!(r#""mutate_step_pct":{value}"#));
+        assert_eq!(
+            Plan::read(edited.as_bytes()),
+            Err(PlanError::Invalid),
+            "{value}"
+        );
+    }
+}
 /// AC-M1-11.
 #[test]
 fn setup_checks() {

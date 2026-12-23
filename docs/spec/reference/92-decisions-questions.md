@@ -710,7 +710,8 @@ For bred children use `mutate`. Require integer genes inside their limits and id
 bounds. Visit genes by item then gene in byte order. On each `below(100) < mutate_pct`, immediately draw
 `below(2)` (zero down, one up) and `1 + below(S)`, even for S = 1. With no selection draw one index
 `below(gene_count)` then direction and step. Compute
-`S = clamp((max - min) * mutate_pct / 100, 1, 2^32 - 1)` in signed 128-bit integers. Clamp to the bounds.
+`S = clamp((max - min) * mutate_step_pct / 100, 1, 2^32 - 1)` in signed 128-bit integers, with `mutate_pct` in
+place of an absent `mutate_step_pct` (D-90). Clamp to the bounds.
 An unchanged child takes its slot without another draw.
 
 One update covers one season number and one seed across all niches. The season must be later than every
@@ -1161,7 +1162,7 @@ the TOML file. A bundle is made on request.
    hash, so the golden files are written again. FF-12 then holds for the habitat, but D-17's aim does not yet: a new
    game still needs its gene names in the shipped manifest. Taking them from the setup file needs an RFC.
 9. **Mutation.** With a range of 20, D-73 gives a step of 1 for any `mutate_pct` below 10. No `mutate_step_pct` is
-   needed.
+   needed. *This was wrong: the first search stalled on steps of 1. D-90 replaces this item.*
 
 Changes D-18 (days, not months), D-68 (the baseline and its hand pass) and RFC 0002 §10.
 → R-M1-06, D-17, D-18, D-35, D-68, D-73, AC-M1-25, AC-M1-38, FF-12.
@@ -1189,6 +1190,20 @@ Changes D-18 (days, not months), D-68 (the baseline and its hand pass) and RFC 0
    owner decides on the promotion test.
 5. **AC-M1-11** still runs a setup with niches: the second run did that. AC-M1-24 now asks for a pass with this setup.
 → AC-M1-11, AC-M1-24, D-35, D-60, D-85, D-86, D-87.
+
+**D-90 — `mutate_step_pct` sets the size of a mutation (RFC 0006).** Approved 2026-12-23. Replaces D-88 item 9.
+
+1. **Reason.** `mutate_pct` set both how often a gene changes and how far, so a search with rare changes had only tiny
+   ones. The economy's first search stalled on that.
+2. **Key.** `[breed]` takes an optional integer `mutate_step_pct` from 1 to 100: the largest step as a percent of the
+   gene's range, in the `S` of D-73. Without it `S` uses `mutate_pct` as before. Nothing else in D-73 changes, and fresh
+   and bred children use the same rule.
+3. **Plan.** The compiler leaves the key out when it equals `mutate_pct`, so one meaning has one plan hash (R-LANG-07).
+   A stored plan with a redundant or out-of-range key is refused. Plans without the key keep their hash. An engine from
+   before this change reads the plan strictly, so it refuses a setup, plan, store or bundle with the key. No release is
+   tagged yet, so the plan and fossil formats stay 1.
+
+→ R-M1-04, R-LANG-04, R-ORG-06, D-73, D-88, AC-M1-11, AC-M1-16.
 
 ## 2. Questions and how they were settled
 

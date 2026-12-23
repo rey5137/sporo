@@ -78,7 +78,8 @@ changed items, then the smaller genome hash breaks a tie. Freeze parents for the
 order and children by number. Start with the baseline, then fresh mutations of it. In later seasons the last two
 children per niche are fresh. Breed the others from the top 20% by default. Keep each item's genes together in
 mixing. Use the separate D-58 streams. For each mutation draw a direction. Draw the step uniformly from
-`1..=S`, with `S = clamp(range·mutate_pct/100, 1, 2^32 - 1)` in signed 128-bit integer arithmetic (D-73).
+`1..=S`, with `S = clamp(range·mutate_step_pct/100, 1, 2^32 - 1)` in signed 128-bit integer arithmetic (D-73).
+Without the optional `mutate_step_pct`, `S` uses `mutate_pct` (D-90).
 Clamp to the bounds and keep the slot even if unchanged. Save parents in draw order. Offer each child only
 to its birth niche in child order. Use cell `min(changed * 10 / baseline_items, 9)`. Without declared niches
 use one unnamed archive scored overall. Propose the best overall elite across niches.

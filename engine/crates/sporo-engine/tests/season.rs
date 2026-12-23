@@ -1714,6 +1714,64 @@ fn pooled_restarts() {
     assert_eq!(counts.len(), 1);
 }
 
+/// AC-M1-16, AC-M1-17, D-90. One and four workers agree on a search with its own step, and replay follows it.
+#[test]
+fn step_percent_with_workers() {
+    let mut data = sporo_core::wire::decode(sized_plan(1, 8).bytes()).unwrap();
+    data["breed"]["mutate_step_pct"] = json!(100);
+    let p = Plan::read(&canonical(&data).unwrap()).unwrap();
+    let run = |n| {
+        let (mut m, mut b) = fixture();
+        let spy = Spy::default();
+        let mut engine = Engine {
+            meta: &mut m,
+            blobs: &mut b,
+            queue: &mut Queue::default(),
+            grower: &spy,
+            simulator: &spy,
+            now: 0,
+        };
+        let r = engine.prepare(&p, b"6", "1").unwrap();
+        for season in 0..3 {
+            while engine.step_with(&r, season, &workers(n)).unwrap() != Stage::Closed {}
+        }
+        let id = r.id();
+        (m, b, id)
+    };
+    let (m, b, id) = run(1);
+    let expected = Snapshot::new(&m, &b);
+    for n in [1, 4] {
+        let (m, b, other) = run(n);
+        assert_eq!(id, other);
+        expected.compare(&Snapshot::new(&m, &b));
+    }
+    // A first child is a mutation of 6, and 20% of the range is a step of 2.
+    let far = |row: &Row| match &row.fact {
+        Fact::Candidate {
+            season,
+            genome_hash,
+            ..
+        } if *season == season_id(id, 0) => {
+            let genome = m.read(Key(Kind::Genome, genome_hash.0), 0).unwrap();
+            let genes = sporo_core::wire::decode(&b.get(genome.blob).unwrap()).unwrap();
+            let x: i64 = genes["items.1.x"].as_str().unwrap().parse().unwrap();
+            x.abs_diff(6) > 2
+        }
+        _ => false,
+    };
+    assert!(expected.rows.iter().any(far));
+    for n in 0..3 {
+        let season = season_id(id, n);
+        let replayed =
+            sporo_engine::replay::season(&m, &b, 0, &Spy::default(), "1", season).unwrap();
+        let after = Fact::After {
+            season,
+            state: replayed.state,
+        };
+        assert_eq!(m.read(after.key(), 0).unwrap().fact, after);
+    }
+}
+
 /// AC-M1-18. Cached results still enter the sample. Refuse a restart before the next call.
 #[test]
 fn diverges_in_second_season() {

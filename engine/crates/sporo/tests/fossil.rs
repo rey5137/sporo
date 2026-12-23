@@ -8,6 +8,7 @@ use sporo_core::{
     decimal::Seed,
     fossil::{Error, FOSSIL_LIMIT, Fossil, Kind as Birth, Role},
     hash::*,
+    plan::Plan,
     season::season_id,
     store::{BlobStore, Kind, MetaStore, Status},
     wire::{canonical, decode, json},
@@ -122,6 +123,44 @@ fn golden_files() {
         ] {
             assert!(!part.contains(local), "{local}");
         }
+    }
+}
+
+/// AC-M1-20, AC-M1-21, D-90. A plan with `mutate_step_pct` goes through a fossil, its bundle and replay.
+#[test]
+fn plan_with_a_step_percent() {
+    let mut data = decode(plan().bytes()).unwrap();
+    data["breed"]["mutate_step_pct"] = json!(100);
+    let bytes = canonical(&data).unwrap();
+    let make = || {
+        let mut search = Search::new();
+        search.plan = Plan::read(&bytes).unwrap();
+        search.drive(|engine, run| engine.run(run)).unwrap();
+        let fossil = search.propose();
+        (search, fossil)
+    };
+    let (search, fossil) = make();
+    assert_eq!(fossil, make().1);
+    let blobs = search.check(&fossil).unwrap();
+    assert_eq!(blobs[Role::Plan as usize], bytes);
+    assert_ne!(fossil.draft.head.plan, golden().0.draft.head.plan);
+
+    let bundle = bundle::write(&fossil.bytes(), &blobs).unwrap();
+    let parts = Header::read(&bundle).unwrap().split(&bundle).unwrap();
+    assert_eq!(Fossil::read(parts[0]).unwrap(), fossil);
+    let read: Blobs = parts[1..]
+        .iter()
+        .map(|b| b.to_vec())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert_eq!(check_bundle(&fossil, &read).unwrap(), blobs);
+
+    let run = fossil.draft.head.run;
+    for (n, state) in search.states(run).into_iter().enumerate() {
+        let id = season_id(run, n as u32);
+        let replayed = replay::season(&search.meta, &search.blobs, 0, &search.grower, ENGINE, id);
+        assert_eq!(replayed.unwrap().state, state);
     }
 }
 

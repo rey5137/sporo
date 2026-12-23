@@ -1,4 +1,4 @@
-//! Parent selection, whole-item inheritance and bounded steps (D-51, D-71, D-73).
+//! Parent selection, whole-item inheritance and bounded steps (D-51, D-71, D-73, D-90).
 use crate::{Bounds, Error, Result, niches::Elite};
 use sporo_core::{
     genome::{GeneValue, Genome},
@@ -59,7 +59,20 @@ pub(crate) fn validate(source: &Genome, bounds: &Bounds) -> Result<()> {
     Ok(())
 }
 
-pub fn mutate(source: &Genome, bounds: &Bounds, pct: u8, draws: &mut Stream) -> Result<Genome> {
+/// How often a gene changes and how far it may move, both in percent (D-73, D-90).
+#[derive(Clone, Copy)]
+pub struct Mutation {
+    pub chance_pct: u8,
+    /// Of the gene's range.
+    pub step_pct: u8,
+}
+
+pub fn mutate(
+    source: &Genome,
+    bounds: &Bounds,
+    mutation: Mutation,
+    draws: &mut Stream,
+) -> Result<Genome> {
     validate(source, bounds)?;
     let mut genes = source.genes().clone();
     let step = |path: &String, value: &mut GeneValue, draws: &mut Stream| {
@@ -68,14 +81,14 @@ pub fn mutate(source: &Genome, bounds: &Bounds, pct: u8, draws: &mut Stream) -> 
         };
         let range = &bounds[path];
         let (lo, hi) = (i128::from(*range.start()), i128::from(*range.end()));
-        let limit = ((hi - lo) * i128::from(pct) / 100).clamp(1, u32::MAX.into());
+        let limit = ((hi - lo) * i128::from(mutation.step_pct) / 100).clamp(1, u32::MAX.into());
         let sign = if draws.below(2) == 0 { -1 } else { 1 };
         let size = 1 + i128::from(draws.below(limit as u32));
         *n = (i128::from(*n) + sign * size).clamp(lo, hi) as i64;
     };
     let mut selected = false;
     for (path, value) in &mut genes {
-        if draws.below(100) < u32::from(pct) {
+        if draws.below(100) < u32::from(mutation.chance_pct) {
             selected = true;
             step(path, value, draws);
         }

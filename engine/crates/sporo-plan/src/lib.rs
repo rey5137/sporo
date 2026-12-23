@@ -762,7 +762,7 @@ pub fn setup(bytes: &[u8]) -> Result<Setup> {
         ),
         (
             "breed",
-            "parents_top_pct:int mutate_pct:int mix_from_parents:int",
+            "parents_top_pct:int mutate_pct:int mutate_step_pct:int? mix_from_parents:int",
         ),
         ("run", "project_seed:seed seasons:int mode:str"),
         ("fossil", "every:str"),
@@ -811,9 +811,14 @@ pub fn setup(bytes: &[u8]) -> Result<Setup> {
         ("thrive", "population", 3, 1 << 32),
         ("breed", "parents_top_pct", 1, 100),
         ("breed", "mutate_pct", 0, 100),
+        ("breed", "mutate_step_pct", 1, 100),
         ("breed", "mix_from_parents", 2, 2),
     ] {
-        if !(min..=max).contains(&s[section][k].as_i64().unwrap()) {
+        // The schemas above leave only an optional key without an integer.
+        if s[section][k]
+            .as_i64()
+            .is_some_and(|n| !(min..=max).contains(&n))
+        {
             return Err(d.err(&format!("{section}.{k}"), "SP0030", "out of range"));
         }
     }
@@ -924,6 +929,10 @@ impl Setup {
         let h = s["habitat"].as_object_mut().unwrap();
         if let Some(n) = h.remove("matches_per_season") {
             h.insert("cases_per_season".into(), n);
+        }
+        let b = s["breed"].as_object_mut().unwrap();
+        if b.get("mutate_step_pct") == b.get("mutate_pct") {
+            b.remove("mutate_step_pct");
         }
         s["run"]["project_seed"] = json!(self.1.to_string());
         let tag = s["niches"]["by"].clone();
