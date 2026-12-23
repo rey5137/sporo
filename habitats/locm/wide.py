@@ -1,4 +1,5 @@
-"""Wide card sets of 120 decks, every pair played twice (D-87). The simulator never loads this file, so SimId stays."""
+"""Wide card sets, every pair played twice: 120 train decks (D-87) and 300 promotion decks (D-91). The simulator never
+loads this file, so SimId stays."""
 
 from hashlib import sha256
 from itertools import combinations
@@ -10,7 +11,7 @@ from sporo0.streams import Stream
 
 TRAIN_SEED = 1
 FIRST_PROMOTION_SEED = 4  # seeds 2 and 3 are public or spent
-PER_STYLE = 40
+PER_STYLE = {"train": 40, "promotion": 100}
 TRAIN_HASH = "9da2941ef8f19c2f89522dae853737cd0fdb1c5e1f78cd651831698c71deeb22"
 
 
@@ -32,7 +33,7 @@ def wide(name, seed, excluded=()):
     draws = {"combo": ((_pool("itemGreen"), 10), (creatures, 20)), "fast": ((creatures, 30),), "slow": ((_pool(), 30),)}
     decks = []
     for style in STYLES:
-        for _ in range(PER_STYLE):
+        for _ in range(PER_STYLE[name]):
             while True:
                 cards = []
                 for template, n in draws[style]:

@@ -92,7 +92,7 @@ if __name__ == "__main__":
     parser.add_argument("log", nargs="?")
     parser.add_argument("directory", nargs="?", type=Path, default=here / "out")
     parser.add_argument("--seed", type=promotion_seed, help="promotion seed, at least 3, or 4 with --wide")
-    parser.add_argument("--wide", action="store_true", help="120 decks in each set (D-87)")
+    parser.add_argument("--wide", action="store_true", help="120 train decks (D-87) and 300 promotion decks (D-91)")
     parser.add_argument("--train-only", action="store_true", help="write no promotion file and remove an earlier one")
     args = parser.parse_args()
     if args.wide and args.seed is not None and args.seed < wide.FIRST_PROMOTION_SEED:

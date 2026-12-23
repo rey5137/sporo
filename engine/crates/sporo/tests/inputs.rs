@@ -452,7 +452,7 @@ fn spent_log() {
 
 const WIDE_TRAIN: &str = "9da2941ef8f19c2f89522dae853737cd0fdb1c5e1f78cd651831698c71deeb22";
 
-/// D-87. The wide sets and their refusals. Every promotion seed here is from 10^9 up, so no real set is drawn.
+/// D-87, D-91. The wide sets and their refusals. Every promotion seed here is from 10^9 up, so no real set is drawn.
 /// The default export keeps its bytes, which `locm` checks.
 #[test]
 fn wide_sets() {
@@ -518,11 +518,13 @@ fn wide_sets() {
                 );
             }
         }
-        assert_eq!(seeds.len(), 14280);
-        assert_eq!(pairs.len(), 120 * 119 / 2);
+        let per_style = if name == "train" { 40 } else { 100 };
+        let decks_in_set = 3 * per_style;
+        assert_eq!(seeds.len(), decks_in_set * (decks_in_set - 1));
+        assert_eq!(pairs.len(), seeds.len() / 2);
         assert!(pairs.values().all(|first| first == &[0, 1]));
         for style in ["combo", "fast", "slow"] {
-            assert_eq!(styles.values().filter(|s| *s == style).count(), 40);
+            assert_eq!(styles.values().filter(|s| *s == style).count(), per_style);
         }
         decks.push(styles.into_keys().collect::<BTreeSet<_>>());
         match_seeds.push(seeds);

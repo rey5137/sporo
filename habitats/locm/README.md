@@ -45,7 +45,8 @@ Each row carries its MVP 0 set hash. Unit ids hash the ordered card bytes since 
 
 ## Wide sets
 
-The second card run uses 120 decks in each set, 40 for each play style, with every pair played twice (D-87).
+The train set has 120 decks, 40 for each play style (D-87), and the promotion set has 300, 100 for each (D-91). Every pair
+plays twice.
 `--wide` writes them to `habitats/locm/out/`. The train set is fixed, and a promotion seed is at least 4, the default.
 `--train-only` writes no promotion file and removes one from an earlier export.
 
