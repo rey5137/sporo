@@ -1,6 +1,6 @@
 # RFC 0005 — A game brings its own gene names
 
-- **Status:** draft
+- **Status:** accepted (2026-12-23, by the maintainer)
 - **Affects:** R-LANG-02, R-LANG-05, R-CORE-19; D-17, D-65, D-71, D-88 item 8; AC-M1-11, AC-M1-25, AC-M1-36; FF-12;
   the simulator manifest (two optional keys). No setup-file key changes.
 - **Discussion:** to be opened
@@ -107,7 +107,7 @@ Every command that reads a setup file finds the mistakes in the first table.
 - No new code is needed. The message and the help text of SP0066 change, because they speak of "number-tuning" lists.
   The new message names the simulator and the gene.
 - The second table is as strong as today. A name in the shipped list that the baseline lacks is found at the same step,
-  with the same code. `sporo run` reports it with SP0074. Question 3 asks whether to improve this.
+  with the same code. `sporo run` reports it with SP0074. Resolved question 3 improves this later.
 - A gene that the baseline has but the simulator never reads is not found. It is not found today either. Such a gene
   only wastes search effort.
 
@@ -241,7 +241,7 @@ The options are:
   nothing states what the simulator accepts, so a wrong gene name passes the list check. The mapping still needs a home.
   If it is in the setup, the plan gets a new field, and older engines cannot read such a plan. There is a smaller form:
   build the game's manifest from the setup's own genes, with only `[tables]` in the simulator manifest. It keeps format
-  1, but each change of a bound in a setup then changes the template hash. See question 1.
+  1, but each change of a bound in a setup then changes the template hash. See Resolved question 1.
 - **C, a template manifest in the project.** It describes the shipped component. It needs the least code, because the
   engine already takes the manifest as text. But the file must repeat the component's hash and the exact Wasmtime and
   toolchain versions. The designer would have to update these with each engine release, and a mistake gives an error
@@ -252,16 +252,20 @@ The options are:
 - **A, but merge the game's list into the shipped one.** Then a new shipped name could clash with a game's name, and the
   game's hash would depend on names it does not use.
 
+## Resolved questions
+
+The maintainer settled all three on 2026-12-23.
+
+1. **What the simulator manifest holds.** Decided: the kind-to-table mapping and the gene ranges. It costs one line for
+   each gene, keeps the typo check with its line, and lets the simulator's author say what the program accepts.
+2. **Where `why`, `diff` and `debug` find the lists.** Decided: in the unchanged simulator manifest. A copy in the store
+   for each run can be added later.
+3. **Comparing each gene with the baseline file in `sporo plan check`.** Decided: yes, as a separate change. It gives the
+   second table of §3 a line, helps every game and needs no new format.
+
+The change is built after the economy run (R-M1-06), so that no engine change touches its frozen inputs. The size limit
+under Determinism and safety is a separate task.
+
 ## Unresolved questions
 
-For the maintainer:
-
-1. **Should the simulator manifest hold the gene ranges, or only the kind-to-table mapping?** Recommendation: both. It
-   costs one line for each gene. It keeps the typo check with its line, and it lets the simulator's author say what the
-   program accepts.
-2. **Should `why`, `diff` and `debug` rely on the unchanged simulator manifest, or should each run save its template
-   manifest in the store?** Recommendation: rely on the file. Saving it is friendlier, but the store must then link and
-   keep one more blob for each run. It can be added later.
-3. **Should `sporo plan check` also compare each gene with the baseline file?** That would give the second table of §3 a
-   line. Recommendation: yes, but as a separate change. It helps every game, does not depend on this RFC and needs no
-   new format.
+None.
