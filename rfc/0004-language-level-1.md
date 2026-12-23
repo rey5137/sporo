@@ -362,7 +362,7 @@ escapes. So a setup file cannot send control codes to a terminal.
   both forms. No flag is added.
 
 The engine's store is a folder named `.sporo`. It does not clash: `cardgame.sporo` is not matched by the ignore rule
-`.sporo/`, and the name `.sporo` alone has no extension. The two do look alike; see Unresolved question 2.
+`.sporo/`, and the name `.sporo` alone has no extension. The two do look alike; see Resolved question 2.
 
 ### 8. Parser and cost
 
@@ -409,7 +409,7 @@ baseline.
 
 - **`concept/12`:** R-LANG-04 and R-LANG-08 name both forms. §5 points to the grammar. §1 and `concept/13` say that they
   are sketches and link to §9 of this RFC.
-- **`docs/architecture/04` §8.2:** the row for the setup file drops the `sporo` line, if question 1 is settled that way.
+- **`docs/architecture/04` §8.2:** the row for the setup file drops the `sporo` line (Resolved question 1).
 - **`reference/92`:** one new decision records the grammar, the file extension and the new error kinds.
 
 ### 11. Test plan for AC-M1-26
@@ -472,7 +472,7 @@ they are not there yet, its test uses small stand-ins and switches to the real f
 | Alternative | Why it lost |
 |---|---|
 | Do nothing: keep TOML only | The cheapest choice, and it blocks nothing: AC-M1-26 is outside the MVP 1 exit criteria. It loses because D-38 already chose a language form, and genes and score lines are hard to read in TOML. If time is short, delay this RFC rather than cut it down. |
-| The sketch's phrases for `breed`, such as `parents top 20% per niche` | They read well, but each needs its own words to learn, and `per niche` has no key. See question 3. |
+| The sketch's phrases for `breed`, such as `parents top 20% per niche` | They read well, but each needs its own words to learn, and `per niche` has no key. See Resolved question 3. |
 | Free sentences, with a table of known ones | It looks like English but accepts only a few sentences. Every near miss is a puzzle. R-LANG-08 refuses it. |
 | Indentation that carries meaning | A tab or a pasted line could change the meaning. The first word already says where a line belongs. |
 | `key = value` lines | Too close to TOML to be worth a second form. |
@@ -482,14 +482,18 @@ they are not there yet, its test uses small stand-ins and switches to the real f
 | A parser library or a parser generator | A new dependency and less control over messages, for a grammar of single lines. |
 | YAML or JSON as the second form | No easier to read than TOML, and not what D-38 asks for. |
 
+## Resolved questions
+
+The maintainer settled all three on 2026-12-23.
+
+1. **A version line.** Decided: none in Level 1. The engine version decides, as for TOML. `docs/architecture/04` §8.2
+   expected a `sporo` line, but it would be a form without a TOML key, which D-38 rules out. If a later level needs one,
+   a file without it is Level 1.
+2. **The file extension.** Decided: `.sporo`. The project store is a folder with the same name, and the two cannot clash
+   in the CLI or in git.
+3. **Key names or phrases in `breed`.** Decided: key names, such as `parents_top_pct 20`. The TOML docs, the errors and
+   the plan then all use the same word.
+
 ## Unresolved questions
 
-The maintainer decides all three.
-
-1. **Should a file name its language version?** `docs/architecture/04` §8.2 expects a `sporo` line for this. That line
-   would be a form without a TOML key, which D-38 rules out. **Recommendation:** no version line in Level 1. The engine
-   version decides, as for TOML.
-2. **Is `.sporo` the right extension?** The project store is a folder named `.sporo`, so the two look alike.
-   **Recommendation:** yes, use `.sporo`. It is short and names the tool, and the two cannot clash in the CLI or in git.
-3. **Key names or phrases in `breed`?** This RFC writes `parents_top_pct 20`. The sketches write `parents top 20%`.
-   **Recommendation:** key names. The TOML docs, the errors and the plan then all use the same word.
+None. Acceptance waits for the economy habitat, because the MVP plan asks for both habitats first.
