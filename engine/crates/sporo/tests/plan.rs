@@ -43,7 +43,8 @@ fn card_plan() {
             && !text.contains("examples/")
     );
 }
-/// AC-M1-11, D-90. These hashes were taken before the plan had `mutate_step_pct`.
+/// AC-M1-11, D-90. These hashes were taken before the plan had `mutate_step_pct`. The economy has the key since D-92,
+/// so its line is taken out here.
 #[test]
 fn examples_keep_their_hash() {
     let economy = include_str!("../../../../habitats/economy.sim.toml");
@@ -53,6 +54,12 @@ fn examples_keep_their_hash() {
             include_str!(concat!("../../../../examples/", $name, ".toml"))
         };
     }
+    let with_key = example!("economy");
+    let without_key: String = with_key
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("mutate_step_pct"))
+        .collect();
+    assert_eq!(without_key.lines().count() + 1, with_key.lines().count());
     for (text, hash) in [
         (
             SETUP,
@@ -71,7 +78,7 @@ fn examples_keep_their_hash() {
             "475d76d46c7510968902e591db7a7354aeabcd266cec2bf49fc189aab22b22cd",
         ),
         (
-            example!("economy"),
+            &without_key,
             "7cb001bf20167b7d8bab140a8313c19f7da76278e21dad0119ea010c9411b70e",
         ),
     ] {

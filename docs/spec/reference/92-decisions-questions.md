@@ -1205,6 +1205,36 @@ Changes D-18 (days, not months), D-68 (the baseline and its hand pass) and RFC 0
 
 → R-M1-04, R-LANG-04, R-ORG-06, D-73, D-88, AC-M1-11, AC-M1-16.
 
+**D-91 — The card promotion set has 300 decks.** Approved 2026-12-23. Changes D-87 item 2 for the promotion set only.
+
+1. **When this was decided.** After the third search (D-89) and after its winner was scored on scratch decks, and before
+   any promotion deck of seed 4 was drawn. The choice uses scratch results only.
+2. **Reason.** The winner scored 0.292 on the train set. On four scratch sets of 120 decks it scored 0.060, 0.116, 0.098
+   and 0.114, with lower bounds of 0.007, 0.067, 0.038 and 0.052. So with 120 decks the draw of the decks decides the
+   verdict. Only the baseline and one candidate play the set, so its size costs minutes.
+3. **Set.** 100 decks for each play style, every pair played twice, once with each deck first: 89 700 cases. The stream,
+   the refusals and the first seed (4) stay those of D-87. The train set and its hash stay.
+4. **Why not more.** The first plan was 480 decks. A rehearsal of the whole test on a scratch set stopped with SP0082:
+   `summarize` gets every case in one message, about 109 MiB there, and RFC 0002 allows 64 MiB. About 365 decks fit.
+5. **Rehearsals with 300.** The judge runner, on a throwaway copy of the store and a scratch set of this generator, gave
+   0.171 with a lower bound of 0.136. Three more scratch sets, scored outside the engine by the same formula, gave 0.126,
+   0.122 and 0.134 with lower bounds of 0.090, 0.085 and 0.098.
+6. **Unchanged.** The candidate, the setup, the test rule, its confidence, the minimum gain and one test per set.
+→ AC-M1-24, D-35, D-60, D-87, D-89.
+
+**D-92 — The economy's second freeze, with `mutate_step_pct = 100`.** Approved 2026-12-23.
+
+1. **First search.** The run under the first freeze was stopped after 55 of 100 seasons, on train players only. Its best
+   train score was 0.051 and had not risen since season 38. No promotion test ran, and the promotion set of seed 1 was
+   never written, scored or read. RFC 0006 gives the cause: steps of 1.
+2. **Change.** `examples/economy.toml` gets `mutate_step_pct = 100`, chosen by the short runs in RFC 0006 on train
+   players and checked on tuning players. The goals, weights, gates, genes, baseline, population and seasons stay.
+3. **New freeze.** A changed input needs a new freeze and a fresh run (RFC 0002 §10). The pilot runs again, and the new
+   promotion set comes from seed 2. The set of seed 1 counts as spent (D-60).
+4. **Seen before the freeze.** The short runs share train players with the search, and their winners scored 0.114 to
+   0.229 on the tuning players. So the tuning set can no longer serve as an unseen check.
+→ R-M1-06, D-60, D-68, D-88, D-90, AC-M1-25, AC-M1-38.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

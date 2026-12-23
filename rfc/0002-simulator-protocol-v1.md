@@ -302,7 +302,7 @@ stored in the vault matrix as `-inf` (question 5, D-67).
 The unchanged card file needs no new key. Every default comes from `habitats/bot_matches.sim.toml`.
 
 ```toml
-# examples/economy.toml (D-88)
+# examples/economy.toml (D-88, D-92)
 [habitat]
 name = "Economy"
 input = "players"
@@ -333,7 +333,8 @@ baseline = "examples/baseline_economy.toml"
 
 [breed]
 parents_top_pct = 20
-mutate_pct = 3                 # about one changed gene for each child; the step stays 1 (D-73)
+mutate_pct = 3                 # about one changed gene for each child
+mutate_step_pct = 100          # a change may reach any value of the range (RFC 0006, D-92)
 mix_from_parents = 2
 
 [niches]
