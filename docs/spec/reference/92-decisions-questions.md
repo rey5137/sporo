@@ -1086,6 +1086,21 @@ the TOML file. A bundle is made on request.
    there (D-60).
 → R-SCL-04, D-40, D-66, D-75, AC-M1-23, AC-M1-24, AC-M1-28, FF-4.
 
+**D-86 — First card run and the component rebuild check.**
+
+1. **Card run.** The 25-season run gave the same elites, scores and organ states with one and with four workers on
+   Ubuntu 24.04 x86_64. Its best elite scored 0.102 on the train set. On the first fresh promotion set (seed 3) it
+   scored 0.041 with a lower bound of -0.024, and a pass needs a lower bound above 0.05. The verdict is "no", so there
+   is no fossil, the set is spent and the run takes no more seasons (D-60). AC-M1-24 stays open until a later run
+   passes on another fresh set.
+2. **Rebuild check.** The rebuilt component is compared section by section, and only the content of a core module's
+   `name` section may differ (`.github/scripts/compare_components.py`). Those symbol names hold crate hashes that depend
+   on the path of the checkout. At some paths the hashes also reorder functions, which the check refuses, so an audit
+   rebuild uses the CI runner's path. The committed file must still match the hash in `template.toml` exactly.
+   Build the next version of the component at a fixed path and compare every byte again.
+
+→ AC-M1-10, AC-M1-24, D-60, D-85.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

@@ -126,13 +126,14 @@ jobs:
       - run: cargo +1.100.1 fetch --locked
       - run: |
           ./build.sh "$RUNNER_TEMP/rebuilt.wasm"
-          cmp number-tuning.wasm "$RUNNER_TEMP/rebuilt.wasm"
+          # Symbol names hold crate hashes that depend on the checkout path, so only they may differ (D-86)
+          python3 -I ../../.github/scripts/compare_components.py number-tuning.wasm "$RUNNER_TEMP/rebuilt.wasm"
           python3 - "$RUNNER_TEMP/rebuilt.wasm" <<'PY'
           import hashlib, pathlib, sys, tomllib
           expected = tomllib.loads(pathlib.Path("template.toml").read_text())["sha256"]
           for path in ("number-tuning.wasm", sys.argv[1]):
               data = pathlib.Path(path).read_bytes()
-              if hashlib.sha256(data).hexdigest() != expected:
+              if path == "number-tuning.wasm" and hashlib.sha256(data).hexdigest() != expected:
                   sys.exit(f"{path} differs from template.toml")
               if b"/Users/" in data or b"/home/" in data:
                   sys.exit(f"{path} contains a home path")
