@@ -1,0 +1,120 @@
+[engine_fossil]
+format = 1
+id = "5e721ae1e4e9c550894d76034408d8104deea25f067ca675eeaa60c8337c74a9"
+engine = "0.1.0"
+derivation = 1
+run = "a5a063f8034af9b4988b1315476c8418903a23f714f4d03b0f2a1ea6e5d526c5"
+candidate = "40d34cdfc0d877e3b14325d051ed8c57ea46bd448da15495fe9afe0563376e04"
+plan = "6b4632d2f91cac586d52e888f99884fc1c8b5d78859b9a121e59b0a1676eead2"
+template = "414cd7dcbec92d930ffc3a3c462b4de303753a791f21eb90364619fe49db957b"
+genome = "f77e667874b36da24c919ebfae0a64c26c6245f1af7da1c43a10672b4a229c59"
+body = "608ab6d3b0e6eb24e841c4a88527e06ef93c291f0336fa056644377dd90d9ccf"
+senses = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+senses_mode = "frozen"
+
+[birth]
+project_seed = "7"
+season = 20
+season_seed = "fcc714afc34ae877af37bc3c5e01db326f0996aa8c2512501dc2e5442ff3d51d"
+niche = "clicker"
+child = 11
+kind = "bred"
+parents = ["84efa5ab1a99c89c2c5673216f3cf881d990c493833ea9971d94442313dd15a6", "fa2618d0cb3bff0896adb374ef4fea033e988ccc9ee73e4dcdaab2070551ee47"]
+
+[simulator]
+name = "economy"
+sim_id = "4964c1852135a0b2b2dc9c7dbfa2dd1ad6dd96eb9197f17d548a4d6af9144721"
+settings = "398d92cee5f4b743348ad64df1c8dfb1ef8731d36f53f0417b53c8124537e4e5"
+language = "python"
+language_version = "cpython-3.12.10"
+sdk_version = "0.1.0"
+guarantee = "checked"
+
+[sandbox]
+settings = "00955c6aa5eb4c38eb5736dc46ac4fe6cc39c74b5140d09c2b6bf467d2ada010"
+runtime = "wasmtime"
+runtime_version = "52.0.0"
+toolchain = "1.100.1"
+world = "sporo:body/number-tuning@0.1.0"
+fuel = "10000000"
+memory_pages = 64
+table_elements = 10000
+
+[judge]
+version = 1
+measure_id = "1e621268f8c97a637051a81c1cd89b0806125cc19d0fe339632b2bf1109821a0"
+score_plan = "5166185ef4b968fe0ec93a03b1acb3420a7bce6ded2840a0201efbe4848768bc"
+
+[train]
+inputs = "aa661b9d4779e5a58c698a331d2a674ab5a2d3312c9a8b07889c1a5584384a35"
+
+[[train.scores]]
+score = { bits = "f64:3fcdccbe026e13ae", text = "0.2328107368340659" }
+lines = [
+  { measure = "longest_wait_share", scope = "all", direction = "less", baseline = { bits = "f64:407f3cbdc805761a", text = "499.79633333333334" }, candidate = { bits = "f64:40705da740da740e", text = "261.85333333333335" }, gain = { bits = "f64:3fde7817ed2156fe", text = "0.47607992322205905" } },
+  { measure = "unlocks_missed", scope = "all", direction = "less", baseline = { bits = "f64:400b2015d867c3ed", text = "3.3906666666666667" }, candidate = { bits = "f64:4007b645a1cac083", text = "2.964" }, gain = { bits = "f64:3fc01b61bfc603d4", text = "0.1258356272119544" } },
+  { measure = "changes_from_published", scope = "all", direction = "less", baseline = { bits = "f64:0000000000000000", text = "0" }, candidate = { bits = "f64:4024000000000000", text = "10" }, gain = { bits = "f64:bfe0d79435e50d78", text = "-0.5263157894736841" } },
+]
+
+[[train.scores]]
+niche = "clicker"
+score = { bits = "f64:3fcdccbe026e13ae", text = "0.2328107368340659" }
+lines = [
+  { measure = "longest_wait_share", scope = "all", direction = "less", baseline = { bits = "f64:407f3cbdc805761a", text = "499.79633333333334" }, candidate = { bits = "f64:40705da740da740e", text = "261.85333333333335" }, gain = { bits = "f64:3fde7817ed2156fe", text = "0.47607992322205905" } },
+  { measure = "unlocks_missed", scope = "all", direction = "less", baseline = { bits = "f64:400b2015d867c3ed", text = "3.3906666666666667" }, candidate = { bits = "f64:4007b645a1cac083", text = "2.964" }, gain = { bits = "f64:3fc01b61bfc603d4", text = "0.1258356272119544" } },
+  { measure = "changes_from_published", scope = "all", direction = "less", baseline = { bits = "f64:0000000000000000", text = "0" }, candidate = { bits = "f64:4024000000000000", text = "10" }, gain = { bits = "f64:bfe0d79435e50d78", text = "-0.5263157894736841" } },
+]
+
+[[train.scores]]
+niche = "idler"
+score = { bits = "f64:3fcdccbe026e13ae", text = "0.2328107368340659" }
+lines = [
+  { measure = "longest_wait_share", scope = "all", direction = "less", baseline = { bits = "f64:407f3cbdc805761a", text = "499.79633333333334" }, candidate = { bits = "f64:40705da740da740e", text = "261.85333333333335" }, gain = { bits = "f64:3fde7817ed2156fe", text = "0.47607992322205905" } },
+  { measure = "unlocks_missed", scope = "all", direction = "less", baseline = { bits = "f64:400b2015d867c3ed", text = "3.3906666666666667" }, candidate = { bits = "f64:4007b645a1cac083", text = "2.964" }, gain = { bits = "f64:3fc01b61bfc603d4", text = "0.1258356272119544" } },
+  { measure = "changes_from_published", scope = "all", direction = "less", baseline = { bits = "f64:0000000000000000", text = "0" }, candidate = { bits = "f64:4024000000000000", text = "10" }, gain = { bits = "f64:bfe0d79435e50d78", text = "-0.5263157894736841" } },
+]
+
+[[train.scores]]
+niche = "planner"
+score = { bits = "f64:3fcdccbe026e13ae", text = "0.2328107368340659" }
+lines = [
+  { measure = "longest_wait_share", scope = "all", direction = "less", baseline = { bits = "f64:407f3cbdc805761a", text = "499.79633333333334" }, candidate = { bits = "f64:40705da740da740e", text = "261.85333333333335" }, gain = { bits = "f64:3fde7817ed2156fe", text = "0.47607992322205905" } },
+  { measure = "unlocks_missed", scope = "all", direction = "less", baseline = { bits = "f64:400b2015d867c3ed", text = "3.3906666666666667" }, candidate = { bits = "f64:4007b645a1cac083", text = "2.964" }, gain = { bits = "f64:3fc01b61bfc603d4", text = "0.1258356272119544" } },
+  { measure = "changes_from_published", scope = "all", direction = "less", baseline = { bits = "f64:0000000000000000", text = "0" }, candidate = { bits = "f64:4024000000000000", text = "10" }, gain = { bits = "f64:bfe0d79435e50d78", text = "-0.5263157894736841" } },
+]
+
+[promotion]
+inputs = "6c3e50bf9e988a2536edc735c23132e2406d969bee225fd4654d3164d1a8d383"
+settings = "cc029f2c7b0318c2793c29c01e7592f8fea8271527ba1ca3ce602abaf37c20dd"
+test = "67385352b28c8be5b480065fb6b7fd2ca7fe9ea824842763eb5f362fb2c52bf4"
+resamples = 10000
+lower_index = 500
+minimum_gain = { bits = "f64:3fa999999999999a", text = "0.05" }
+units_per_stratum = 20
+units_total = 60
+units = 3000
+verdict = "pass"
+lower = { bits = "f64:3fcded5da5849c95", text = "0.2338063295548848" }
+whole = { bits = "f64:3fce4a7fc61d217b", text = "0.23664853261494642" }
+
+[changes]
+"research.4.price_step" = [10, 0]
+"research.4.reputation_step" = [10, 20]
+"research.7.reputation_step" = [10, 0]
+"research.8.price_step" = [10, 20]
+"research.9.price_step" = [10, 20]
+"workers.4.cost_step" = [10, 20]
+"workers.6.rate_step" = [10, 0]
+"workers.7.cost_step" = [10, 20]
+"workers.8.cost_step" = [10, 20]
+"workers.8.rate_step" = [10, 0]
+
+[blobs]
+plan = "eee1ee10392728e3a41f9c3657a0a596b1599c9df6ff4010a4b932abd0f6dbdd"
+baseline = "b2cf3858759e2e9c30962b362325b0a1acabe1ccc82729db68dffaa414049bc0"
+genome = "7fcdc749652d6e33ebbbd087a751a2330d9862d56caf31c0e17eefffd6204d7e"
+template_manifest = "ccf70645cc9d27baf358b8153df79bc00092396b3a630a6ecca0e3b6fe13e85f"
+template_component = "42d350421b4cb4cbd53e9f5fee573a151e554642c90a7fc22cdc6e942d1470e8"
+simulator = "4964c1852135a0b2b2dc9c7dbfa2dd1ad6dd96eb9197f17d548a4d6af9144721"
+simulator_settings = "398d92cee5f4b743348ad64df1c8dfb1ef8731d36f53f0417b53c8124537e4e5"
+output = "49e274e3129c1cac91a6b30a3359c22bf9768d0ef7c288792898a6d9ad606bb6"

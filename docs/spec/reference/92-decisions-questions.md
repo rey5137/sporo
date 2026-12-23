@@ -1251,6 +1251,30 @@ Changes D-18 (days, not months), D-68 (the baseline and its hand pass) and RFC 0
 
 → AC-M1-24, D-60, D-86, D-87, D-89, D-91.
 
+**D-94 — The economy passes its promotion test.** Run once, 2026-12-24, with the maintainer's approval.
+
+1. **Result.** The search under the second freeze (D-92) ran its 100 seasons and scored 0.233 on the train players. On
+   the 3 000 promotion players of seed 2 its winner scored 0.237 with a lower bound of 0.234, above the 0.05 that a pass
+   needs. The verdict is "pass", and the set is spent (D-60). The fossil is `fossils/economy-5e721ae1….toml`.
+2. **Comparison on the frozen scratch players** (`freeze.py compare`, 3 000 players; it does not decide the pass):
+
+   | Genome | Score | Longest wait, share of the time | Unlocks missed | Numbers changed |
+   |---|---|---|---|---|
+   | Published numbers | 0 | 50.0% | 3.40 | 0 |
+   | Heuristic, all worker costs up | 0.080 | 33.6% | 3.97 | 8 |
+   | Best of 6 000 random genomes | -0.023 | 35.9% | 2.38 | 36 |
+   | Sporo's winner | 0.234 | 26.2% | 2.96 | 10 |
+
+   The random genomes are a weak rival. Each one changes nearly every number, and the goals charge for each change.
+3. **What it does not show.** The gain is in Sporo's own goals for these simulated players (D-88 item 4). No other
+   tuning method was compared. The best score did not rise after season 20, and all ten changed numbers are at an edge
+   of their range.
+4. **Still open in AC-M1-25: the path check (FF-12).** The habitat has no pull request of its own: it is part of the one
+   for MVP 1. Its search also needed a general engine setting, `mutate_step_pct` (RFC 0006). The engine has no code for
+   this game, but no check in CI proves that yet.
+
+→ AC-M1-25, D-60, D-88, D-90, D-92, FF-12.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.
