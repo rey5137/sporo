@@ -303,6 +303,72 @@ def test_random_reports_each_gate_and_the_best(capsys):
     assert capsys.readouterr().out.splitlines() == lines
 
 
+def test_random_writes_its_best_genome(monkeypatch, tmp_path, capsys):
+    """`read` gives the same genome back. A uniform draw seldom passes the order check, so these draws stay near."""
+    monkeypatch.setattr(pilot, "uniform", pilot.near)
+    best, find = [], pilot.random_genomes
+    monkeypatch.setattr(pilot, "random_genomes", lambda *given: best.append(find(*given)) or best[-1])
+    texts = []
+    for name in ("a", "b"):
+        assert pilot.main(["random", "--count", "4", "--seed", "1", "--out", str(tmp_path / name)], SMALL) == 0
+        texts.append((tmp_path / name).read_text())
+    assert texts[0] == texts[1] and len(texts[0].splitlines()) == 38
+    assert pilot.read(texts[0]) == best[0] != pilot.BASELINE
+
+    for out in (tmp_path / "a", tmp_path / "none/c"):
+        with pytest.raises(SystemExit) as stopped:
+            pilot.main(["random", "--count", "4", "--seed", "1", "--out", str(out)], SMALL)
+        assert stopped.value.code == 2 and "--out must be a new file" in capsys.readouterr().err
+
+    monkeypatch.setattr(pilot, "failed_check", lambda genome: "in_tier_order")
+    assert pilot.main(["random", "--count", "4", "--seed", "1", "--out", str(tmp_path / "c")], SMALL) == 1
+    assert not (tmp_path / "c").exists()
+
+
+WHY = """candidate 4f64
+run 5010
+season 3
+niche clicker
+child 1
+kind bred
+parents 4812 6ff0
+gate pass
+rule research.1.price_step baseline 10 value 7 from 4f64 season 3 mutated
+rule workers.8.cost_step baseline 10 value 20 from 4812 season 1 mutated (line cut there)
+36 other rules keep the baseline value
+"""
+
+
+def test_genome_from_paths_or_from_why():
+    expected = baseline_with(research_1_price_step=7, workers_8_cost_step=20)
+    assert pilot.read(WHY) == expected
+    assert pilot.read("research.1.price_step = 7\nworkers.8.cost_step = 20\n") == expected
+    assert pilot.read('"research.1.price_step" = 7\n[workers.8]\ncost_step = 20\n') == expected
+
+
+@pytest.mark.parametrize(
+    "text, reason",
+    [
+        ("", "no gene"),
+        ("[workers.1]", "no gene"),
+        ("workers.1.cost_step = 1\nworkers.1.cost_step = 2", "overwrite"),
+        ('"workers.1.cost_step" = 1\nworkers.1.cost_step = 2', "twice"),
+        ("workers.9.cost_step = 1", "workers.9.cost_step is not a gene"),
+        ("workers.1 = 1", "workers.1 is not a gene"),
+        ("workers.1.price_step = 1", "workers.1.price_step is not a gene"),
+        ("workers.1.cost_step = 21", "from 0 to 20"),
+        ("workers.1.cost_step = -1", "from 0 to 20"),
+        ("workers.1.cost_step = true", "must be an integer"),
+        (WHY.replace("36 other rules keep the baseline value\n", ""), "not the whole output"),
+        (WHY.replace("36 other", "35 other"), "not the genes"),
+        (WHY.replace("price_step baseline 10", "price_step baseline 9"), "another setup"),
+    ],
+)
+def test_genome_file_is_refused(text, reason):
+    with pytest.raises(ValueError, match=reason):
+        pilot.read(text)
+
+
 def test_gate_takes_the_lowest_type_and_its_error():
     rows = [row(str(i), 0, 0 if i < 9 else 19) for i in range(10)] + [row("x", 0, 0, "idler")]
     share, error = pilot.lowest_type("lowest_type_share_with_5_unlocks", {}, rows)

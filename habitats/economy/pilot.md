@@ -1,8 +1,9 @@
 # The economy pilot (RFC 0002 §10, D-88)
 
 `python3 -I habitats/economy/pilot.py all --workers 4`, Python 3.12.10 on macOS arm64, a busy machine. Train and tuning
-sets from seed 1. Only the lines on time change between runs. "Bytes" is half done: `sporo habitat check` passes on the
-900 tuning players on macOS arm64, and the Linux half waits for CI. `random` has not run.
+sets from seed 1. Only the lines on time change between runs. "Bytes": `sporo habitat check` passes on the
+900 tuning players on macOS arm64, and in CI on Linux x86_64 and arm64. The pinned hash below holds there too. `random`
+has not run.
 
 ```text
 [time]
@@ -72,4 +73,4 @@ score +0.0174 value 1.0000 standard error 0.0000 clear: cost_step.2=5, price_ste
 | Headroom | pass | 0.0823 on tuning |  |
 | Fit | pass | 0.9943 on 1000 per type, 0.9915 on 500 |  |
 | Gate | pass | baseline 1.0000, needs 0.95; 0 of 10 genomes within 2 standard errors |  |
-| Bytes | open | macOS arm64 passes, Linux x86_64 not run |  |
+| Bytes | pass | the same on macOS arm64 and Linux x86_64 |  |

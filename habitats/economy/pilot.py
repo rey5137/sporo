@@ -7,6 +7,7 @@ the pilot table fails. A line marked `info` has no limit.
 import argparse
 import math
 import os
+import re
 import statistics
 import sys
 import textwrap
@@ -50,6 +51,7 @@ MOST_DRAWS = 400  # a gate that refuses nearly all draws must end the pilot, not
 ROUNDS = 2
 MOST_EVALUATIONS = 80
 SHIFTS = [sign * size for size in (2, 4, 6, 8, 10) for sign in (-1, 1)]
+HEADER = "| Row of §10 | Result | Numbers | If not |"
 IF_NOT = {
     "Time": "fewer days, or 500 train players per type",
     "Reach": "change the days, fix dead tiers",
@@ -154,6 +156,63 @@ def moves(genome: dict) -> str:
         if (step := genome[table][tier][name]) != BASELINE[table][tier][name]
     ]
     return ", ".join(found) or "no change"
+
+
+def flat(table: dict, above: tuple = ()) -> dict[tuple, object]:
+    """Each value of nested tables under its path of keys."""
+    found = {}
+    for key, value in table.items():
+        found |= flat(value, (*above, key)) if isinstance(value, dict) else {(*above, key): value}
+    return found
+
+
+def placed(changes: dict[str, int]) -> dict:
+    """The baseline with the genes at paths such as workers.1.cost_step set."""
+    genome = changed(lambda table, tier, name, gene: BASELINE[table][tier][name])
+    genes = {f"{table}.{tier}.{name}": gene for table, name, gene in FAMILIES for tier in genome[table]}
+    for path, value in changes.items():
+        if path not in genes:
+            raise ValueError(f"{path} is not a gene of the setup")
+        if type(value) is not int or not genes[path]["min"] <= value <= genes[path]["max"]:
+            raise ValueError(f"{path} must be an integer from {genes[path]['min']} to {genes[path]['max']}")
+        table, tier, name = path.split(".")
+        genome[table][tier][name] = value
+    return genome
+
+
+def written(genome: dict) -> str:
+    """Every gene as one line of TOML. `read` gives the same genome back."""
+    return "".join(
+        f"{table}.{tier}.{name} = {genome[table][tier][name]}\n"
+        for table, name, _ in FAMILIES
+        for tier in genome[table]
+    )
+
+
+def read(text: str) -> dict:
+    """A genome from path lines as in `written`, or from the output of `sporo why CANDIDATE`. A gene that the text
+    leaves out keeps its baseline value, as in `sporo why`."""
+    if not text.startswith("candidate "):
+        genes = flat(tomllib.loads(text))
+        changes = {".".join(path): value for path, value in genes.items()}
+        if not changes:
+            raise ValueError("no gene in the file")
+        if len(changes) < len(genes):
+            raise ValueError("a gene is in the file twice, once with a quoted key")
+        return placed(changes)
+    rules = re.findall(r"^rule (\S+) baseline (\d+) value (\d+)(?: from .*)?$", text, re.M)
+    others = re.findall(r"^(\d+) other rules keep the baseline value$", text, re.M)
+    if len(others) != 1:
+        raise ValueError("not the whole output of `sporo why CANDIDATE`; with a PATH it leaves out other changed genes")
+    changes = {path: int(value) for path, _, value in rules}
+    if len(changes) + int(others[0]) != sum(len(BASELINE[table]) for table, _, _ in FAMILIES):
+        raise ValueError("the rules of `sporo why` are not the genes of the setup")
+    genome = placed(changes)
+    for path, before, _ in rules:
+        table, tier, name = path.split(".")
+        if int(before) != BASELINE[table][tier][name]:
+            raise ValueError(f"{path} has baseline {before}, so the candidate is from another setup")
+    return genome
 
 
 def say(line: str) -> None:
@@ -418,8 +477,8 @@ def check_gate(lab: Lab) -> dict:
     return verdict("Gate", cleared and not close, shown)
 
 
-def random_genomes(lab: Lab, count: int, seed: int) -> None:
-    """The second comparator. `count` is the search's own number of candidates."""
+def random_genomes(lab: Lab, count: int, seed: int) -> dict | None:
+    """The second comparator: the best genome that passes. `count` is the search's own number of candidates."""
     rng, refusals, best = stream("random", seed), {}, None
     for _ in range(count):
         genome = uniform(rng)
@@ -436,6 +495,7 @@ def random_genomes(lab: Lab, count: int, seed: int) -> None:
         say(f"info: {gate} passed {left - refusals.get(gate, 0)} of {left}")
         left -= refusals.get(gate, 0)
     say(f"info: best train score {best[0]:.4f}: {moves(best[1])}" if best else "info: no genome passed the gates")
+    return best and best[1]
 
 
 CHECKS = {
@@ -464,7 +524,7 @@ def report(lab: Lab, names: list[str]) -> bool:
                 rows |= verdict(row, False, str(stop))
     print("```")
     if rows:
-        print("\n| Row of §10 | Result | Numbers | If not |\n|---|---|---|---|")
+        print(f"\n{HEADER}\n|---|---|---|---|")
     for row, (passed, shown) in rows.items():
         print(f"| {row} | {'pass' if passed else '**fail**'} | {shown} | {'' if passed else IF_NOT[row]} |")
     return ended and all(passed for passed, _ in rows.values())
@@ -480,11 +540,17 @@ def main(argv: list[str] | None = None, sizes: dict[str, int] = SIZES) -> int:
         if name == "random":
             command.add_argument("--count", type=int, required=True)
             command.add_argument("--seed", type=int, required=True, help="the genomes' seed; there is no default")
+            command.add_argument(
+                "--out", type=Path, help="a new file for the best genome, which freeze.py compare reads"
+            )
     args = parser.parse_args(argv)
     if args.workers < 1:
         parser.error("--workers must be at least 1")
     if args.check == "random" and (args.count < 1 or not 0 <= args.seed < 1 << 64):
         parser.error("--count must be at least 1 and --seed an unsigned 64-bit integer")
+    # Before the hours of work. An older genome must not pass for this one.
+    if args.check == "random" and args.out and (args.out.exists() or not args.out.parent.is_dir()):
+        parser.error("--out must be a new file in an existing directory")
     if args.workers == 1:
         return run_check(Lab(sizes=sizes), args)
     with ProcessPoolExecutor(args.workers) as pool:
@@ -493,8 +559,10 @@ def main(argv: list[str] | None = None, sizes: dict[str, int] = SIZES) -> int:
 
 def run_check(lab: Lab, args: argparse.Namespace) -> int:
     if args.check == "random":
-        random_genomes(lab, args.count, args.seed)
-        return 0
+        best = random_genomes(lab, args.count, args.seed)
+        if args.out and best:
+            args.out.write_text(written(best), encoding="utf-8")
+        return 1 if args.out and not best else 0
     return 0 if report(lab, list(CHECKS) if args.check == "all" else [args.check]) else 1
 
 

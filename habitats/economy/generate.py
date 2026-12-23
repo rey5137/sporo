@@ -51,6 +51,11 @@ def players(name: str, seed: int, per_type: int) -> list[dict]:
     return list(rows.values())
 
 
+def jsonl(rows: list[dict]) -> bytes:
+    """The bytes of a set's file. freeze.py records their hash."""
+    return b"".join(canonical_json(row) + b"\n" for row in rows)
+
+
 def main(argv: list[str] | None = None, directory: Path = here / "out") -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("set", choices=PER_TYPE)
@@ -64,7 +69,7 @@ def main(argv: list[str] | None = None, directory: Path = here / "out") -> None:
         parser.error("a promotion set holds 1000 or 3000 players of each type")
     if per_type < 1:
         parser.error("--per-type must be at least 1")
-    text = b"".join(canonical_json(row) + b"\n" for row in players(args.set, args.seed, per_type))
+    text = jsonl(players(args.set, args.seed, per_type))
     directory.mkdir(parents=True, exist_ok=True)
     (directory / f"{args.set}.jsonl").write_bytes(text)
 
