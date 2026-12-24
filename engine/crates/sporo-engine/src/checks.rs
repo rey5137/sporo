@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 fn fresh(sim: &impl Simulator, r: &Run, tuned: &Value, cases: &[Case]) -> Result<Vec<Value>> {
     let case = &cases[0].case;
     let infra = |e| Error::Infra(format!("{case}: {e}"));
-    let mut session = sim.start(tuned, case, &r.identity).map_err(&infra)?;
-    let values = session.simulate(cases).map_err(&infra)?;
+    let mut session = sim.start(tuned, case, &r.identity).map_err(infra)?;
+    let values = session.simulate(cases).map_err(infra)?;
     session.finish().map_err(infra)?;
     if values.len() != cases.len() {
         return Err(Error::Infra(format!("{case}: result count")));
