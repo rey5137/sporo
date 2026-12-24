@@ -1305,6 +1305,21 @@ Changes D-18 (days, not months), D-68 (the baseline and its hand pass) and RFC 0
 
 → R-LANG-04, R-LANG-06, R-LANG-07, R-LANG-08, AC-M1-26, D-14, D-38.
 
+**D-97 — Stage A: no pairing rule goes to an RFC, and what the result covers.** Approved 2026-12-24.
+
+1. **Result.** On cards (D-89 setup, 25 seasons, 12 project seeds for each variant, 300 scratch decks), "all elites
+   are parents", "30 cells" and "a far partner" changed the unseen score by +0.003, +0.002 and +0.004 against 0.084.
+   The 95% intervals end at +0.023 to +0.025. None met the rule fixed beforehand: a gain of at least 0.02 at 5% after
+   Holm.
+2. **Decision.** No `partner` key and no key for the number of cells is added on this evidence. `parents_top_pct =
+   100` stays possible. Today's draws and plan hashes are unchanged.
+3. **Scope.** The test could show a gain of about 0.035 or more. It covers three rules that draw parents evenly from
+   the archive, one game, 25 seasons, and searches that were all still improving. It is not a finding that the parent
+   pool or pairing has no effect.
+4. **Spent.** Scratch seeds 10^9 + 51 to 55 are spent for choosing pairing settings.
+
+→ R-M1-04, D-51, D-73, D-89.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.
