@@ -1275,6 +1275,21 @@ Changes D-18 (days, not months), D-68 (the baseline and its hand pass) and RFC 0
 
 → AC-M1-25, D-60, D-88, D-90, D-92, FF-12.
 
+**D-95 — FF-12 checks the engine's words, not a pull request's paths.** Approved 2026-12-24. Closes D-94 item 4.
+
+1. **Reason.** AC-M1-25 asked that the economy's pull request touch only its own files. The habitat has no pull request
+   of its own, so that check could never run. It also says nothing about engine code that was shaped for a game earlier.
+2. **Check.** `ff_12_engine_source_names_no_game` reads the names from the files: each folder and simulator in
+   `habitats/`, their tags, tag values, measures and checks, and the template's table names. No Rust file under
+   `engine/crates/*/src` may contain one, in code, text or comments. Files named `tests.rs`, `tests/` and `benches/` may.
+   A new habitat is covered as soon as its simulator file exists. `ff_12_rejects_planted_names` shows that it can fail.
+3. **Exceptions.** `fast`, `slow` and `worker` are ordinary engine words. `sporo-grow/src/lib.rs` may name the table
+   `creatures`: the self-test of a template plants one item in it.
+4. **What it does not show.** Gene names are not checked, since `cost` and the like are common words. A rule made for one
+   game without naming it would pass. Review still has to catch that.
+
+→ AC-M1-25, D-17, D-18, D-88, D-94, FF-12.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

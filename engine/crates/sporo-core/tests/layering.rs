@@ -726,6 +726,104 @@ fn engine_and_sdk_are_isolated_from_legacy_code() {
     }
 }
 
+/// Every name the habitats and the template declare: folder, simulator, tag, measure, check and table names.
+fn game_words(repo: &Path) -> BTreeSet<String> {
+    let read = |path: &Path| -> toml::Table {
+        toml::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let mut words = BTreeSet::new();
+    for entry in fs::read_dir(repo.join("habitats")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if path.is_dir() {
+            words.insert(name.to_owned());
+        } else if let Some(stem) = name.strip_suffix(".sim.toml") {
+            words.insert(stem.to_owned());
+            let manifest = read(&path);
+            for (tag, values) in manifest["units"]["tags"].as_table().unwrap() {
+                words.insert(tag.clone());
+                words.extend(
+                    values
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|v| v.as_str().unwrap().to_owned()),
+                );
+            }
+            for list in ["measures", "checks"] {
+                for line in manifest[list].as_array().unwrap() {
+                    words.insert(line["name"].as_str().unwrap().to_owned());
+                }
+            }
+        }
+    }
+    let template = read(&repo.join("templates/number-tuning/template.toml"));
+    words.extend(template["tables"].as_table().unwrap().keys().cloned());
+    words
+}
+
+fn check_game_words(path: &Path, source: &str, words: &BTreeSet<String>) -> Result<(), String> {
+    let source = source.to_lowercase();
+    // "fast" (a run mode), "slow" and "worker" are the engine's own words too. The template's self-test plants one known table.
+    let fixture = path == Path::new("sporo-grow/src/lib.rs");
+    match words.iter().find(|word| {
+        !matches!(word.as_str(), "fast" | "slow" | "worker")
+            && !(fixture && *word == "creature")
+            && source.contains(word.as_str())
+    }) {
+        Some(word) => Err(format!("FF-12: engine source names {word}")),
+        None => Ok(()),
+    }
+}
+
+/// AC-M1-25 FF-12. A game is only its own files: no shipped engine source may name one. Test files may.
+#[test]
+fn ff_12_engine_source_names_no_game() {
+    let repo = crate_dir().ancestors().nth(3).unwrap();
+    let words = game_words(repo);
+    for word in ["locm", "bot_matches", "economy", "clicker", "decks_played"] {
+        assert!(words.contains(word), "missing {word}");
+    }
+    let crates = repo.join("engine/crates");
+    let mut read = 0;
+    for path in sources(repo, &crates) {
+        let relative = path.strip_prefix(&crates).unwrap();
+        if relative.components().nth(1).unwrap().as_os_str() != "src" || path.ends_with("tests.rs")
+        {
+            continue;
+        }
+        read += 1;
+        check_game_words(relative, &fs::read_to_string(&path).unwrap(), &words)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    }
+    assert!(read > 40, "only {read} sources");
+}
+
+/// AC-M1-25 FF-12. A planted name must fail in code, in a longer name and in a string.
+#[test]
+fn ff_12_rejects_planted_names() {
+    let words = game_words(crate_dir().ancestors().nth(3).unwrap());
+    let check = |path: &str, source| check_game_words(Path::new(path), source, &words);
+    for source in [
+        "if habitat == \"economy\" {}",
+        "struct EconomyRules;",
+        "fn score_decks_played() {}",
+        "let table = \"creatures\";",
+    ] {
+        assert!(
+            check("sporo-engine/src/lib.rs", source).is_err(),
+            "{source}"
+        );
+    }
+    assert!(check("sporo-grow/src/lib.rs", "\"economy\"").is_err());
+    check("sporo-grow/src/lib.rs", "\"creatures\"").unwrap();
+    check(
+        "sporo-core/src/plan.rs",
+        "mode == \"fast\"; let workers = 2;",
+    )
+    .unwrap();
+}
+
 /// AC-M1-03 L-13. Imports and paths in either direction must fail the real check.
 #[test]
 fn isolation_check_rejects_planted_references() {
