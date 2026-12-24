@@ -331,6 +331,42 @@ mod tests {
         assert_eq!(result(old) != result(new), sim || settings);
     }
 
+    /// D-99. A request of exactly 64 MiB fits and one more byte does not, for each kind of request.
+    #[test]
+    fn requests_at_the_limit() {
+        const LIMIT: usize = 64 * 1024 * 1024;
+        let (dir, mut m, _) = fixture();
+        let zeros = "0".repeat(64);
+        let summary = [
+            format!(r#"{{"cases":[{{"case":"{zeros}","input":{{"a":""#),
+            r#""},"result":0,"units":[{"id":"u","tags":{}}]}],"op":"summarize","seq":0}"#.into(),
+        ];
+        let simulate = [
+            format!(r#"{{"cases":[{{"case":"{zeros}","input":{{"a":"","b":""#),
+            format!(r#""}},"seed":"7"}}],"op":"simulate","seq":0,"tuned_hash":"{zeros}"}}"#),
+        ];
+        m["judging"]["summarize_input"] = json!(["a"]);
+        let habitat = Habitat::read(&dir.0, &m).unwrap();
+        for (field, frame) in [("a", summary), ("b", simulate)] {
+            // The line also ends with a newline.
+            let room = LIMIT - 1 - frame.concat().len();
+            for (size, fits) in [(room, true), (room + 1, false)] {
+                let mut input = json!({"a":""});
+                input[field] = json!("x".repeat(size));
+                let mut row = json!({"case":zeros,"seed":"7","input":input,
+                    "units":[{"id":"u","tags":{}}]});
+                let case = crate::Case::parse_row(&mut row).unwrap().0;
+                let cases = [case];
+                let batch = (field == "b").then_some(&cases[..]);
+                assert_eq!(
+                    habitat.check_requests(&cases, batch).is_ok(),
+                    fits,
+                    "{field} {size}"
+                );
+            }
+        }
+    }
+
     /// AC-M1-05, D-66. Check each contribution independently.
     #[test]
     fn identity_inputs_and_result_key() {

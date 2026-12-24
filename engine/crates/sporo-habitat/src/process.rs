@@ -120,6 +120,20 @@ fn infra(e: impl ToString) -> Error {
     Error::InfraError(e.to_string())
 }
 
+/// One request line. A line over the limit is refused.
+pub(crate) fn request(msg: &Value) -> Result<Vec<u8>> {
+    let mut bytes = if msg["op"] == "summarize" && already_canonical(msg) {
+        serde_json::to_vec(msg).map_err(infra)?
+    } else {
+        canonical(msg)?
+    };
+    bytes.push(b'\n');
+    if bytes.len() > MAX_LINE {
+        return Err(infra("request over 64 MiB"));
+    }
+    Ok(bytes)
+}
+
 impl Process {
     pub fn spawn(h: &Habitat) -> Result<Self> {
         let dir = Scratch::create().map_err(infra)?;
@@ -245,15 +259,7 @@ impl Process {
             .checked_add(1)
             .ok_or_else(|| infra("sequence overflow"))?;
         msg["seq"] = seq.into();
-        let mut bytes = if msg["op"] == "summarize" && already_canonical(&msg) {
-            serde_json::to_vec(&msg).map_err(infra)?
-        } else {
-            canonical(&msg)?
-        };
-        bytes.push(b'\n');
-        if bytes.len() > MAX_LINE {
-            return Err(infra("request over 64 MiB"));
-        }
+        let bytes = request(&msg)?;
         self.pending.store(true, Ordering::Release);
         self.input.as_ref().unwrap().send(bytes).map_err(infra)?;
         let line = self

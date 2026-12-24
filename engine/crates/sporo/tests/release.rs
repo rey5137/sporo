@@ -1,4 +1,5 @@
 //! AC-M1-27, R-REL-10. The changelog follows Keep a Changelog, and the release and its fossils give one version.
+use sporo_core::fossil::Fossil;
 use std::{fs, path::Path};
 
 /// Checks the headings and returns the newest released version.
@@ -100,6 +101,11 @@ fn one_version() {
             continue;
         }
         fossils += 1;
+        // AC-M1-20, AC-M1-24, AC-M1-25. The strict reader checks every field and hash of the evidence.
+        let read = Fossil::read(&fs::read(&path).unwrap());
+        let read = read.unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert_eq!(name, format!("{}.toml", read.stem()));
         assert_eq!(
             fossil["engine_fossil"]["engine"].as_str(),
             Some(version),
@@ -107,7 +113,7 @@ fn one_version() {
             path.display()
         );
     }
-    assert!(fossils > 0, "no engine fossil was checked");
+    assert!(fossils >= 2, "only {fossils} engine fossils were checked");
 }
 
 /// AC-M1-27. The heading check can fail.

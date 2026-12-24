@@ -70,6 +70,11 @@ pub enum Error {
         case: String,
     },
     Precheck(String),
+    /// The setup states another case count than the train set has.
+    Cases {
+        stated: i64,
+        stored: usize,
+    },
     Abandoned(Sha256),
     Fossil(fossil::Fault),
     /// A season replays only on the engine version that ran it (R-DET-14).
@@ -114,6 +119,15 @@ impl From<TupleError> for Error {
     fn from(e: TupleError) -> Self {
         Self::Invalid(format!("{e:?}"))
     }
+}
+
+/// D-98. A train set of another size than the setup states is refused (R-LANG-04).
+pub fn check_count(plan: &Plan, stored: usize) -> Result<()> {
+    let stated = plan.cases_per_season();
+    if usize::try_from(stated) != Ok(stored) {
+        return Err(Error::Cases { stated, stored });
+    }
+    Ok(())
 }
 
 /// The part of a compiled plan that a score depends on (D-74 item 8).
@@ -271,6 +285,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
             rows.push(row_hash);
         }
         let first = &cases.first().ok_or("no train inputs".to_string())?.case;
+        check_count(plan, cases.len())?;
         self.simulator
             .validate_cases(&cases)
             .map_err(|e| Error::Invalid(e.to_string()))?;

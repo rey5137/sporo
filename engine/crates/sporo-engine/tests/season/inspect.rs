@@ -46,7 +46,7 @@ fn candidates(m: &Sqlite, b: &dyn BlobStore) -> Vec<(Sha256, Why)> {
 #[test]
 fn why_follows_the_line_of_a_gene() {
     let (mut m, mut b) = fixture();
-    search(&mut m, &mut b, &wide(), &sized_plan(1, 8));
+    search(&mut m, &mut b, &wide(), &sized_plan(1, 8, 1));
     let all = candidates(&m, &b);
     assert_eq!(all, candidates(&m, &b));
     let by: BTreeMap<_, _> = all.iter().cloned().collect();
@@ -173,7 +173,7 @@ fn diff_of_stored_answers() {
         reject_over: Some(7),
         ..Spy::default()
     };
-    let run = search(&mut m, &mut b, &spy, &plan(1));
+    let run = search(&mut m, &mut b, &spy, &sized_plan(1, 3, 7));
     let of = |run| cand_id(season_id(run, 0), "a", 0).unwrap();
     let mine: Vec<_> = (0..3)
         .flat_map(|n| ["a", "b"].map(|niche| (n, niche)))
@@ -231,14 +231,14 @@ fn diff_of_stored_answers() {
     assert_eq!((diff.compared, diff.missing, diff.changed), (1, [0, 6], 0));
 
     let mut m = watched.0;
-    let reweighed = search(&mut m, &mut b, &spy, &plan(2));
+    let reweighed = search(&mut m, &mut b, &spy, &sized_plan(2, 3, 7));
     let refused = reader(&m, &b).diff(&spy, Some(mine[0]), of(reweighed));
     assert!(
         format!("{refused:?}").contains("differ in score plan"),
         "{refused:?}"
     );
     import(&mut m, &mut b, 8);
-    let later = search(&mut m, &mut b, &spy, &plan(1));
+    let later = search(&mut m, &mut b, &spy, &sized_plan(1, 3, 8));
     let refused = reader(&m, &b).diff(&spy, Some(mine[0]), of(later));
     assert!(
         format!("{refused:?}").contains("differ in train input set"),

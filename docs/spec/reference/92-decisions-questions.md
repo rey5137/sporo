@@ -1320,6 +1320,43 @@ Changes D-18 (days, not months), D-68 (the baseline and its hand pass) and RFC 0
 
 → R-M1-04, D-51, D-73, D-89.
 
+**D-98 — The stated case count is checked against the train set.** Decided 2026-12-24 at the MVP 1 gate.
+
+1. **Rule.** `sporo run`, and `habitat check` without `--cases`, count the train inputs in the store. A number other
+   than the setup's `cases_per_season` (or `matches_per_season`) is refused with the new code SP0106, which names both
+   numbers. Nothing is written first, so a partial import cannot pass for a full one.
+2. **Stored runs.** There is no exception for a run already in the store, open, finished or claimed. A corrected number
+   gives another plan hash and so another run.
+3. **Not affected.** `why`, `diff`, `debug`, replay, `plan check` and `habitat check --cases` do not compare the count.
+   A fixture file is a deliberate sample.
+4. **Expired rows.** `sporo run` leaves expired train rows out of the count and `habitat check` counts them. No import
+   sets an end date today, so the two agree.
+
+→ R-LANG-04, D-49, D-65, D-87.
+
+**D-99 — A promotion set too large for a request is refused before the claim.** Decided 2026-12-24 at the MVP 1 gate.
+
+1. **Rule.** For an unclaimed set, the judge runner builds every `simulate` request of the test and the `summarize`
+   request, with `0` as each result. If one is over the 64 MiB of RFC 0002, the runner refuses the set (SP0079). This
+   happens before the first season and again before the claim. The code that sends the requests builds them, and the
+   reply stays a category.
+2. **A lower bound.** `0` is the shortest result, so a set that fits is never refused. Real results are longer, so a set
+   near the limit can still fail after the claim, and so can one that needs more than `call_ms` in `summarize`. A
+   rehearsal of the whole test on a scratch set of the same size stays required (D-91).
+3. **Ways out.** An oversized fresh set stops every new search in its project, and more rows cannot help. Use a new
+   store with a smaller set. If only `summarize` is too large, a shorter `summarize_input` also works.
+4. **Claimed sets.** The size check never refuses a claimed set. Its test runs again under the same key (D-79).
+
+→ R-M1-03, AC-M1-15, D-79, D-91, RFC 0002.
+
+**D-100 — Fuel is the only stop for a body in MVP 1.** Decided 2026-12-24 at the MVP 1 gate.
+
+The engine sets an epoch deadline on every guest call and classifies an interrupt as an infra error (R-DET-06), but no
+command starts the timer. Fuel bounds every guest instruction, and the number-tuning template's host calls do bounded
+work. The timer is started when a template can make a host call without a bound.
+
+→ R-DET-06, AC-M1-08.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

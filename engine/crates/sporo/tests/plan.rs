@@ -413,6 +413,8 @@ fn cli_and_explain() {
     ]);
     // `why`, `diff` and `debug` are exercised in tests/inspect.rs.
     codes.extend(["SP0099", "SP0100", "SP0101"]);
+    // The case count is exercised in tests/check_and_run.rs.
+    codes.insert("SP0106");
     assert_eq!(codes.into_iter().collect::<Vec<_>>(), HELP.map(|x| x.0));
     for (code, help) in HELP {
         assert_eq!(

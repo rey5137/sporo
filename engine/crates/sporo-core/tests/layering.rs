@@ -149,6 +149,8 @@ fn core_has_only_pure_external_dependencies() {
     check_adapters(&metadata);
     check_cap(&metadata).unwrap();
     reject_planted_cap_edges(&metadata);
+    check_links(&metadata).unwrap();
+    reject_planted_links(&metadata);
     let mut bad = metadata.clone();
     let engine = bad["packages"]
         .as_array_mut()
@@ -1145,6 +1147,201 @@ fn check_adapters(metadata: &Value) {
             }
         }
     }
+}
+
+/// L-5, L-7, L-8. The rule, the packages it names and the only crates that may link them.
+struct Link {
+    rule: &'static str,
+    drivers: &'static [&'static str],
+    owners: &'static [&'static str],
+}
+const LINKS: &[Link] = &[
+    Link {
+        rule: "L-5",
+        drivers: &["wasmtime", "wasmtime-wasi"],
+        owners: &["sporo-sandbox", "sporo-runtime"],
+    },
+    Link {
+        rule: "L-7",
+        drivers: &[
+            "async-openai",
+            "attohttpc",
+            "awc",
+            "curl",
+            "curl-sys",
+            "hyper",
+            "hyper-util",
+            "isahc",
+            "minreq",
+            "quinn",
+            "reqwest",
+            "socket2",
+            "tiny_http",
+            "tonic",
+            "tungstenite",
+            "ureq",
+        ],
+        owners: &["sporo-proposer"],
+    },
+    // `minisign-verify` only verifies, so it is not listed.
+    Link {
+        rule: "L-8",
+        drivers: &[
+            "ed25519-compact",
+            "ed25519-dalek",
+            "ed25519-zebra",
+            "minisign",
+            "rsign2",
+        ],
+        owners: &["sporo-signer"],
+    },
+];
+/// L-12. What `sporo-runtime` never depends on.
+const RUNTIME: &str = "sporo-runtime";
+const NOT_IN_RUNTIME: &[&str] = &[
+    "sporo-engine",
+    "sporo-proposer",
+    "sporo-signer",
+    "sporo-store-fs",
+    "sporo-store-sqlite",
+];
+
+/// Declared edges of every kind count, and so do the resolved ones behind them. For a driver the walk stops at
+/// the next crate of this workspace, which is checked by itself.
+fn check_links(metadata: &Value) -> Result<(), String> {
+    let list = |v: &Value| v.as_array().unwrap().clone();
+    let names: BTreeMap<_, _> = list(&metadata["packages"])
+        .iter()
+        .map(|p| {
+            (
+                p["id"].clone().to_string(),
+                p["name"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let graph: BTreeMap<_, _> = list(&metadata["resolve"]["nodes"])
+        .iter()
+        .map(|n| (n["id"].to_string(), list(&n["deps"])))
+        .collect();
+    let members = list(&metadata["workspace_members"]);
+    for package in list(&metadata["packages"])
+        .iter()
+        .filter(|p| members.contains(&p["id"]))
+    {
+        let name = package["name"].as_str().unwrap();
+        let walk = |rule: &str, targets: &[&str], through_members: bool| {
+            let refuse = |target: &str| Err(format!("{rule}: {name} links {target}"));
+            for dep in list(&package["dependencies"]) {
+                let target = dep["name"].as_str().unwrap();
+                if targets.contains(&target) {
+                    return refuse(target);
+                }
+            }
+            let mut stack = vec![package["id"].clone()];
+            let mut seen = BTreeSet::new();
+            while let Some(id) = stack.pop() {
+                let key = id.to_string();
+                let target = names[&key].as_str();
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                if targets.contains(&target) {
+                    return refuse(target);
+                }
+                if id != package["id"] && members.contains(&id) && !through_members {
+                    continue;
+                }
+                for edge in &graph[&key] {
+                    // Another crate's test-only edges link nothing here.
+                    if id == package["id"]
+                        || list(&edge["dep_kinds"]).iter().any(|k| k["kind"] != "dev")
+                    {
+                        stack.push(edge["pkg"].clone());
+                    }
+                }
+            }
+            Ok(())
+        };
+        for link in LINKS.iter().filter(|l| !l.owners.contains(&name)) {
+            walk(link.rule, link.drivers, false)?;
+        }
+        if name == RUNTIME {
+            walk("L-12", NOT_IN_RUNTIME, true)?;
+        }
+    }
+    Ok(())
+}
+
+/// AC-M1-03, L-5, L-7, L-8, L-12. The crates of later slices are planted too.
+fn reject_planted_links(metadata: &Value) {
+    // Add `from -> to` as a declaration, or as a resolved edge through the external package `via`.
+    let plant = |from: &str, to: &str, kind: Option<&str>, via: bool| {
+        let mut bad = metadata.clone();
+        let mut id = |name: &str, member: bool| {
+            let packages = bad["packages"].as_array_mut().unwrap();
+            if let Some(p) = packages.iter().find(|p| p["name"] == name) {
+                return p["id"].clone();
+            }
+            packages.push(json!({"id":name,"name":name,"dependencies":[]}));
+            let nodes = bad["resolve"]["nodes"].as_array_mut().unwrap();
+            nodes.push(json!({"id":name,"deps":[]}));
+            if member {
+                bad["workspace_members"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(name));
+            }
+            json!(name)
+        };
+        let source = id(from, true);
+        if via {
+            let path = [
+                source,
+                id("harmless", false),
+                id(to, to.starts_with("sporo-")),
+            ];
+            for pair in path.windows(2) {
+                let nodes = bad["resolve"]["nodes"].as_array_mut().unwrap();
+                let node = nodes.iter_mut().find(|n| n["id"] == pair[0]).unwrap();
+                node["deps"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"pkg":pair[1],"dep_kinds":[{"kind":kind}]}));
+            }
+        } else {
+            let packages = bad["packages"].as_array_mut().unwrap();
+            let package = packages.iter_mut().find(|p| p["id"] == source).unwrap();
+            package["dependencies"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"name":to,"rename":"harmless","kind":kind}));
+        }
+        check_links(&bad)
+    };
+    let all = |rule: &str, from: &str, to: &str| {
+        let refused = Err(format!("{rule}: {from} links {to}"));
+        for kind in [None, Some("dev"), Some("build")] {
+            assert_eq!(plant(from, to, kind, false), refused, "{kind:?}");
+        }
+        assert_eq!(plant(from, to, None, true), refused, "indirect");
+    };
+    for link in LINKS {
+        for from in ["sporo", "sporo-engine", "sporo-habitat"] {
+            for to in link.drivers {
+                all(link.rule, from, to);
+            }
+        }
+        for owner in link.owners {
+            for via in [false, true] {
+                assert_eq!(plant(owner, link.drivers[0], None, via), Ok(()));
+            }
+        }
+    }
+    for to in NOT_IN_RUNTIME {
+        all("L-12", RUNTIME, to);
+    }
+    assert_eq!(plant("sporo", "minisign-verify", None, false), Ok(()));
+    assert_eq!(plant(RUNTIME, "sporo-sandbox", None, true), Ok(()));
 }
 
 const CAP: &str = "sporo-promotion-cap";

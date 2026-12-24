@@ -1,6 +1,10 @@
 //! D-61 retries re-establish the handshake, tuned value and current record table.
 use crate::Case;
-use crate::{Error, Habitat, Ids, Result, canonical, identity::Hello, process::Process};
+use crate::{
+    Error, Habitat, Ids, Result, canonical,
+    identity::Hello,
+    process::{Process, request},
+};
 use serde_json::{Value, json};
 use sporo_core::hash::Sha256;
 use sporo_core::season::{Identity, Session, Simulator};
@@ -72,6 +76,14 @@ fn number(v: &Value) -> Result<f64> {
     }
 }
 
+fn simulation(cases: &[Case], tuned_hash: &Value) -> Value {
+    let rows: Vec<_> = cases
+        .iter()
+        .map(|c| json!({"case":c.case,"input":c.input,"seed":c.seed}))
+        .collect();
+    json!({"op":"simulate","cases":rows,"tuned_hash":tuned_hash})
+}
+
 impl Habitat {
     pub fn validate(&self, cases: &[Case]) -> Result<()> {
         if cases.is_empty() {
@@ -110,6 +122,46 @@ impl Habitat {
             }
         }
         Ok(())
+    }
+    /// D-99. Refuse cases that no summary can carry, or a batch that no simulate request can.
+    /// `0` is the shortest result, so cases that fit are never refused.
+    pub fn check_requests<'c>(
+        &self,
+        cases: &[Case],
+        batches: impl IntoIterator<Item = &'c [Case]>,
+    ) -> Result<()> {
+        let fits = |mut msg: Value| {
+            msg["seq"] = 0.into();
+            request(&msg).map(drop)
+        };
+        let hash = json!(Sha256([0; 32]).to_string());
+        for batch in batches {
+            fits(simulation(batch, &hash))?;
+        }
+        fits(self.summary(cases, std::iter::repeat(&json!(0))))
+    }
+    fn summary<'v>(&self, cases: &[Case], results: impl IntoIterator<Item = &'v Value>) -> Value {
+        let rows = cases
+            .iter()
+            .zip(results)
+            .map(|(c, r)| {
+                let input = match &self.summarize_input {
+                    None => c.input.clone(),
+                    Some(fields) => Value::Object(
+                        fields
+                            .iter()
+                            .map(|k| (k.clone(), c.input[k].clone()))
+                            .collect(),
+                    ),
+                };
+                let mut row = json!({"case":c.case,"result":r,"units":c.units});
+                row["input"] = input;
+                row
+            })
+            .collect();
+        let mut msg = json!({"op":"summarize"});
+        msg["cases"] = Value::Array(rows);
+        msg
     }
     fn handshake(&self, p: &mut Process) -> Result<Identity> {
         let hello = p.call(json!({"op":"hello","protocol":[1]}), self.timeouts.start_ms)?;
@@ -250,11 +302,7 @@ impl<'a> ProcessSimulator<'a> {
         unreachable!()
     }
     fn batch(&mut self, cases: &[Case], remaining: &mut u32) -> Result<Vec<Value>> {
-        let rows: Vec<_> = cases
-            .iter()
-            .map(|c| json!({"case":c.case,"input":c.input,"seed":c.seed}))
-            .collect();
-        let msg = json!({"op":"simulate","cases":rows,"tuned_hash":self.load["tuned_hash"]});
+        let msg = simulation(cases, &self.load["tuned_hash"]);
         let ms = self
             .habitat
             .timeouts
@@ -303,33 +351,14 @@ impl<'a> ProcessSimulator<'a> {
             .flat_map(|c| &c.units)
             .map(|u| (u.id.as_str(), &u.tags))
             .collect();
-        let fields = &self.habitat.summarize_input;
-        let message = || {
-            let rows = cases
-                .iter()
-                .zip(results)
-                .map(|(c, r)| {
-                    let input = match fields {
-                        None => c.input.clone(),
-                        Some(fields) => Value::Object(
-                            fields
-                                .iter()
-                                .map(|k| (k.clone(), c.input[k].clone()))
-                                .collect(),
-                        ),
-                    };
-                    let mut row = json!({"case":c.case,"result":r,"units":c.units});
-                    row["input"] = input;
-                    row
-                })
-                .collect();
-            let mut msg = json!({"op":"summarize"});
-            msg["cases"] = Value::Array(rows);
-            msg
-        };
+        let habitat = self.habitat;
         let ms = self.habitat.timeouts.call_ms;
         self.retry(4, |p| {
-            let records = values(p.call(message(), ms)?, "records", units.len())?;
+            let records = values(
+                p.call(habitat.summary(cases, results), ms)?,
+                "records",
+                units.len(),
+            )?;
             let mut sorted = BTreeMap::new();
             for r in records {
                 let id = r["unit"].as_str().ok_or_else(|| bad("missing unit"))?;

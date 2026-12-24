@@ -69,7 +69,7 @@ vectors for both sides. Recompute all lines and the whole score each time. Requi
 Only an identical test key may repeat a test. No tested run accepts more seasons (D-60).
 The set is every fresh promotion input. Import refuses new spent rows, and the set skips stored ones. Claim it in
 the store before playing its first case. The claim spends the set and closes the run even if the test does not
-finish (D-79).
+finish (D-79). Before the claim, and before the first season, refuse a set that no simulator request can carry (D-99).
 
 **R-M1-04** `MVP1` **Search defaults.** An item is the first two parsed gene path segments (D-71).
 Draws visit items and genes in byte order. Use MVP 0's archive shape, birth order and parent draws (R-M0-06, D-51).
@@ -115,7 +115,7 @@ version from stored data and decisions.
 | **AC-M1-05** | R-CORE-19, R-STO-07, R-M1-02 | Changing a listed file, language, language version or SDK version changes SimId and each `result_key`. Reuse body outputs, rerun simulations and score again. Changing only measure code or the summary field selection changes MeasureId and the score key while preserving SimId and case results. |
 | **AC-M1-06** | R-CORE-16, R-CORE-21, R-M1-02, D-20 | `habitat check` passes the good fixture and rejects each bad fixture, naming the case. Repeat the pre-season sample and run every named measure twice in fresh processes. Refuse a difference. Check batch order, chunking and that the listed files are the files hashed. Check full, selected and empty inputs. Reject duplicate or non-string fields with SP0075 and name a missing field and case. |
 | **AC-M1-07** | R-CORE-13, R-CORE-15, R-STO-06 | List `sporo0.sim`, `sporo0.streams` and `sporo0.locm` in SimId. Match `sporo0` on winner and turns. Preserve imported splits, seeds and pinned hashes. Produce one unit record per deck. |
-| **AC-M1-08** | R-DET-06, R-DET-07, R-DET-08, R-IFC-04, R-SEC-02 | Hash sandbox settings into `run_key`. Refuse an extra import. Fuel, guest memory and trap errors fail a gate. Host memory failure is infrastructure failure. Retry an epoch stop at most three times and never score it. |
+| **AC-M1-08** | R-DET-06, R-DET-07, R-DET-08, R-IFC-04, R-SEC-02 | Hash sandbox settings into `run_key`. Refuse an extra import. Fuel, guest memory and trap errors fail a gate. Host memory failure is infrastructure failure. Retry an epoch stop at most three times and never score it. No command starts the epoch timer yet (D-100). |
 | **AC-M1-09** | R-SEC-03, R-SCL-06, D-59 | Reuse in-memory compilations only for matching Wasmtime and CPU settings. Plant a compiled cache file on disk and prove the sandbox never reads or deserializes it. |
 | **AC-M1-10** | R-ARC-02, R-ARC-04, R-ORG-01, R-IFC-01, D-22, D-39 | `template test` passes for the number-tuning template under 50 lines with integer and choice genes. All children share one compile. Candidates cannot write the host trace. CI rebuilds with pinned tools and compares bytes outside the symbol names (D-86) and hash. Pin Wasmtime exactly. |
 | **AC-M1-11** | R-LANG-02, R-LANG-04, R-LANG-06, R-LANG-07, R-M1-01 | Compile unchanged `examples/cardgame.toml` with niches and run `examples/cardgame_wide.toml`, the same setup with 25 seasons (D-76) and 14 280 matches per season (D-87). Show the plan. A bad key gives a line and stable code. `explain` covers every code. Equal meanings hash alike. Changing manifest bytes changes the hash. |

@@ -1,5 +1,6 @@
 use std::{fs, process::Command};
 
+/// AC-M1-10. An unknown format and changed bytes are refused.
 #[test]
 fn template_refusals() {
     let root = std::env::temp_dir().join(format!("sporo-template-{}", std::process::id()));
@@ -28,6 +29,7 @@ fn template_refusals() {
     assert!(hash.contains("SP0064 template sha256 mismatch"), "{hash}");
 }
 
+/// AC-M1-10. The number-tuning template stays under its line limit and is compiled once.
 #[test]
 fn real_template() {
     let result = Command::new(env!("CARGO_BIN_EXE_sporo"))

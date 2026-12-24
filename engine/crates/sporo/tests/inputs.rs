@@ -607,6 +607,7 @@ fn wide_sets() {
     assert!(!p.0.join("none").exists() && !p.0.join("patched").exists());
 }
 
+/// AC-M1-07. Winner and turns match MVP 0 on every 31st train pairing, with one unit record for each deck.
 #[test]
 fn locm() {
     use sporo_habitat::{Case, Habitat, ProcessSimulator};
@@ -621,6 +622,10 @@ fn locm() {
     for file in ["examples/cardgame.toml", "examples/baseline_cards.toml"] {
         fs::copy(root.join(file), p.0.join(file)).unwrap();
     }
+    let setup = p.0.join("examples/cardgame.toml");
+    let text = fs::read_to_string(&setup).unwrap();
+    let sampled = text.replace("matches_per_season = 3480", "matches_per_season = 113");
+    fs::write(&setup, sampled).unwrap();
     for name in ["habitats", "sdk"] {
         std::os::unix::fs::symlink(root.join(name), p.0.join(name)).unwrap();
     }

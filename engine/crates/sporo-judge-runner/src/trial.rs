@@ -101,6 +101,12 @@ fn respond(request: &Request, cap: &PromotionCap, dir: &Path, vault: &mut Vault)
     }
     let habitat = run.habitat(Path::new(&request.root), &request.simulator)?;
     set.validate(&habitat, &run.plan)?;
+    if claimed.is_none() {
+        // D-99. A claim would spend a set that no request can carry.
+        habitat
+            .check_requests(&set.cases, batches(&set.cases))
+            .because(Refusal::Inputs)?;
+    }
     let Some(candidate) = candidate else {
         return Ok(Reply::Ready);
     };
@@ -149,6 +155,12 @@ fn simulator(e: SimError) -> Failure {
     Failure(category, e.to_string())
 }
 
+/// The first cases show a broken simulator early.
+fn batches(cases: &[Case]) -> impl Iterator<Item = &[Case]> {
+    let (smoke, rest) = cases.split_at(cases.len().min(5));
+    [smoke, rest].into_iter().filter(|part| !part.is_empty())
+}
+
 /// The search's order: owner checks, two simulate steps, then the summary (D-72, D-74 item 9).
 fn play(
     plan: &Plan,
@@ -158,11 +170,8 @@ fn play(
 ) -> Result<Played, SimError> {
     sporo_judge::play(plan, document, sim, |sim| {
         let mut results = vec![];
-        let (smoke, rest) = cases.split_at(cases.len().min(5));
-        for part in [smoke, rest] {
-            if !part.is_empty() {
-                results.extend(sim.simulate(part)?);
-            }
+        for part in batches(cases) {
+            results.extend(sim.simulate(part)?);
         }
         let table = sim.summarize(cases, &results)?;
         let units = table.units();

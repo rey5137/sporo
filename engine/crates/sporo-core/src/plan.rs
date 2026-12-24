@@ -84,6 +84,10 @@ impl Plan {
     pub fn simulator(&self) -> &str {
         &self.1.habitat.simulate
     }
+    pub fn cases_per_season(&self) -> i64 {
+        let n = self.1.habitat.cases_per_season.get();
+        n.expect("validated count")
+    }
     pub fn seasons(&self) -> u64 {
         self.1.run.seasons
     }

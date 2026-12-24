@@ -10,12 +10,15 @@ use sporo_store_fs::Folder;
 use sporo_store_sqlite::Sqlite;
 use std::{ffi::OsStr, num::NonZeroUsize, path::Path, time::SystemTime};
 
-fn diagnostic(error: Error) -> String {
+pub fn diagnostic(error: Error) -> String {
     match error {
         Error::Diverged { run, season, case } => {
             format!("SP0072 simulator diverged in season {season} case {case} (run {run})")
         }
         Error::Precheck(case) => format!("SP0072 simulator failed precheck on case {case}"),
+        Error::Cases { stated, stored } => {
+            format!("SP0106 the setup states {stated} cases per season, the train set has {stored}")
+        }
         Error::Baseline(reason) => format!("SP0073 baseline: {reason}"),
         Error::Abandoned(run) => format!("SP0071 run abandoned (run {run})"),
         Error::Store(e @ store::Error::UnknownLayout(_)) => {

@@ -1,16 +1,7 @@
-use serde_json::Value;
+use sporo_core::wire;
 use sporo_habitat::{Habitat, decode};
 use sporo_sandbox::{Sandbox, SandboxSettings};
 use std::path::Path;
-
-fn finite(value: &toml::Value) -> bool {
-    match value {
-        toml::Value::Float(n) => n.is_finite(),
-        toml::Value::Array(items) => items.iter().all(finite),
-        toml::Value::Table(items) => items.values().all(finite),
-        _ => true,
-    }
-}
 
 pub fn check(
     root: &Path,
@@ -21,41 +12,43 @@ pub fn check(
 ) -> Result<(), String> {
     let cases = match path {
         Some(path) => super::inputs::fixtures(root, path)?,
-        None => super::inputs::train(root)?,
+        None => {
+            let cases = super::inputs::train(root)?;
+            sporo_engine::check_count(plan, cases.len()).map_err(super::search::diagnostic)?;
+            cases
+        }
     };
     let case = &cases.first().ok_or("SP0050 empty cases file")?.case;
     let habitat = Habitat::read(&root.join("habitats"), manifest.data())
         .map_err(|e| format!("{e} case {case}"))?
         .with_diagnostics();
-    let baseline: Value = match decode(baseline) {
-        Ok(v) => v,
-        Err(_) => {
-            let value =
-                toml::from_str(std::str::from_utf8(baseline).map_err(|e| format!("SP0050 {e}"))?)
-                    .map_err(|e| format!("SP0050 invalid baseline {e}"))?;
-            if !finite(&value) {
-                return Err("SP0050 non-finite baseline number".into());
-            }
-            serde_json::to_value(value).map_err(|e| format!("SP0050 invalid baseline {e}"))?
-        }
-    };
+    // Growth reads the raw integers. The simulator and the judge get the wire form, as in a search.
+    let raw = sporo_plan::parse_baseline(baseline).map_err(|e| format!("SP0050 {e}"))?;
+    let mut document = raw.clone();
+    wire::encode_large_integers(&mut document);
+    // A JSON integer outside i64 has no wire form.
+    if wire::canonical(&document).is_err()
+        && serde_json::from_slice::<serde_json::Value>(baseline).is_ok()
+    {
+        wire::decode(baseline).map_err(|e| format!("SP0050 invalid baseline {e}"))?;
+    }
     let setup_error = |e: String| format!("SP0064 {case} {e}");
     let grow = template(case)?;
     let genome = grow
         .manifest()
-        .baseline_genome(plan, &baseline)
+        .baseline_genome(plan, &raw)
         .map_err(setup_error)?;
     let body = grow
-        .grow(plan, &baseline, &genome)
+        .grow(plan, &raw, &genome)
         .map_err(|e| setup_error(e.to_string()))?;
     let tuned = decode(&body.tuned).map_err(|e| setup_error(e.to_string()))?;
     let case = case.clone();
     let (ids, table) = habitat
-        .check(&tuned, &baseline, cases, plan)
+        .check(&tuned, &document, cases, plan)
         .map_err(|e| e.to_string())?;
     let mut sim = sporo_habitat::ProcessSimulator::start(&habitat, &tuned, &case)
         .map_err(|e| e.to_string())?;
-    let judged = sporo_judge::Baseline::new(plan, &baseline, &genome, &mut sim, |sim| {
+    let judged = sporo_judge::Baseline::new(plan, &document, &genome, &mut sim, |sim| {
         let units = table.units();
         sim.table(table)?;
         Ok(units)

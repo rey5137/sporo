@@ -9,7 +9,7 @@ mod language;
 pub use language::shown;
 
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 105] = [
+pub const HELP: [(&str, &str); 106] = [
     (
         "SP0001",
         "Use valid TOML syntax. A file in the setup language needs a name that ends in .sporo.",
@@ -217,7 +217,7 @@ pub const HELP: [(&str, &str); 105] = [
     ),
     (
         "SP0079",
-        "A promotion input does not fit the manifest or the plan. Check its units, tags and summarize_input fields.",
+        "A promotion input does not fit the manifest or the plan, or the set is too large for one simulator request. Check its units, tags and summarize_input fields.",
     ),
     (
         "SP0080",
@@ -322,6 +322,10 @@ pub const HELP: [(&str, &str); 105] = [
     (
         "SP0105",
         "The file is TOML. Give it a name that ends in .toml.",
+    ),
+    (
+        "SP0106",
+        "Set matches_per_season or cases_per_season to the number of train inputs in the store, or import the missing ones.",
     ),
 ];
 #[derive(Debug)]

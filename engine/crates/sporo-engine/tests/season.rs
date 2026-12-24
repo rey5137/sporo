@@ -37,12 +37,12 @@ mod inspect;
 mod replay;
 
 fn plan(weight: u32) -> Plan {
-    sized_plan(weight, 3)
+    sized_plan(weight, 3, 1)
 }
-fn sized_plan(weight: u32, population: u32) -> Plan {
+fn sized_plan(weight: u32, population: u32, cases: usize) -> Plan {
     let data = json!({
     "format":1,"manifest_hash":"0".repeat(64),"baseline_hash":Sha256::digest(b"6").to_string(),
-    "habitat":{"name":"example","input":"units","simulate":"example","cases_per_season":7},
+    "habitat":{"name":"example","input":"units","simulate":"example","cases_per_season":cases},
     "seed":{"name":"example","genes":[{"name":"x","each":"item","min":0,"max":12}]},
     "thrive":{"must":[{"check":"safe"},{"measure":"limit","kind":"records","scope":"all","at_least":1}],
     "less":[],"more":[{"measure":"mean","weight":weight,"kind":"records","scope":"niche","tag":"group"}],"population":population},
@@ -284,6 +284,16 @@ fn drive(
     w: u32,
     order: u8,
 ) -> Result<Sha256> {
+    drive_plan(m, b, q, spy, &plan(w), order)
+}
+fn drive_plan(
+    m: &mut dyn Store,
+    b: &mut dyn BlobStore,
+    q: &mut dyn JobQueue,
+    spy: &Spy,
+    p: &Plan,
+    order: u8,
+) -> Result<Sha256> {
     let mut engine = Engine {
         meta: m,
         blobs: b,
@@ -292,8 +302,7 @@ fn drive(
         simulator: spy,
         now: 0,
     };
-    let p = plan(w);
-    let run = engine.prepare(&p, b"6", "1")?;
+    let run = engine.prepare(p, b"6", "1")?;
     if order == 0 {
         engine.run(&run)?
     } else {
@@ -391,10 +400,26 @@ fn changed_input_set_reuses_cases() {
     let (mut m, mut b) = (Sqlite::memory().unwrap(), Memory::default());
     let spy = Spy::default();
     import(&mut m, &mut b, 5);
-    drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0).unwrap();
+    drive_plan(
+        &mut m,
+        &mut b,
+        &mut Queue::default(),
+        &spy,
+        &sized_plan(1, 3, 5),
+        0,
+    )
+    .unwrap();
     let first = std::mem::take(&mut *spy.batches.lock().unwrap());
     import(&mut m, &mut b, 7);
-    drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0).unwrap();
+    drive_plan(
+        &mut m,
+        &mut b,
+        &mut Queue::default(),
+        &spy,
+        &sized_plan(1, 3, 7),
+        0,
+    )
+    .unwrap();
     let later = spy.batches.lock().unwrap();
     let reused: Vec<_> = later
         .iter()
@@ -413,7 +438,7 @@ fn restored_score_sources() {
     for new_template in [true, false] {
         let (mut m, mut b) = (Sqlite::memory().unwrap(), Memory::default());
         let mut spy = Spy::default();
-        let search = |m: &mut Sqlite, b: &mut Memory, spy: &Spy, version: &str| {
+        let search = |m: &mut Sqlite, b: &mut Memory, spy: &Spy, version: &str, cases| {
             let mut engine = Engine {
                 meta: m,
                 blobs: b,
@@ -422,19 +447,19 @@ fn restored_score_sources() {
                 simulator: spy,
                 now: 0,
             };
-            let p = plan(1);
+            let p = sized_plan(1, 3, cases);
             let r = engine.prepare(&p, b"6", version).unwrap();
             engine.run(&r).unwrap();
         };
         let version = if new_template {
             import(&mut m, &mut b, 7);
-            search(&mut m, &mut b, &spy, "1");
+            search(&mut m, &mut b, &spy, "1", 7);
             spy.template = 1;
             "1"
         } else {
             for n in [6, 7] {
                 import(&mut m, &mut b, n);
-                search(&mut m, &mut b, &spy, "1");
+                search(&mut m, &mut b, &spy, "1", n);
             }
             "2"
         };
@@ -452,7 +477,7 @@ fn restored_score_sources() {
         }
         m.collect(&mut b, 1, 0).unwrap();
         assert_eq!(scores(&m), []);
-        search(&mut m, &mut b, &spy, version);
+        search(&mut m, &mut b, &spy, version, 7);
 
         let restored = scores(&m);
         assert!(restored.iter().any(|k| before.contains(k)));
@@ -518,7 +543,15 @@ fn stages_and_rescore() {
                 .sum::<usize>()
         })
     };
-    let id = drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0).unwrap();
+    let id = drive_plan(
+        &mut m,
+        &mut b,
+        &mut Queue::default(),
+        &spy,
+        &sized_plan(1, 3, 7),
+        0,
+    )
+    .unwrap();
     let [runs, results, scores] = counts(&m);
     assert!(runs > 1);
     assert_eq!(results, runs * 7);
@@ -578,22 +611,54 @@ fn stages_and_rescore() {
     }
     let mut snapshot = Snapshot::new(&m, &b);
     assert_eq!(
-        drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0).unwrap(),
+        drive_plan(
+            &mut m,
+            &mut b,
+            &mut Queue::default(),
+            &spy,
+            &sized_plan(1, 3, 7),
+            0
+        )
+        .unwrap(),
         id
     );
     snapshot.compare(&Snapshot::new(&m, &b));
     assert_eq!(spy.checked.lock().unwrap().len(), runs);
     spy.measure = 1;
     assert_ne!(
-        drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0).unwrap(),
+        drive_plan(
+            &mut m,
+            &mut b,
+            &mut Queue::default(),
+            &spy,
+            &sized_plan(1, 3, 7),
+            0
+        )
+        .unwrap(),
         id
     );
     assert_eq!(counts(&m), [runs, results, scores * 2]);
-    drive(&mut m, &mut b, &mut Queue::default(), &spy, 2, 0).unwrap();
+    drive_plan(
+        &mut m,
+        &mut b,
+        &mut Queue::default(),
+        &spy,
+        &sized_plan(2, 3, 7),
+        0,
+    )
+    .unwrap();
     assert_eq!(counts(&m), [runs, results, scores * 3]);
     assert_eq!(spy.batches.lock().unwrap().len(), runs * 2);
     spy.sim = 2;
-    drive(&mut m, &mut b, &mut Queue::default(), &spy, 2, 0).unwrap();
+    drive_plan(
+        &mut m,
+        &mut b,
+        &mut Queue::default(),
+        &spy,
+        &sized_plan(2, 3, 7),
+        0,
+    )
+    .unwrap();
     assert_eq!(counts(&m), [runs, results * 2, scores * 4]);
     assert_eq!(spy.grows.lock().unwrap().len(), runs);
     assert_eq!(spy.batches.lock().unwrap().len(), runs * 4);
@@ -678,7 +743,14 @@ fn resume_stage_b() {
     import(&mut m, &mut b, 7);
     let spy = Spy::default();
     spy.fail_child_b.store(true, Ordering::SeqCst);
-    let result = drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0);
+    let result = drive_plan(
+        &mut m,
+        &mut b,
+        &mut Queue::default(),
+        &spy,
+        &sized_plan(1, 3, 7),
+        0,
+    );
     assert!(matches!(result,Err(Error::Infra(s)) if s.contains(&format!("{:064x}",6))));
     let stopped = Snapshot::new(&m, &b);
     assert_eq!(stopped.progress[0].1, Stage::Grown);
@@ -691,7 +763,15 @@ fn resume_stage_b() {
         1
     );
     assert!(!stopped.rows.iter().any(|r| r.kind == Kind::Elite));
-    drive(&mut m, &mut b, &mut Queue::default(), &spy, 1, 0).unwrap();
+    drive_plan(
+        &mut m,
+        &mut b,
+        &mut Queue::default(),
+        &spy,
+        &sized_plan(1, 3, 7),
+        0,
+    )
+    .unwrap();
     let mut recovered = Snapshot::new(&m, &b);
     let results = recovered
         .rows
@@ -718,7 +798,15 @@ fn resume_stage_b() {
     }
     let (mut m, mut b) = (Sqlite::memory().unwrap(), Memory::default());
     import(&mut m, &mut b, 7);
-    drive(&mut m, &mut b, &mut Queue::default(), &Spy::default(), 1, 0).unwrap();
+    drive_plan(
+        &mut m,
+        &mut b,
+        &mut Queue::default(),
+        &Spy::default(),
+        &sized_plan(1, 3, 7),
+        0,
+    )
+    .unwrap();
     Snapshot::new(&m, &b).compare(&recovered);
 }
 
@@ -1482,6 +1570,30 @@ fn large_baseline() {
     }
 }
 
+/// R-LANG-04, D-98. The stated count is compared before anything is saved. An empty train set has its own reason.
+#[test]
+fn stated_case_count() {
+    let (mut m, mut b) = (Sqlite::memory().unwrap(), Memory::default());
+    let spy = Spy::default();
+    for (stored, stated) in [(0, 1), (7, 6), (7, 8)] {
+        if stored > 0 {
+            import(&mut m, &mut b, stored);
+        }
+        let before = m.keys().unwrap();
+        let p = sized_plan(1, 3, stated);
+        let result = drive_plan(&mut m, &mut b, &mut Queue::default(), &spy, &p, 0);
+        let expected = if stored == 0 {
+            Error::Invalid("no train inputs".into())
+        } else {
+            let stated = stated as i64;
+            Error::Cases { stated, stored }
+        };
+        assert_eq!(result, Err(expected));
+        assert_eq!(m.keys().unwrap(), before);
+    }
+    assert!(spy.grows.lock().unwrap().is_empty());
+}
+
 /// AC-M1-17. An interrupted queue write must not strand a claimed job.
 #[test]
 fn retry_claim() {
@@ -1669,7 +1781,16 @@ fn checked(
     pool: &impl for<'a> Pool<(&'a Spy, &'a Spy)>,
     stop: usize,
 ) -> Result<Sha256> {
-    let p = plan(1);
+    checked_plan(m, b, spy, &plan(1), pool, stop)
+}
+fn checked_plan(
+    m: &mut dyn Store,
+    b: &mut dyn BlobStore,
+    spy: &Spy,
+    p: &Plan,
+    pool: &impl for<'a> Pool<(&'a Spy, &'a Spy)>,
+    stop: usize,
+) -> Result<Sha256> {
     let mut id = None;
     for i in 0..=stop {
         let mut q = Queue::default();
@@ -1681,7 +1802,7 @@ fn checked(
             simulator: spy,
             now: 0,
         };
-        let r = engine.prepare(&p, b"6", "1")?;
+        let r = engine.prepare(p, b"6", "1")?;
         id = Some(r.id());
         if i == stop {
             break;
@@ -1717,7 +1838,7 @@ fn pooled_restarts() {
 /// AC-M1-16, AC-M1-17, D-90. One and four workers agree on a search with its own step, and replay follows it.
 #[test]
 fn step_percent_with_workers() {
-    let mut data = sporo_core::wire::decode(sized_plan(1, 8).bytes()).unwrap();
+    let mut data = sporo_core::wire::decode(sized_plan(1, 8, 1).bytes()).unwrap();
     data["breed"]["mutate_step_pct"] = json!(100);
     let p = Plan::read(&canonical(&data).unwrap()).unwrap();
     let run = |n| {
@@ -1781,12 +1902,12 @@ fn diverges_in_second_season() {
         import(&mut m, &mut b, 7);
         let spy = Spy::default();
         let pool = workers(width);
-        let id = checked(&mut m, &mut b, &spy, &pool, 11).unwrap();
+        let id = checked_plan(&mut m, &mut b, &spy, &sized_plan(1, 3, 7), &pool, 11).unwrap();
         let season = season_id(id, 1);
         spy.diverge.store(true, Ordering::SeqCst);
-        let err = checked(&mut m, &mut b, &spy, &pool, 0).unwrap();
+        let err = checked_plan(&mut m, &mut b, &spy, &sized_plan(1, 3, 7), &pool, 0).unwrap();
         assert_eq!(err, id);
-        let p = plan(1);
+        let p = sized_plan(1, 3, 7);
         let failure = {
             let mut engine = Engine {
                 meta: &mut m,
@@ -1854,7 +1975,10 @@ fn diverges_in_second_season() {
         assert_ne!(record["stored"], record["fresh"]);
         spy.diverge.store(false, Ordering::SeqCst);
         let before = spy.batches.lock().unwrap().len();
-        assert_eq!(checked(&mut m, &mut b, &spy, &pool, 0), Err(failure));
+        assert_eq!(
+            checked_plan(&mut m, &mut b, &spy, &sized_plan(1, 3, 7), &pool, 0),
+            Err(failure)
+        );
         assert_eq!(spy.batches.lock().unwrap().len(), before);
         outcomes.push(decisions);
     }
@@ -2144,7 +2268,7 @@ fn two_failures_in_one_wave() {
             simulator: &spy,
             now: 0,
         };
-        let p = sized_plan(1, 5);
+        let p = sized_plan(1, 5, 1);
         let r = engine.prepare(&p, b"6", "1").unwrap();
         for _ in 0..3 {
             engine.step_with(&r, 0, pool).unwrap();
@@ -2339,6 +2463,7 @@ enum BatchCut {
 /// AC-M1-17. Reopen both stores on either side of the first result transaction.
 #[test]
 fn restart_at_batch_commit() {
+    let p = sized_plan(1, 3, 7);
     let run = |cut| {
         let path = std::env::temp_dir().join(format!("batch-cut-{}", std::process::id()));
         std::fs::create_dir(&path).unwrap();
@@ -2349,10 +2474,11 @@ fn restart_at_batch_commit() {
             kill_batch: cut,
             ..Hooks::default()
         };
-        let result = checked(
+        let result = checked_plan(
             &mut Watch(m, &hooks),
             &mut Watch(b, &hooks),
             &Spy::default(),
+            &p,
             &workers(2),
             1,
         );
@@ -2372,7 +2498,7 @@ fn restart_at_batch_commit() {
                 BatchCut::Blobs => assert_eq!(saved, 0),
                 BatchCut::Rows => assert!(saved > 0),
             }
-            checked(&mut m, &mut b, &Spy::default(), &workers(2), 1).unwrap();
+            checked_plan(&mut m, &mut b, &Spy::default(), &p, &workers(2), 1).unwrap();
         } else {
             result.unwrap();
         }
@@ -2392,11 +2518,11 @@ fn recheck_across_batches() {
         let spy = Spy::default();
         if split {
             import(&mut m, &mut b, 6);
-            checked(&mut m, &mut b, &spy, &Serial, 4).unwrap();
+            checked_plan(&mut m, &mut b, &spy, &sized_plan(1, 3, 6), &Serial, 4).unwrap();
             spy.batches.lock().unwrap().clear();
         }
         import(&mut m, &mut b, 7);
-        checked(&mut m, &mut b, &spy, &Serial, 4).unwrap();
+        checked_plan(&mut m, &mut b, &spy, &sized_plan(1, 3, 7), &Serial, 4).unwrap();
         let played = std::mem::take(&mut *spy.batches.lock().unwrap());
         let expected = if split { vec![7] } else { vec![6, 7] };
         assert!(played.iter().any(|(_, cases)| *cases == expected));
@@ -2408,7 +2534,7 @@ fn recheck_across_batches() {
             simulator: &spy,
             now: 0,
         };
-        let p = plan(1);
+        let p = sized_plan(1, 3, 7);
         let run = engine.prepare(&p, b"6", "1").unwrap();
         assert_eq!(engine.step_with(&run, 0, &Serial), Ok(Stage::Scored));
         let draw = spy.batches.into_inner().unwrap();

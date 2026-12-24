@@ -44,6 +44,7 @@ impl Project {
         fs::write(
             p.0.join("setup.toml"),
             include_str!("../../../../examples/cardgame.toml")
+                .replace("matches_per_season = 3480", "matches_per_season = 2")
                 .replace("weight = 10", r#"weight = 10, scope = "all""#),
         )
         .unwrap();
@@ -63,7 +64,10 @@ impl Project {
         fs::write(root.join("sporo-project.toml"), "format=1").unwrap();
         fs::write(
             root.join("setup.toml"),
-            include_str!("../../../../examples/cardgame.toml"),
+            include_str!("../../../../examples/cardgame.toml").replace(
+                "matches_per_season = 3480",
+                &format!("matches_per_season = {}", styles.len()),
+            ),
         )
         .unwrap();
         fs::write(
@@ -1046,8 +1050,7 @@ impl Project {
             fs::read_to_string(&setup)
                 .unwrap()
                 .replace("seasons = 100", "seasons = 1")
-                .replace("population = 20", "population = 3")
-                .replace("matches_per_season = 3480", "matches_per_season = 3"),
+                .replace("population = 20", "population = 3"),
         )
         .unwrap();
         let manifest = dir.join("bot_matches.sim.toml");

@@ -126,7 +126,7 @@ file is TOML; both forms accept the same keys, and an unknown word or line of th
 refused are a missing key and a value of the wrong type. In MVP 0 the accepted set is exactly the file above, and the
 error names the table and the key: the standard TOML reader gives no line numbers (`docs/code-conventions.md` CC-PY-03).
 From MVP 1 the error names the line. `matches_per_season` is the number of matches in the train set; a file whose number
-differs from the set on disk is refused. `MVP1` The key set adds a measure's `scope`, `at_least`, `at_most` and
+differs from the set on disk is refused (D-98). `MVP1` The key set adds a measure's `scope`, `at_least`, `at_most` and
 `cases_per_season`, and relative paths such as `baseline` resolve against the project root (D-65, D-67). In `[breed]`,
 the optional `mutate_step_pct` (1 to 100) is the largest change as a percent of the gene's range. Without it
 `mutate_pct` sets the chance and the size (D-90).

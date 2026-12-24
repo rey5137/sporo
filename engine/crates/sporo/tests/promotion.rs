@@ -1,7 +1,7 @@
 //! AC-M1-15, AC-M1-19, AC-M1-30. Real searches with the spawned promotion runner on a tiny simulator.
 use serde_json::{Value, json};
 use sporo_core::{
-    hash::Sha256,
+    hash::{Sha256, TestKey},
     promotion::{Action, Refusal, Reply, Tested, Verdict},
     season::{Progress, Stage, season_id},
     store::{BlobStore, DecisionLog, Error, Fact, Key, Kind, MetaStore, Split, reference},
@@ -803,6 +803,71 @@ fn ac_m1_15_refusals_leave_the_set_unclaimed() {
         );
         assert!(out.stderr.is_empty());
     }
+}
+
+/// AC-M1-15, D-99. A set that no request can carry is refused before a season is played and before the claim.
+/// Each case is over the limit in one request only: the summary, the first five cases or the rest.
+#[test]
+fn ac_m1_15_oversized_sets_stay_unclaimed() {
+    let mib = 1 << 20;
+    let refused = |(name, field, size, count): (&str, &str, usize, usize)| {
+        let p = Project::new("climb");
+        let (run, candidate) = ids(&p.search(true));
+        let mut set = rows(1);
+        // Case ids run backwards, so the last rows are played first.
+        for row in set.iter_mut().rev().take(count) {
+            row["input"][field] = json!("z".repeat(size));
+        }
+        p.import("promotion", &set);
+        for action in [Action::Check, Action::Test { candidate }] {
+            let reply = p.ask(run, action);
+            assert_eq!(reply, Reply::Refused(Refusal::Inputs), "{name}");
+        }
+        let setup = p.0.join("setup.toml");
+        let text = fs::read_to_string(&setup).unwrap();
+        fs::write(&setup, text.replace("seasons = 2", "seasons = 1")).unwrap();
+        let text = p.search(false);
+        assert!(
+            text.contains("SP0079") && !text.contains("closed"),
+            "{name}: {text}"
+        );
+        assert_eq!(p.count("promotion_claims"), "0", "{name}");
+    };
+    std::thread::scope(|scope| {
+        for case in [
+            // 60 cases pass the limit and 55 do not.
+            ("summary", "x", mib + mib / 10, 60),
+            ("first five", "note", 14 * mib, 5),
+            ("rest", "note", mib + mib / 4, 60),
+        ] {
+            scope.spawn(move || refused(case));
+        }
+    });
+}
+
+/// AC-M1-15, D-99. A claim that already froze an oversized set is played, never refused for its size.
+#[test]
+fn ac_m1_15_a_claimed_set_skips_the_size_check() {
+    let p = Project::new("climb");
+    let (run, candidate) = ids(&p.search(true));
+    let mut set = rows(1);
+    for row in &mut set {
+        row["input"]["x"] = json!("z".repeat(5 << 18));
+    }
+    p.import("promotion", &set);
+    // Only an older engine could have made this claim.
+    let settings = sporo_judge::settings_hash();
+    let key = TestKey::derive(run, candidate, set_hash(&set), settings);
+    let key = key.0;
+    p.sql(&format!(
+        "INSERT INTO promotion_claims VALUES('{key}','{run}','{candidate}','{}','{}');\
+         INSERT INTO promotion_claimed_inputs SELECT input_hash,'{key}' FROM inputs WHERE split='promotion'",
+        set_hash(&set).0,
+        settings.0
+    ));
+    assert_eq!(p.ask(run, Action::Check), Reply::Ready);
+    let test = Action::Test { candidate };
+    assert_eq!(p.ask(run, test), Reply::Refused(Refusal::Simulator));
 }
 
 /// D-79. A missing runner stops the run before the search. Nothing falls back to a test in this process.
