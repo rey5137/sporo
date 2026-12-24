@@ -1,0 +1,34 @@
+habitat Economy
+  input players
+  simulate economy          # -> habitats/economy.sim.toml
+  cases_per_season 3000
+
+seed Steps                  # 10 is the published number; each step is about 15%
+  gene cost_step of each worker from 0 to 20
+  gene rate_step of each worker from 0 to 20
+  gene price_step of each research from 0 to 20
+  gene reputation_step of each research from 0 to 20
+
+thrive
+  must check in_tier_order
+  must measure lowest_type_share_with_5_unlocks at_least 0.9
+  less longest_wait_share weight 4 scope all
+  less unlocks_missed weight 2 scope all
+  less changes_from_published weight 1 scale 19
+  population 20
+  baseline "examples/baseline_economy.toml"
+
+breed
+  parents_top_pct 20
+  mutate_pct 3              # about one changed gene for each child
+  mutate_step_pct 100       # a change may reach any value of the range (RFC 0006, D-92)
+  mix_from_parents 2
+
+niches by player_type       # clicker, idler, planner
+
+run
+  project_seed 7
+  seasons 100
+  mode fast
+
+fossil every patch

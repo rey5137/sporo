@@ -3,7 +3,8 @@
 **Covers:** game-balance words in Sporo words, setup files for four kinds of game problem, shorter sketches for the
 other audiences, the organs each uses and the baseline it must beat, and delivery routing as the stretch test.
 **Read when:** you need a realistic setup file, or a test habitat beyond card-game balance.
-**Owns:** nothing. These are illustrations in the future language; the rules are in `concept/11` and `concept/12`.
+**Owns:** nothing. These are sketches, not setup files that the reader accepts; RFC 0004
+[§9](../../../rfc/0004-language-level-1.md) says what their lines become. The rules are in `concept/11` and `concept/12`.
 
 ---
 

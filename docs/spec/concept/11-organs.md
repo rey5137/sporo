@@ -27,7 +27,8 @@ Each nature idea is one organ of a Sporo program. A setup file uses only the org
 | Gossip code | `herd` | Living | runtime hook, senses | Later |
 | Immune system | `immune` | Feeling | runtime hook, senses, gate | Later |
 
-The setup lines below are sketches in the future language; MVP 0 writes the same keys as TOML (`concept/12` §3).
+The setup lines below are sketches, not lines that the language of MVP 1 accepts; MVP 0 and MVP 1 also write the same
+keys as TOML (`concept/12` §3).
 Some sketches use the delivery stretch test because it shows the organ best; setup files for games, the first
 audience, are in `concept/13` §2 to §5. Sections 9 and 10 are Later: read them only when one of those organs is
 planned.

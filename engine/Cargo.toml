@@ -32,7 +32,10 @@ all = "deny"
 [workspace.dependencies]
 wasmtime = { version = "=52.0.0", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
 
-# AC-M1-15 runs ten million paired resamples in the ordinary test profile.
+# AC-M1-15 runs ten million paired resamples in the ordinary test profile. AC-M1-26 parses a million lines in it.
+[profile.test.package.sporo-plan]
+opt-level = 3
+
 [profile.test.package.sporo-core]
 opt-level = 3
 

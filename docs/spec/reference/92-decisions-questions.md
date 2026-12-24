@@ -1290,6 +1290,21 @@ Changes D-18 (days, not months), D-68 (the baseline and its hand pass) and RFC 0
 
 → AC-M1-25, D-17, D-18, D-88, D-94, FF-12.
 
+**D-96 — Setup language, Level 1.** Approved 2026-12-24 with RFC 0004.
+
+1. **Grammar.** The language is the second form of the setup file, with the grammar of
+   [RFC 0004](../../../rfc/0004-language-level-1.md). Both forms give the same value tree to one checker and one
+   compiler, so the same meaning gives the same plan hash. TOML stays supported.
+2. **Extension.** A file whose resolved name ends in `.sporo` is in the language; every other file is TOML.
+3. **New error codes.** SP0102 bad text, SP0103 bad line, SP0104 repeated, SP0105 wrong form. No code changed.
+4. **Sample message.** The RFC's second sample names a shipped check. FF-12 forbids that in engine source, so the
+   message is `keep is not a must form. Example: must check my_check.`
+5. **Line numbers.** `Line N:` is not part of a message. The CLI prints `<file>:<line>: <code> <message>`, and learner
+   mode will say the line from the same number.
+6. **No genes.** A `seed` part without a `gene` line gives SP0034, as an empty `genes` list does.
+
+→ R-LANG-04, R-LANG-06, R-LANG-07, R-LANG-08, AC-M1-26, D-14, D-38.
+
 ## 2. Questions and how they were settled
 
 Q-21 is open. A new question gets the next free number.

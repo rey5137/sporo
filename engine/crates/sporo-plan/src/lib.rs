@@ -5,9 +5,15 @@ use sporo_core::{hash::Sha256, plan::Plan};
 use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
+mod language;
+pub use language::shown;
+
 /// Stable public codes, in numeric order. Never renumber existing entries.
-pub const HELP: [(&str, &str); 101] = [
-    ("SP0001", "Use valid TOML syntax."),
+pub const HELP: [(&str, &str); 105] = [
+    (
+        "SP0001",
+        "Use valid TOML syntax. A file in the setup language needs a name that ends in .sporo.",
+    ),
     ("SP0002", "Remove the unknown key or correct its spelling."),
     ("SP0003", "Use format = 1 in sporo-project.toml."),
     (
@@ -31,7 +37,7 @@ pub const HELP: [(&str, &str); 101] = [
     ("SP0009", "Set simulator protocol to 1."),
     ("SP0010", "Use simulator manifest format 1."),
     ("SP0011", "Use the declared value type for this field."),
-    ("SP0012", "Supply the required field in its parent table."),
+    ("SP0012", "Supply the required field in its table or part."),
     (
         "SP0013",
         "Match the manifest name to its lowercase file stem.",
@@ -301,6 +307,22 @@ pub const HELP: [(&str, &str); 101] = [
         "SP0101",
         "The body or the simulator no longer gives what the store holds. Restore the engine, template and simulator of the run.",
     ),
+    (
+        "SP0102",
+        "Write bare words, plain numbers and quoted strings. Write a hidden character as a \\u escape.",
+    ),
+    (
+        "SP0103",
+        "A word is missing, wrong, extra or wrongly quoted. Write the line in the setup language's form.",
+    ),
+    (
+        "SP0104",
+        "Write each part, one-value line, option and parameter only once.",
+    ),
+    (
+        "SP0105",
+        "The file is TOML. Give it a name that ends in .toml.",
+    ),
 ];
 #[derive(Debug)]
 pub struct Error {
@@ -393,6 +415,8 @@ impl<'de> Visitor<'de> for Reader {
 struct Doc {
     data: Value,
     lines: BTreeMap<Location, usize>,
+    /// Read from the setup language, so messages use its words.
+    language: bool,
 }
 fn line(bytes: &[u8], pos: usize) -> usize {
     1 + bytes.iter().take(pos).filter(|&&b| b == b'\n').count()
@@ -414,6 +438,7 @@ impl Doc {
             message: e.message().into(),
         })?;
         Ok(Self {
+            language: false,
             data: node.value,
             lines: node
                 .offsets
@@ -450,21 +475,26 @@ impl Doc {
         self.at(loc, code, msg)
     }
     fn at(&self, mut loc: Location, code: &'static str, msg: &str) -> Error {
-        let path = loc
-            .iter()
-            .map(|p| match p {
-                Part::Key(k) => k.clone(),
-                Part::Index(i) => i.to_string(),
-            })
-            .collect::<Vec<_>>()
-            .join(".");
+        let message = if self.language {
+            language::words(&self.data, &loc, code, msg)
+        } else {
+            let path = loc
+                .iter()
+                .map(|p| match p {
+                    Part::Key(k) => k.clone(),
+                    Part::Index(i) => i.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(".");
+            format!("{path} {msg}")
+        };
         while !loc.is_empty() && !self.lines.contains_key(&loc) {
             loc.pop();
         }
         Error {
             line: self.lines.get(&loc).copied().unwrap_or(1),
             code,
-            message: format!("{path} {msg}"),
+            message,
         }
     }
     fn version(&self, key: &str, name: &str) -> Result<()> {
@@ -742,8 +772,15 @@ fn seed(v: &Value) -> Option<u64> {
             .flatten()
     })
 }
+/// Reads a setup file written in TOML.
 pub fn setup(bytes: &[u8]) -> Result<Setup> {
-    let d = Doc::parse(bytes)?;
+    check(Doc::parse(bytes)?)
+}
+/// Reads a setup file written in the setup language (RFC 0004). The same meaning compiles to the same plan.
+pub fn language_setup(bytes: &[u8]) -> Result<Setup> {
+    check(language::parse(bytes)?)
+}
+fn check(d: Doc) -> Result<Setup> {
     let s = &d.data;
     d.schema(
         "",
@@ -859,6 +896,10 @@ pub fn setup(bytes: &[u8]) -> Result<Setup> {
     Ok(Setup(d, n))
 }
 impl Setup {
+    /// True for a file in the setup language, whose text a message must show through [`shown`].
+    pub fn is_language(&self) -> bool {
+        self.0.language
+    }
     pub fn simulator(&self) -> &str {
         self.0.data["habitat"]["simulate"].as_str().unwrap()
     }

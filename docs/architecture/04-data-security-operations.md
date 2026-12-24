@@ -51,7 +51,7 @@ the runtime.
 
 | Format | Public? | Version lives in | Who may change it | Migration | Old data |
 |---|---|---|---|---|---|
-| Setup file (TOML keys, then the language) | yes | the engine version that reads it; a `sporo` line when the language exists | RFC (R-REL-09) | `sporo plan migrate` rewrites the file; new keys are additive within a major | MVP 0's file keeps working (`delivery/62`) |
+| Setup file (TOML keys, or the language) | yes | the engine version that reads it | RFC (R-REL-09) | `sporo plan migrate` rewrites the file; new keys are additive within a major | MVP 0's file keeps working (`delivery/62`) |
 | Plan IR | no, but hashed | `ir_version` inside the canonical bytes | a spec change | plans are never migrated in place: an old plan row stays; the same source compiles to a new plan with a new hash | old seasons keep their old plan |
 | Body world (WIT) | yes | the package version in the WIT file (R-IFC-01) | RFC | a template declares the world version it was built for; the runner keeps adapters for released versions | old bodies keep running |
 | Template manifest | yes (template authors) | `manifest_version` | RFC | read-old, write-new | old templates load |

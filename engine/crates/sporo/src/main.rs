@@ -6,7 +6,7 @@ mod judge;
 mod promotion;
 mod search;
 mod workers;
-use sporo_plan::{Error, HELP, manifest, project, setup};
+use sporo_plan::{Error, HELP, language_setup, manifest, project, setup, shown};
 use std::{env, fs, path::Path, process::ExitCode};
 fn store_message(e: sporo_core::store::Error) -> String {
     match e {
@@ -163,22 +163,41 @@ fn with_setup(file: &std::ffi::OsStr, command: Command) -> Result<(), String> {
     let path = resolved.as_path();
     let dir = path.parent().unwrap_or(path);
     let root = project_root(dir, file)?;
-    let input = setup(&read(path)?).map_err(|e| diagnostic(path, e))?;
+    // RFC 0004 §7. The resolved file's name alone picks the form.
+    let parse = if path.extension().is_some_and(|e| e == "sporo") {
+        language_setup
+    } else {
+        setup
+    };
+    let input = parse(&read(path)?).map_err(|e| diagnostic(path, e))?;
+    // A message shows a language file's text shortened and escaped.
+    let quoted = |text: &str| {
+        if input.is_language() {
+            shown(text)
+        } else {
+            text.into()
+        }
+    };
     let sim = root
         .join("habitats")
         .join(format!("{}.sim.toml", input.simulator()));
-    let m = manifest(&read(&sim)?, input.simulator()).map_err(|e| diagnostic(&sim, e))?;
+    // The manifest's path as a message shows it.
+    let named = sim.with_file_name(format!("{}.sim.toml", quoted(input.simulator())));
+    let sim_bytes = fs::read(&sim).map_err(|e| format!("{}:1: SP0004 {e}", named.display()))?;
+    let m = manifest(&sim_bytes, input.simulator()).map_err(|e| diagnostic(&named, e))?;
     let baseline_path = root.join(input.baseline());
     if let Some(source) =
         sporo_habitat::protected_path(root, &baseline_path).map_err(|e| format!("SP0004 {e}"))?
     {
         return Err(format!("SP0050 {source} baseline refused"));
     }
-    let baseline = read(&baseline_path)?;
+    let shown_path = root.join(quoted(input.baseline()));
+    let baseline =
+        fs::read(&baseline_path).map_err(|e| format!("{}:1: SP0004 {e}", shown_path.display()))?;
     let plan = input.compile(NUMBER_TUNING, &m, &baseline).map_err(|e| {
         diagnostic(
             if matches!(e.code, "SP0060" | "SP0061" | "SP0062" | "SP0063") {
-                &baseline_path
+                &shown_path
             } else {
                 path
             },

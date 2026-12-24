@@ -121,7 +121,7 @@ host-recorded trace (R-ARC-04). In MVP 1 these are the rules and the ancestors e
 | Hash | SHA-256 | standard everywhere | BLAKE3 |
 | Signatures | minisign (Ed25519) | small and simple | Sigstore |
 | Random | ChaCha20 streams | same numbers on every machine | — |
-| Setup file | TOML in MVP 0 and 1, own language later | ship the engine before the language | keep TOML longer |
+| Setup file | TOML, and from MVP 1 also our own language | ship the engine before the language | keep TOML longer |
 | Pain check rules | a tiny expression language | no code runs inside a check | CEL |
 | AI code search | ideas from OpenEvolve | staged testing, islands, MAP-Elites | wrap OpenEvolve for the first code-road test |
 | Routing baseline | OR-Tools, single thread, solution limit | same result on every run | a time limit (machine-dependent) |

@@ -1,5 +1,5 @@
 use sporo_core::plan::{Plan, PlanError};
-use sporo_plan::{HELP, manifest, project, setup};
+use sporo_plan::{HELP, language_setup, manifest, project, setup};
 use std::{path::Path, process::Command};
 const SETUP: &str = include_str!("../../../../examples/cardgame.toml");
 const SIM: &str = include_str!("../../../../habitats/bot_matches.sim.toml");
@@ -258,6 +258,15 @@ fn cli_and_explain() {
     record(2, 3, bad);
     record(3, 1, project(b"format=9").unwrap_err());
     record(8, 2, project(b"#\n\xff").unwrap_err());
+    // AC-M1-26. The setup language's own codes; tests/language.rs covers its other refusals.
+    for (n, line, text) in [
+        (102, 1, "habitat 007"),
+        (103, 1, "habitat"),
+        (104, 2, "run\nrun"),
+        (105, 1, "[habitat]"),
+    ] {
+        record(n, line, language_setup(text.as_bytes()).err().unwrap());
+    }
     let long = "a".repeat(256);
     for (n, line, old, new) in [
         (75, 15, r#"["ids", "numbers"]"#, r#"["ids", "ids"]"#),

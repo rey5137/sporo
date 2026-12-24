@@ -129,7 +129,7 @@ These hold in every MVP. A change that breaks one is a design decision with an R
 | **P-2** | **Small core, one organ at a time.** No organ, language feature or engine part before its MVP (`delivery/62`). |
 | **P-3** | **Always beat a named baseline.** Every habitat names the ordinary way it must beat; scores are divided by the baseline's value, and a fossil is proposed only if a paired test shows it wins. |
 | **P-4** | **Small promises, kept.** Sporo promises only what it can check: replay on stored files, same output on the same CPU type and sandbox settings. Anything else is checked by replay, not promised (`engine/24`). |
-| **P-5** | **Engine first, language later.** MVP 0 and MVP 1 read a TOML setup file; the language grows only where people need it. |
+| **P-5** | **Engine first, language later.** MVP 0 reads a TOML setup file and MVP 1 also reads the language; it grows only where people need it. |
 | **P-6** | **Explainable winners.** Every fossil records its genes, seed and parents, so `why` and `diff` can say where it came from and what it changes. |
 | **P-7** | **Honest about fit.** Sporo is for problems with no strong ordinary solver. A demo that an ordinary solver wins is a stretch test, never the first test. |
 | **P-8** | **The first user is a game designer who codes.** Where two designs are otherwise equal, the one that makes a game designer's first fossil cheaper wins. Examples, defaults, error messages and test habitats serve the audiences in the order of §0. What only a lower row needs is built after what the first row needs (D-16). |

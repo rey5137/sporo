@@ -1,8 +1,8 @@
 # 12 — Setup Language
 
-**Covers:** the setup file's five parts, how to pick organs, the TOML form used in MVP 0 and MVP 1, how setup files are
-checked, and what is still open about the grammar.
-**Read when:** reading or changing the setup file's shape, or a key the TOML reader accepts.
+**Covers:** the setup file's five parts, how to pick organs, its TOML form, how setup files are checked, and where the
+grammar of the language is.
+**Read when:** reading or changing the setup file's shape, or a key that either form accepts.
 **Owns:** `R-LANG-*`.
 
 ---
@@ -13,6 +13,9 @@ of problem, which the genes steer. The two are easy to mix up.
 ## 1. The five parts
 
 Every setup file has the same five parts, whatever the problem. The organs in the middle are optional.
+
+The text below is a sketch, not the grammar: many of its lines have no key. RFC 0004
+[§9](../../../rfc/0004-language-level-1.md) says what each one becomes.
 
 ```
 habitat <Name>                      # 1. the world
@@ -69,7 +72,7 @@ One question per organ:
 
 ## 3. The TOML form (MVP 0 and MVP 1)
 
-Until the language exists, the setup file is TOML with the same keys, so the later move is simple (P-5, D-14). The
+TOML is one of the two forms of the setup file; the language (§5) is the other, with the same keys (P-5, D-14). The
 MVP 0 file:
 
 ```toml
@@ -118,13 +121,15 @@ every = "patch"
 table per optional organ, `[fossil]`, plus `[run]` for the project seed, the season count and the mode.
 
 **R-LANG-04** `MVP0` The reader accepts only the tables and keys the current MVP uses. An unknown table or key is an
-error, never ignored (P-2); so is a missing key or a value of the wrong type. In MVP 0 the accepted set is exactly the
-file above, and the error names the table and the key: the standard TOML reader gives no line numbers
-(`docs/code-conventions.md` CC-PY-03). From MVP 1 the error names the line. `matches_per_season` is the number of
-matches in the train set; a file whose number differs from the set on disk is refused. `MVP1` The key set adds a
-measure's `scope`, `at_least`, `at_most` and `cases_per_season`, and relative paths such as `baseline` resolve against
-the project root (D-65, D-67). In `[breed]`, the optional `mutate_step_pct` (1 to 100) is the largest change as a
-percent of the gene's range. Without it `mutate_pct` sets the chance and the size (D-90).
+error, never ignored (P-2). From MVP 1 a file whose name ends in `.sporo` is in the setup language (§5) and every other
+file is TOML; both forms accept the same keys, and an unknown word or line of the language is refused the same way. Also
+refused are a missing key and a value of the wrong type. In MVP 0 the accepted set is exactly the file above, and the
+error names the table and the key: the standard TOML reader gives no line numbers (`docs/code-conventions.md` CC-PY-03).
+From MVP 1 the error names the line. `matches_per_season` is the number of matches in the train set; a file whose number
+differs from the set on disk is refused. `MVP1` The key set adds a measure's `scope`, `at_least`, `at_most` and
+`cases_per_season`, and relative paths such as `baseline` resolve against the project root (D-65, D-67). In `[breed]`,
+the optional `mutate_step_pct` (1 to 100) is the largest change as a percent of the gene's range. Without it
+`mutate_pct` sets the chance and the size (D-90).
 
 **R-LANG-05** `MVP0` A gene is `{ name, each, min, max }`: an integer per `each` item, bounds inclusive. In MVP 0 the
 only item kind is `creature`, and the gene names are `cost`, `attack` and `defense` (D-30). A baseline value outside
@@ -133,9 +138,10 @@ in MVP 1. The template manifest maps each `each` kind to its table explicitly (`
 D-71 paths match `name "." (name|index) "." name` and fit in 255 bytes. Names, including `each`, match
 `[a-z][a-z0-9_]{0,63}` and indices match `0|[1-9][0-9]{0,14}`. Check the original spelling.
 
-**R-LANG-08** `MVP0` A `must` line is a named check with its parameters, `{ check = "<name>", ... }`, registered like a
-measure. A sentence is refused: nothing in a setup file is guessed at (D-32). MVP 0 knows one check,
-`cards_changed_at_most` with `value`. `MVP1` A `must` line may instead be `{ measure, at_least | at_most }` (D-67).
+**R-LANG-08** `MVP0` A `must` line is a named check with its parameters, `{ check = "<name>", ... }` in TOML or `must
+check <name> <param> <value>` in the language, registered like a measure. A sentence is refused: nothing in a setup file
+is guessed at (D-32). MVP 0 knows one check, `cards_changed_at_most` with `value`. `MVP1` A `must` line may instead be
+`{ measure, at_least | at_most }`, in the language `must measure <name> at_least <x>` or `at_most <x>` (D-67).
 
 **R-LANG-09** `MVP0` A `less` or `more` line is `{ measure, weight }`, with an optional `scale`. `scale` is the size of
 one unit of a measure whose baseline value is zero. It is required when the baseline's value is zero and refused with
@@ -152,7 +158,7 @@ plan, written as canonical bytes and named by its hash (`engine/21` plans). The 
 setup text. The same meaning gives the same plan hash whichever form it was written in, so moving a file from TOML to
 the language changes no stored result (P-5).
 
-## 5. Open
+## 5. The language
 
-The full grammar of the language is not written yet. It is designed after the engine works, from the TOML keys
-people actually use. The forms in language Level 1 map one-to-one to those keys (D-38).
+The grammar of language Level 1 is RFC 0004 [§2](../../../rfc/0004-language-level-1.md), and its §3 gives the one form
+of each TOML key (D-38, D-96). No form exists without a key. A later key brings its own form, by RFC.

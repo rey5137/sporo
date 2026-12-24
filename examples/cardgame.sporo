@@ -1,0 +1,31 @@
+habitat CardGame
+  input decks
+  simulate bot_matches
+  matches_per_season 3480   # the size of the train set; every candidate plays all of it
+
+seed Cards
+  gene cost of each creature from 0 to 12
+  gene attack of each creature from 0 to 12
+  gene defense of each creature from 1 to 12
+
+thrive
+  must check cards_changed_at_most value 40
+  less distance_from_50pct_win_rate weight 10
+  less changes_from_current_cards weight 1 scale 40
+  more decks_played weight 2
+  population 20             # children for each niche in each season
+  baseline "examples/baseline_cards.toml"
+
+breed
+  parents_top_pct 20
+  mutate_pct 1              # a chance for each gene
+  mix_from_parents 2
+
+niches by play_style        # fast, slow, combo
+
+run
+  project_seed 42
+  seasons 100
+  mode fast                 # fast = seasons back-to-back on saved data
+
+fossil every patch
