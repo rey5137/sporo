@@ -491,18 +491,9 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         let row = match self.cached(Key(Kind::Run, r.run_key(g.hash()).0))? {
             Some(row) => row,
             None if baseline => {
-                let mut result = Err(Error::Worker);
-                pool.run(
-                    (self.grower, self.simulator),
-                    vec![g],
-                    |(grower, _), g, _: &mut dyn FnMut(())| grow(grower, r, g),
-                    |_, event| {
-                        if let Event::Finished(Some(value)) = event {
-                            result = value;
-                        }
-                    },
-                );
-                self.save_growth(r, g, result?)?
+                let context = (self.grower, self.simulator);
+                let growth = checks::alone(pool, context, |(grower, _)| grow(grower, r, g))?;
+                self.save_growth(r, g, growth)?
             }
             None if matches!(job, Work::Grow(_)) => return Ok((Task::Grow, None)),
             None => return Err(store::Error::Missing.into()),

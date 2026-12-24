@@ -19,6 +19,26 @@ fn fresh(sim: &impl Simulator, r: &Run, tuned: &Value, cases: &[Case]) -> Result
     Ok(values)
 }
 
+/// Run one task on the pool.
+pub(super) fn alone<C: Copy, R: Send>(
+    pool: &impl Pool<C>,
+    context: C,
+    work: impl Fn(C) -> Result<R> + Sync,
+) -> Result<R> {
+    let mut result = Err(Error::Worker);
+    pool.run(
+        context,
+        vec![()],
+        |context, (), _: &mut dyn FnMut(())| work(context),
+        |_, event| {
+            if let Event::Finished(Some(value)) = event {
+                result = value;
+            }
+        },
+    );
+    result
+}
+
 struct Sample {
     output: Sha256,
     index: usize,
@@ -56,27 +76,16 @@ impl<'p, G: Grower, S: Simulator> Engine<'p, G, S> {
         Stream::new(precheck_key(r.plan.project_seed())).shuffle(&mut cases);
         cases.truncate(20);
         let tuned = decode(&self.blobs.get(output)?)?;
-        let mut result = Err(Error::Worker);
-        pool.run(
-            (self.grower, self.simulator),
-            vec![()],
-            |(_, sim), (), _: &mut dyn FnMut(())| {
-                let a = fresh(sim, r, &tuned, &cases)?;
-                let b = fresh(sim, r, &tuned, &cases)?;
-                for ((left, right), case) in a.iter().zip(&b).zip(&cases) {
-                    if canonical(left)? != canonical(right)? {
-                        return Err(Error::Precheck(case.case.clone()));
-                    }
+        alone(pool, (self.grower, self.simulator), |(_, sim)| {
+            let a = fresh(sim, r, &tuned, &cases)?;
+            let b = fresh(sim, r, &tuned, &cases)?;
+            for ((left, right), case) in a.iter().zip(&b).zip(&cases) {
+                if canonical(left)? != canonical(right)? {
+                    return Err(Error::Precheck(case.case.clone()));
                 }
-                Ok(())
-            },
-            |_, event| {
-                if let Event::Finished(Some(value)) = event {
-                    result = value;
-                }
-            },
-        );
-        result
+            }
+            Ok(())
+        })
     }
 
     pub(super) fn refuse_divergence(&self, run: Sha256, season: Sha256, n: u32) -> Result<()> {

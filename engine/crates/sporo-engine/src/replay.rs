@@ -250,14 +250,7 @@ fn judged(
     base: &sporo_judge::Baseline,
     genome: &Genome,
 ) -> Result<Option<Survivor>> {
-    let run = view.grown(basis, genome.hash())?;
-    view.whole(&run)?;
-    let damaged = |e| view.within(run.fact.key(), e);
-    match &run.fact {
-        Fact::Run { result_kind, .. } if result_kind == "ok" || result_kind == "gate" => (),
-        _ => return Err(damaged(store::Error::Corrupt.into())),
-    }
-    view.growth_result(&run).map_err(damaged)?;
+    inspect::grown(view, basis, genome)?;
     let Some(Judged {
         evaluation,
         row,

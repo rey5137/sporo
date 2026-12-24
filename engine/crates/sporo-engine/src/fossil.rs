@@ -49,6 +49,16 @@ fn same<T: PartialEq + fmt::Display>(name: &str, written: T, derived: T) -> Chec
     }
 }
 
+/// The kind of a birth as a fossil records it.
+pub(super) fn kind(kind: population::Kind) -> sporo_core::fossil::Kind {
+    use sporo_core::fossil::Kind;
+    match kind {
+        population::Kind::Baseline => Kind::Baseline,
+        population::Kind::Fresh => Kind::Fresh,
+        population::Kind::Bred => Kind::Bred,
+    }
+}
+
 /// The parts in role order.
 pub type Blobs = [Vec<u8>; Role::ALL.len()];
 
@@ -524,11 +534,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         for bytes in [manifest, component] {
             self.blobs.put(bytes)?;
         }
-        let last = season_id(r.id, (r.plan.seasons() - 1) as u32);
-        let Fact::After { state, .. } = self.read(Key(Kind::After, last))?.fact else {
-            return Err(store::Error::Corrupt.into());
-        };
-        let archives = self.view().archives(r, state)?;
+        let archives = self.final_archives(r)?;
         let elite = archives
             .proposal()
             .ok_or_else(|| Error::Invalid("no surviving elite".into()))?;
@@ -599,11 +605,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
                 season_seed: birth.seed.0,
                 niche: birth.niche.clone(),
                 child: birth.child,
-                kind: match birth.kind {
-                    population::Kind::Baseline => sporo_core::fossil::Kind::Baseline,
-                    population::Kind::Fresh => sporo_core::fossil::Kind::Fresh,
-                    population::Kind::Bred => sporo_core::fossil::Kind::Bred,
-                },
+                kind: kind(birth.kind),
                 parents: parent_ids.clone(),
             },
             simulator: Owner {

@@ -1,5 +1,5 @@
 //! Seeded input cases and their fixed units (D-56, D-70, RFC 0002).
-use crate::decimal::Seed;
+use crate::{decimal::Seed, store::reference};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,13 +39,7 @@ impl Case {
 
     /// Manifest-independent checks shared by import and simulation (D-70).
     pub fn validate_structure(&self) -> Result<(), String> {
-        if self.case.len() != 64
-            || !self
-                .case
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9'|b'a'..=b'f'))
-            || self.units.is_empty()
-        {
+        if reference(&self.case).is_err() || self.units.is_empty() {
             return Err(format!("{} invalid case hash or missing units", self.case));
         }
         let mut ids = BTreeSet::new();

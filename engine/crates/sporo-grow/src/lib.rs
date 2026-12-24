@@ -5,10 +5,8 @@ use sporo_core::{
     genome::{GeneValue, Genome},
     hash::{BodyHash, Sha256, TemplateHash},
     json::{canonical_json, parse},
-    plan::{Plan, valid_name},
-};
-use sporo_core::{
-    plan::gene_path,
+    plan::{Plan, gene_path, valid_name},
+    store::reference,
     wire::{canonical, decode, decode_large_integer, encode_large_integers},
 };
 use sporo_sandbox::{Field, Gene, Item, Outcome, Sandbox, SandboxSettings, Template, Value};
@@ -148,11 +146,7 @@ impl Manifest {
             || m.world != "sporo:body/number-tuning@0.1.0"
             || m.toolchain != "1.100.1"
             || m.wasmtime != format!("={wasmtime}")
-            || m.sha256.len() != 64
-            || !m
-                .sha256
-                .bytes()
-                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            || reference(&m.sha256).is_err()
             || m.tables.is_empty()
             || m.tables
                 .iter()

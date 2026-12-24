@@ -1,5 +1,5 @@
 //! Import historical tests independently of the input splits (D-60).
-use sporo_core::hash::Sha256;
+use sporo_core::{hash::Sha256, store::reference};
 use sporo_store_sqlite::{Sqlite, promotion::Attempt};
 use std::{fs, path::Path};
 
@@ -87,13 +87,7 @@ fn parse(raw: &str) -> Option<Vec<Attempt>> {
             &row.run_id,
             &row.genome_hash,
         ] {
-            if hash.len() != 64
-                || !hash
-                    .bytes()
-                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-            {
-                return None;
-            }
+            reference(hash).ok()?;
         }
         if !seen.insert(row.promotion_hash.clone())
             || !(1..=1 << 32).contains(&row.seasons)

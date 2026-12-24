@@ -2,6 +2,7 @@
 use crate::{
     hash::{Field, PlanHash, Sha256, hash_tuple},
     json::{Json, canonical_json, parse},
+    store::reference,
     wire::decode_large_integer,
 };
 #[derive(Debug, PartialEq, Clone)]
@@ -42,8 +43,7 @@ impl Plan {
             return Err(PlanError::UnknownFormat(format!("plan format {format:?}")));
         }
         for key in ["manifest_hash", "baseline_hash"] {
-            if !matches!(fields.get(key),Some(Json::String(s)) if s.len()==64 && s.bytes().all(|b| b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()))
-            {
+            if !matches!(fields.get(key), Some(Json::String(s)) if reference(s).is_ok()) {
                 return Err(PlanError::Invalid);
             }
         }
@@ -309,11 +309,7 @@ impl Compiled {
             && h.name.len() <= 255
             && h.input.len() <= 255
             && self.seed.name.len() <= 255
-            && h.simulate.len() <= 64
-            && h.simulate.starts_with(|c: char| c.is_ascii_lowercase())
-            && h.simulate
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            && valid_name(&h.simulate)
             && self
                 .run
                 .project_seed

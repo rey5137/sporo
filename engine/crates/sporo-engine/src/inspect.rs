@@ -134,19 +134,17 @@ struct Opened<'v> {
     baseline: Sha256,
 }
 
+impl Opened<'_> {
+    fn basis(&self, view: &View, template: &impl Template) -> Result<(Basis<'_>, Value)> {
+        basis_of(view, template, &self.plan, self.baseline, &self.accepted)
+    }
+}
+
 /// A candidate as its season derives it.
 struct Member {
     genome: Genome,
     birth: Birth,
     parents: Vec<Sha256>,
-}
-
-fn kind_name(kind: population::Kind) -> &'static str {
-    match kind {
-        population::Kind::Baseline => "baseline",
-        population::Kind::Fresh => "fresh",
-        population::Kind::Bred => "bred",
-    }
 }
 
 fn damaged(what: impl std::fmt::Display) -> Error {
@@ -160,7 +158,21 @@ struct Family<'v, 'b> {
     seasons: BTreeMap<u32, Option<(Niches, Vec<Child>)>>,
 }
 
-impl Family<'_, '_> {
+impl<'v, 'b> Family<'v, 'b> {
+    fn new(view: View<'v>, basis: &'b Basis<'b>) -> Self {
+        Self {
+            view,
+            basis,
+            seasons: BTreeMap::new(),
+        }
+    }
+
+    /// A candidate that must still be in the store.
+    fn known(&mut self, candidate: Sha256) -> Result<Member> {
+        self.member(candidate)?
+            .ok_or_else(|| damaged(row_name(Key(Kind::Candidate, candidate))))
+    }
+
     /// None if the candidate or its season is no longer in the store.
     fn member(&mut self, candidate: Sha256) -> Result<Option<Member>> {
         let key = Key(Kind::Candidate, candidate);
@@ -236,7 +248,7 @@ impl Family<'_, '_> {
         Ok(Origin {
             candidate: at.0,
             season: at.1,
-            kind: kind_name(at.2),
+            kind: fossil::kind(at.2).name(),
             cut,
         })
     }
@@ -262,7 +274,11 @@ fn born_in(view: &View, basis: &Basis, n: u32) -> Result<Option<(Niches, Vec<Chi
 }
 
 /// A body run's result and fuel.
-fn grown(view: &View, basis: &Basis, genome: &Genome) -> Result<(Row, Option<String>, i64)> {
+pub(super) fn grown(
+    view: &View,
+    basis: &Basis,
+    genome: &Genome,
+) -> Result<(Row, Option<String>, i64)> {
     let run = view.grown(basis, genome.hash())?;
     view.whole(&run)?;
     let fuel = match &run.fact {
@@ -411,20 +427,9 @@ impl<'a> Reader<'a> {
     pub fn why(&self, template: &impl Template, candidate: Sha256) -> Result<Why> {
         let view = self.view();
         let opened = self.open(template, candidate)?;
-        let (basis, _) = basis_of(
-            &view,
-            template,
-            &opened.plan,
-            opened.baseline,
-            &opened.accepted,
-        )?;
-        let mut family = Family {
-            view,
-            basis: &basis,
-            seasons: BTreeMap::new(),
-        };
-        let name = || row_name(Key(Kind::Candidate, candidate));
-        let member = family.member(candidate)?.ok_or_else(|| damaged(name()))?;
+        let (basis, _) = opened.basis(&view, template)?;
+        let mut family = Family::new(view, &basis);
+        let member = family.known(candidate)?;
         let (run, reason, _) = grown(&view, &basis, &member.genome)?;
         let gate = match reason {
             Some(reason) => reason,
@@ -462,7 +467,7 @@ impl<'a> Reader<'a> {
             season: member.birth.season,
             niche: member.birth.niche.clone(),
             child: member.birth.child,
-            kind: kind_name(member.birth.kind),
+            kind: fossil::kind(member.birth.kind).name(),
             parents: member.parents,
             gate,
             rules,
@@ -478,22 +483,9 @@ impl<'a> Reader<'a> {
     ) -> Result<Diff> {
         let view = self.view();
         let opened = self.open(template, right)?;
-        let (basis, _) = basis_of(
-            &view,
-            template,
-            &opened.plan,
-            opened.baseline,
-            &opened.accepted,
-        )?;
+        let (basis, _) = opened.basis(&view, template)?;
         let genome = |basis: &Basis, candidate| -> Result<Genome> {
-            let mut family = Family {
-                view,
-                basis,
-                seasons: BTreeMap::new(),
-            };
-            let member = family.member(candidate)?;
-            let name = || row_name(Key(Kind::Candidate, candidate));
-            Ok(member.ok_or_else(|| damaged(name()))?.genome)
+            Ok(Family::new(view, basis).known(candidate)?.genome)
         };
         let cases = train_cases(&view, basis.search.inputs)?;
         let rows: Vec<_> = cases.iter().map(|(_, row)| *row).collect();
@@ -503,13 +495,7 @@ impl<'a> Reader<'a> {
             None => side(&view, &basis, &base, &basis.seed.genome, &rows)?,
             Some(candidate) => {
                 let other = self.open(template, candidate)?;
-                let (theirs, _) = basis_of(
-                    &view,
-                    template,
-                    &other.plan,
-                    other.baseline,
-                    &other.accepted,
-                )?;
+                let (theirs, _) = other.basis(&view, template)?;
                 if let Some(part) = unlike(&theirs, &basis) {
                     return Err(Error::Invalid(format!("the two sides differ in {part}")));
                 }
@@ -570,21 +556,8 @@ impl<'a> Reader<'a> {
     pub fn body(&self, template: &impl Template, candidate: Sha256) -> Result<Body> {
         let view = self.view();
         let opened = self.open(template, candidate)?;
-        let (basis, raw) = basis_of(
-            &view,
-            template,
-            &opened.plan,
-            opened.baseline,
-            &opened.accepted,
-        )?;
-        let name = || row_name(Key(Kind::Candidate, candidate));
-        let member = Family {
-            view,
-            basis: &basis,
-            seasons: BTreeMap::new(),
-        }
-        .member(candidate)?
-        .ok_or_else(|| damaged(name()))?;
+        let (basis, raw) = opened.basis(&view, template)?;
+        let member = Family::new(view, &basis).known(candidate)?;
         let (run, reason, fuel) = grown(&view, &basis, &member.genome)?;
         let trace = trace(&view, &run)?;
         let output = match reason {

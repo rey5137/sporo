@@ -125,13 +125,7 @@ impl Sandbox {
     }
 
     pub fn check(&mut self, wasm: &[u8]) -> Result<CheckedModule, CheckError> {
-        let body = WasmHash(Sha256::digest(wasm));
-        let key = CacheKey {
-            body,
-            version: SandboxSettings::VERSION,
-            settings: self.settings.hash(),
-            machine: self.machine,
-        };
+        let key = self.cache_key(wasm);
         let module = if let Some(module) = self.modules.get(&key) {
             module.clone()
         } else {
@@ -150,8 +144,17 @@ impl Sandbox {
         Ok(CheckedModule {
             module,
             settings: self.settings,
-            body,
+            body: key.body,
         })
+    }
+
+    fn cache_key(&self, wasm: &[u8]) -> CacheKey {
+        CacheKey {
+            body: WasmHash(Sha256::digest(wasm)),
+            version: SandboxSettings::VERSION,
+            settings: self.settings.hash(),
+            machine: self.machine,
+        }
     }
 
     fn compile_source(&mut self, wasm: &[u8]) -> wasmtime::Result<Module> {

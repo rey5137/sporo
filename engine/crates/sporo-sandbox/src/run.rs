@@ -42,6 +42,15 @@ struct Limits {
 }
 
 impl Limits {
+    fn new(settings: SandboxSettings) -> Self {
+        Self {
+            initial_limit: Some(u64::from(settings.memory_pages) << 16),
+            table_remaining: settings.max_table_elements as usize,
+            #[cfg(test)]
+            fail_allocation: false,
+        }
+    }
+
     fn check_counts(&self, required: &wasmtime::ResourcesRequired) -> wasmtime::Result<()> {
         if self.instances() == 0
             || required.num_tables as usize > self.tables()
@@ -137,15 +146,7 @@ impl CheckedModule {
     ) -> Run<T> {
         let mut retries = 0;
         loop {
-            let mut store = Store::new(
-                self.module.engine(),
-                Limits {
-                    initial_limit: Some(u64::from(self.settings.memory_pages) << 16),
-                    table_remaining: self.settings.max_table_elements as usize,
-                    #[cfg(test)]
-                    fail_allocation: false,
-                },
-            );
+            let mut store = Store::new(self.module.engine(), Limits::new(self.settings));
             store.limiter(|limits| limits);
             store.set_epoch_deadline(1);
             let fuel = self.settings.fuel;
@@ -237,12 +238,7 @@ impl crate::Sandbox {
     }
 
     pub fn template(&mut self, bytes: &[u8]) -> wasmtime::Result<Template> {
-        let key = crate::CacheKey {
-            body: crate::WasmHash(Sha256::digest(bytes)),
-            version: SandboxSettings::VERSION,
-            settings: self.settings.hash(),
-            machine: self.machine,
-        };
+        let key = self.cache_key(bytes);
         if let Some(t) = self.components.get(&key) {
             return Ok(t.clone());
         }
@@ -333,12 +329,7 @@ impl Template {
             let mut store = Store::new(
                 self.pre.engine(),
                 State {
-                    limits: Limits {
-                        initial_limit: Some(u64::from(self.settings.memory_pages) << 16),
-                        table_remaining: self.settings.max_table_elements as usize,
-                        #[cfg(test)]
-                        fail_allocation: false,
-                    },
+                    limits: Limits::new(self.settings),
                     trace: Vec::new(),
                     remaining: genes.iter().map(|g| g.path.clone()).collect(),
                     marks: profiled.then(Vec::new),

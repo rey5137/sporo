@@ -25,6 +25,9 @@ impl Basis<'_> {
         RunKey::derive(sandbox, version, self.body(genome), no_input(), self.senses)
             .expect("fixed run tuple")
     }
+    pub(super) fn last_season(&self) -> Sha256 {
+        season_id(self.id, (self.plan.seasons() - 1) as u32)
+    }
     pub(super) fn names(&self) -> Vec<&str> {
         let names = self.plan.niches().1;
         if names.is_empty() {

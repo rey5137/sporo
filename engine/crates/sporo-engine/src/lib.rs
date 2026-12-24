@@ -361,8 +361,7 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
 
     // Current elites retain the final season even when earlier seasons have been swept.
     fn finished(&self, r: &Run) -> Result<bool> {
-        let last = season_id(r.id, (r.plan.seasons() - 1) as u32);
-        match self.meta.stage(last) {
+        match self.meta.stage(r.last_season()) {
             Ok(Stage::Abandoned) => Err(Error::Abandoned(r.id)),
             Ok(stage) => Ok(stage == Stage::Closed),
             Err(store::Error::Missing) => Ok(false),
@@ -381,12 +380,16 @@ impl<G: Grower, S: Simulator> Engine<'_, G, S> {
         self.save(fact, &bytes, &[])?;
         Ok(())
     }
-    pub fn best(&self, r: &Run) -> Result<(Sha256, f64)> {
-        let id = season_id(r.id, (r.plan.seasons() - 1) as u32);
-        let Fact::After { state, .. } = self.read(Key(Kind::After, id))?.fact else {
+    /// The archives after the last season.
+    fn final_archives(&self, r: &Run) -> Result<Niches> {
+        let key = Key(Kind::After, r.last_season());
+        let Fact::After { state, .. } = self.read(key)?.fact else {
             return Err(store::Error::Corrupt.into());
         };
-        let archives = self.view().archives(r, state)?;
+        self.view().archives(r, state)
+    }
+    pub fn best(&self, r: &Run) -> Result<(Sha256, f64)> {
+        let archives = self.final_archives(r)?;
         let elite = archives
             .proposal()
             .ok_or_else(|| Error::Invalid("no surviving elite".into()))?;

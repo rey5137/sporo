@@ -698,33 +698,19 @@ pub fn manifest(bytes: &[u8], stem: &str) -> Result<Manifest> {
             let p = format!("{section}.{i}");
             if section == "checks" {
                 d.schema(&p, r, "name:str params:table")?;
+                let params = format!("{p}.params");
                 for (key, t) in r["params"].as_object().unwrap() {
                     if key.len() > 255 {
-                        return Err(d.field(
-                            &format!("{p}.params"),
-                            key,
-                            "SP0018",
-                            "name too long",
-                        ));
+                        return Err(d.field(&params, key, "SP0018", "name too long"));
                     }
                     if matches!(key.as_str(), "check" | "measure") {
-                        return Err(d.field(
-                            &format!("{p}.params"),
-                            key,
-                            "SP0020",
-                            "reserved parameter",
-                        ));
+                        return Err(d.field(&params, key, "SP0020", "reserved parameter"));
                     }
                     if !matches!(
                         t.as_str(),
                         Some("int" | "str" | "string" | "float" | "bool")
                     ) {
-                        return Err(d.field(
-                            &format!("{p}.params"),
-                            key,
-                            "SP0021",
-                            "unknown parameter type",
-                        ));
+                        return Err(d.field(&params, key, "SP0021", "unknown parameter type"));
                     }
                 }
             } else {

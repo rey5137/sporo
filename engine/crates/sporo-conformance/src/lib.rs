@@ -270,18 +270,35 @@ pub fn proposals<M: MetaStore + Progress>(factory: impl Fn() -> M) {
         assert_eq!(m.read(fact.key(), 1).unwrap().status, to);
     }
 }
-pub fn retention<M: MetaStore + Progress>(factory: impl Fn() -> M) {
-    let mut m = factory();
-    let mut b = Memory::default();
-    let h = Sha256::digest(b"input");
-    let input = Fact::Input {
+fn real_input(h: Sha256) -> Fact {
+    Fact::Input {
         input_hash: InputHash(h),
         row_hash: h,
         origin: "real".into(),
         day: "1".into(),
         niche: "n".into(),
         split: Split::Train,
+    }
+}
+/// A current elite of candidate `h` that keeps `link`.
+fn current_elite(m: &mut impl MetaStore, b: &mut impl BlobStore, h: Sha256, link: Key) -> Key {
+    let elite = Fact::Elite {
+        elite_id: h,
+        niche: "n".into(),
+        season: h,
+        rank: 1,
+        cand_id: h,
     };
+    let root = m.save(b, &elite, b"elite", &[link], None, 0).unwrap();
+    m.status(b, root, Status::Saved, Status::Current, 0)
+        .unwrap();
+    root
+}
+pub fn retention<M: MetaStore + Progress>(factory: impl Fn() -> M) {
+    let mut m = factory();
+    let mut b = Memory::default();
+    let h = Sha256::digest(b"input");
+    let input = real_input(h);
     let pain = Fact::Pain {
         pain_id: h,
         input_hash: InputHash(h),
@@ -338,14 +355,7 @@ pub fn units<M: MetaStore + Progress>(factory: impl Fn() -> M) {
     let mut b = Recording(Memory::default(), RefCell::default(), false);
     let rows = br#"[{"record":{"wins":2},"tags":{},"unit":"u"}]"#;
     let h = Sha256::digest(rows);
-    let input = Fact::Input {
-        input_hash: InputHash(h),
-        row_hash: h,
-        origin: "real".into(),
-        day: "1".into(),
-        niche: "n".into(),
-        split: Split::Train,
-    };
+    let input = real_input(h);
     m.save(&mut b, &input, rows, &[], Some(5), 0).unwrap();
     let mut links = vec![];
     m.save(
@@ -398,24 +408,7 @@ pub fn units<M: MetaStore + Progress>(factory: impl Fn() -> M) {
     expected.push(h);
     assert_eq!(*b.1.borrow(), expected);
     candidate(&mut m, &mut b, h, b"bundle");
-    let root = m
-        .save(
-            &mut b,
-            &Fact::Elite {
-                elite_id: h,
-                niche: "n".into(),
-                season: h,
-                rank: 1,
-                cand_id: h,
-            },
-            b"elite",
-            &[key],
-            None,
-            0,
-        )
-        .unwrap();
-    m.status(&b, root, Status::Saved, Status::Current, 0)
-        .unwrap();
+    current_elite(&mut m, &mut b, h, key);
     m.collect(&mut b, 6, 0).unwrap();
     assert_eq!(m.load_units(&b, h, 6).unwrap(), rows);
     for k in links {
@@ -716,24 +709,7 @@ fn overlapping_batches<M: MetaStore + Progress>(mut m: M, keep_first: bool) {
     let unit = m.save_units(&mut b, b"[]", &[keep.0.key()], 0).unwrap();
     let h = unit.1;
     candidate(&mut m, &mut b, h, b"bundle");
-    let root = m
-        .save(
-            &mut b,
-            &Fact::Elite {
-                elite_id: h,
-                niche: "n".into(),
-                season: h,
-                rank: 1,
-                cand_id: h,
-            },
-            b"elite",
-            &[unit],
-            None,
-            0,
-        )
-        .unwrap();
-    m.status(&b, root, Status::Saved, Status::Current, 0)
-        .unwrap();
+    let root = current_elite(&mut m, &mut b, h, unit);
     m.collect(&mut b, 1, 0).unwrap();
     assert_eq!(m.read(drop.0.key(), 1), Err(Error::Missing));
     let found = results(&m, &b).unwrap();
