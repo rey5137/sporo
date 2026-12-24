@@ -1,6 +1,6 @@
 # RFC 0004 — Setup language, Level 1
 
-- **Status:** draft
+- **Status:** accepted (2026-12-24, by the maintainer)
 - **Affects:** R-LANG-04, R-LANG-06, R-LANG-07, R-LANG-08; D-14, D-38; AC-M1-26; `concept/12` §1, §3 and §5;
   `concept/13`; the CLI commands that read a setup file. No setup-file key changes.
 - **Discussion:** to be opened
@@ -89,7 +89,7 @@ score      = ( "less" | "more" ) , name , { option } ;
 option     = "weight" , number | "scale" , number | "scope" , name ;
 
 breed      = "breed" , end , { breed_ln } ;
-breed_ln   = ( "parents_top_pct" | "mutate_pct" | "mix_from_parents" ) , integer , end ;
+breed_ln   = ( "parents_top_pct" | "mutate_pct" | "mutate_step_pct" | "mix_from_parents" ) , integer , end ;
 
 niches     = "niches" , "by" , name , end ;
 
@@ -179,6 +179,7 @@ and "string" are the tokens of §2. A manifest name is one that the simulator ma
 | `thrive.baseline` | `baseline "<path>"` | string | yes | `baseline_hash`: the file's content, not its path |
 | `breed.parents_top_pct` | `parents_top_pct <n>` | integer | yes | `breed.parents_top_pct` |
 | `breed.mutate_pct` | `mutate_pct <n>` | integer | yes | `breed.mutate_pct` |
+| `breed.mutate_step_pct` | `mutate_step_pct <n>` | integer, 1 to 100 | no (RFC 0006) | `breed.mutate_step_pct`, only if it differs from `mutate_pct` |
 | `breed.mix_from_parents` | `mix_from_parents <n>` | integer | yes | `breed.mix_from_parents` |
 | `niches.by` | `niches by <name>` | manifest name | only if the part is there | `niches.by`; also picks `niches.values` |
 | `run.project_seed` | `project_seed <n>` | integer, 0 to 2^64 − 1 | yes | `run.project_seed` |
@@ -232,7 +233,7 @@ run
 fossil every patch
 ```
 
-`examples/economy.sporo`, the same setup as the economy TOML of decision D-88:
+`examples/economy.sporo`, the same setup as the frozen `examples/economy.toml` (D-88, D-92):
 
 ```
 habitat Economy
@@ -257,7 +258,8 @@ thrive
 
 breed
   parents_top_pct 20
-  mutate_pct 3              # about one changed gene for each child; the step stays 1 (D-73)
+  mutate_pct 3              # about one changed gene for each child
+  mutate_step_pct 100       # a change may reach any value of the range (RFC 0006, D-92)
   mix_from_parents 2
 
 niches by player_type       # clicker, idler, planner
@@ -270,9 +272,7 @@ run
 fossil every patch
 ```
 
-D-88 replaces the economy setup of RFC 0002 §7. If the frozen file changes again before MVP1.21, this example follows
-it. The grammar does not depend on the names or numbers. The MVP plan asks to accept this RFC once both habitats exist,
-so acceptance waits for the economy habitat.
+D-88 and D-92 replace the economy setup of RFC 0002 §7. The grammar does not depend on the names or numbers.
 
 ### 5. Why the plan hash is the same
 
@@ -296,6 +296,7 @@ the plan, except through the tree.
 | `matches_per_season` or `cases_per_season` | same | `compile` writes both as `cases_per_season` |
 | `4`, `4.0` or `4e0` as a weight, scale or bound | same | `compile` turns each into the same 64-bit float |
 | `scope` left out, or written with the manifest's default | same | `compile` always writes the scope |
+| `mutate_step_pct` left out, or equal to `mutate_pct` | same | `compile` leaves out the equal value (D-90) |
 | another baseline path with the same bytes | same | the plan keeps only the content hash |
 | **order of `gene` lines** | **different** | `seed.genes` is an array, and arrays keep their order |
 | **order of `less` lines, of `more` lines or of `must` lines** | **different** | the same; judging also follows this order (D-72) |
@@ -496,4 +497,4 @@ The maintainer settled all three on 2026-12-23.
 
 ## Unresolved questions
 
-None. Acceptance waits for the economy habitat, because the MVP plan asks for both habitats first.
+None. Both habitats exist, as the MVP plan asked. Before acceptance, `mutate_step_pct` (RFC 0006) got its form.
