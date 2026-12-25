@@ -6,7 +6,7 @@ All notable changes to this project are written here. The form is
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-24
+## [0.1.0] - 2026-12-25
 
 The first release. It holds the Python test of the search (MVP 0) and the first Rust engine (MVP 1). You build both
 from source.

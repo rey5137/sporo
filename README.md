@@ -35,9 +35,8 @@ Later versions aim at other users too: people who evolve code with an AI and wan
 engineers tuning server settings who want a safe road to production, and teachers. The order is in
 [the spec](docs/spec/SPEC.md).
 
-> **Status: MVP 0, not started.** `mvp0/` holds a Python test of the search on one problem, card-game balance, with a
-> small built-in game, before any of the Rust engine exists. Nothing here is usable yet, and you cannot plug in your own
-> game until MVP 1.
+> **Status: 0.1.0.** MVP 1 is done: the Rust engine tunes the numbers of two games, a card game and an economy, through
+> a Python simulator you write. You build it from source. It has no AI yet, and anything may change in a `0.x` release.
 
 ## MVP 0 example
 
