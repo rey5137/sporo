@@ -1,0 +1,444 @@
+# 92 — Decisions D-1 to D-55
+
+**Covers:** why each design choice in D-1 to D-55 was made: MVP 0 and the first design.
+**Read when:** a rule or a decision points to one of these ids. The index is `reference/92`.
+**Owns:** nothing: `D-n` belongs to `reference/92`, and this file holds part of it.
+
+---
+
+**D-1 — The body is a typed WIT interface, not `plan(input, senses) -> output` over bytes.**
+Bytes plus JSON let every candidate parse its own input and write its own output, so `1` and `1.0` compared unequal
+and malformed output had to be guessed at. A WIT shape made from the habitat gives every language one typed interface;
+an error result is a failed gate, and the engine writes canonical JSON itself. Bytes stay as a fallback.
+→ `engine/22` R-IFC-01, R-IFC-02. MVP 0 keeps the plain Python function.
+
+**D-2 — Shadow runs inside engine workers, never inside the owner's app.**
+The first design ran the proposed fossil next to the live one inside the app, which meant unapproved code ran in the
+app. Shadow now runs in the engine on sampled, redacted copies of real requests. → INV-4, `engine/23` R-SEA-11.
+
+**D-3 — The owner's yes is a signed approval file.**
+A "live" pointer in a database row could be edited by anyone with write access. An approval signs (bundle hash,
+environment, sequence number, valid-until date); the runtime refuses a lower sequence number; a rollback is a new
+approval. → `engine/22` R-IFC-08, `engine/25` R-SEC-05.
+
+**D-4 — A separate promotion set replaces the "hidden test set".**
+A hidden set used every season is slowly learned by selection. The promotion set is used only when a fossil is
+proposed, in the judge's private runner, refreshed from new inputs, and never shown to the AI. → INV-2, `engine/23`
+R-SEA-09, `engine/25` R-SEC-04.
+
+**D-5 — Beating the baseline means normalized scores plus a paired test.**
+`beat baseline <name>` had no statistics, and raw `thrive` lines in different units (minutes, orders) could not be
+added fairly. Each line is divided by the baseline's value before weighting, and a fossil is proposed only if a paired
+test shows it beats both the live fossil and the baseline. → `engine/23` R-SEA-06, R-SEA-09.
+
+**D-6 — A simpler version from sleep is a normal new child.**
+"Keep it if every answer is the same" checked only the saved inputs, so a rare case could break silently. A simpler
+version goes through every gate, the promotion test, shadow and the owner's yes, and "same" compares canonical
+outputs. → `concept/11` R-ORG-17.
+
+**D-7 — The AI limit is a share of children plus a monthly money cap, and a season never waits for the AI.**
+A fixed count (10 a season) was either too few to learn from or uncapped in money. → `engine/27`.
+
+**D-8 — Builds run in a microVM; macros and build scripts only inside vetted libraries.**
+A container shares the host kernel, and "no macros" was weaker than claimed for real crates. → `engine/25` R-SEC-01.
+
+**D-9 — Rust bodies import nothing; Python bodies get one deny-all WASI-Virt layer.**
+componentize-py output needs WASI. A virtual layer that denies everything and feeds random from the seed keeps Python
+bodies deterministic. → `engine/24` R-DET-08.
+
+**D-10 — The app calls fossils through the Sporo runtime, with fallback.**
+How an app called a fossil was undefined. The runtime falls back to the previous fossil, then the baseline, and logs
+it. → `engine/22` R-IFC-05.
+
+**D-11 — Herd votes count once per person, only from enrolled devices.**
+One driver with two phones could decide alone. → `concept/11` R-ORG-20.
+
+**D-12 — The owner sees a pain's effect before confirming it; pains have quotas and end dates.**
+Fake or careless complaints could rewrite behaviour. → `concept/11` R-ORG-15.
+
+**D-13 — The first demo is card-game balance against hand-tuned numbers.**
+Routing three drivers against OR-Tools was set up to lose. Card balance has no strong ordinary solver. Routing stays
+as a stretch test. → P-7, `delivery/62`.
+
+**D-14 — MVP 0 is a Python test with TOML; then the Rust engine; then the language.**
+MVP 1 was too big, and Rust and WIT came before they were needed. A Python test answers whether the search can win
+before the engine is paid for. → P-5, `mvp0/30`.
+
+**D-15 — Organs plug in at seven named points.**
+Four hook kinds did not fit all twelve organs. → INV-7, `engine/20` R-ARC-05.
+
+**D-16 — Sporo is built first for game designers who can code.**
+The first design spoke to everyone at once: a café, a shop, a server team, a game studio. A café owner cannot write a
+simulator or a body template, so they were never a user of the framework. Game designers who code already run seeded
+bot matches by hand, have no strong ordinary solver, and need many good answers at once (one per play style), which is
+what `niches`, gates, the promotion test and replayable fossils give. The order after them: developers and researchers
+who evolve code with an AI (MVP 2), performance and ops engineers (Later), teachers and learners (MVP 3). Small
+businesses are served by apps built on Sporo. "The owner" always means a developer. → `SPEC.md` §0, P-8, `concept/10`
+§6, `concept/13`, `delivery/62` R-RDM-05.
+
+**D-17 — MVP 1 ships a ready body template for number tuning.**
+For a balance problem the genes are numbers the game reads, so one template fits most of audience 1. With it, the owner
+writes only the simulator, the measures and the setup file, which shrinks Q-5 for them. Where the simulator runs, in
+which languages, and how the engine calls it were settled later by D-29. → `concept/10` §6, `engine/20` §2.
+
+**D-18 — MVP 1's second test habitat is a game economy.**
+It serves audience 1 and has a different shape from card balance: a season is simulated months (days since D-88) and
+the targets are not 50% win rates, so it shows the engine is not built around one game. Data cleaning served no
+first-row audience and needs `pain` and `immune`, which MVP 1 lacks. The cost is a believable player model. →
+`concept/13` §5, `delivery/62`.
+
+**D-19 — The niche archive is in MVP 1; only the runtime hook waits for MVP 3.**
+A best answer per play style is the main thing audience 1 gets, and MVP 1 must still run the MVP 0 setup file with its
+`[niches]` table. The archive (policy plug point, R-ORG-11) is built in MVP 1; the hook that sends live calls to a
+niche's fossil (R-ORG-12) waits for the runtime (moved to Later by D-27). → `SPEC.md` §4, `concept/11` §1.
+
+**D-20 — The habitat determinism check and the audience order are binding.**
+R-CORE-16 stays a rule: before the first season the engine runs a sample of cases twice and refuses a habitat whose
+results differ, because an owner's simulator runs outside the sandbox (D-29). R-RDM-05 stays a
+rule, not guidance under P-8: test habitats and worked examples follow the audience order of `SPEC.md` §0.
+
+**D-21 — Simulator results live in their own table, keyed with the simulator's identity (PQ-A).**
+Each case in a stored batch (D-77) is identified by `result_key` = hash(run output hash, case hash, simulator id,
+simulator settings hash).
+`run_key` keeps the meaning R-STO-02 gives it. A changed simulator re-scores without re-running bodies, and the
+simulator can never change silently, which hiding it inside the input set's hash would allow. → `engine/21` R-STO-07,
+`docs/architecture` ARCH-4.
+
+**D-22 — On the parameter road, genes are passed when the template is started (PQ-B).**
+`body_hash` = `sporo/body/v1` over (template hash, baseline value hash, genome hash).
+The template hash is `sporo/template/v1` over the SHA-256 of the manifest's RFC 8785 bytes and the SHA-256 of
+the `.wasm`, binding choice lists, table names and ranges. The baseline value hash is the SHA-256 of the RFC 8785
+bytes of the parsed baseline document, never its raw bytes.
+Before hashing the baseline document and template manifest, encode integers of magnitude 2^53 or more as strings (R-M1-01).
+Applying template output to the baseline on the host
+belongs to derivation v1. No key built on `body_hash` carries the plan hash.
+One compiled template is cached and reused, so a child costs almost
+nothing (R-ARC-02); writing genes into each WASM file would defeat the compile cache. The fossil names the template
+and the genome; the code road (MVP 2) still makes its own WASM file.
+
+**D-23 — Promotion tests are counted in a table, and promotion outputs sit in a vault only the judge reads (PQ-C).**
+A `promotion_tests` row records every test run against a promotion set (candidate, set hash, test settings, verdict).
+Q-10's "repeated runs" then has a count to limit, and a skipped row is a bug a test can catch. The vault is a named
+area of the blob store that only the judge process can open (R-SEC-04). → `engine/21` R-STO-08.
+
+**D-24 — A season replays only on the engine version that ran it (PQ-D).**
+This keeps the promise small (P-4). Fossils still replay across versions through the old-fossil suite (R-IFC-09).
+The promise can widen later, by an RFC, once the suite shows it holds. → `engine/24` R-DET-14.
+
+**D-25 — The engine carries MVP 0's ideas, not its bytes (PQ-E).**
+Python's generator and ChaCha20 give different numbers, and matching bytes would bind Q-17 to the engine for no user
+gain. MVP 1 starts fresh with ChaCha20 streams and its own encodings. MVP 0 stays the reference test; its setup file
+still runs on the engine, but its fossils are not replayed there. Q-17 is settled for Python alone.
+
+**D-26 — `immune`'s quarantine cost is a built-in measure (PQ-F).**
+A measure over outputs that carry a quarantine mark scores R-ORG-21's cost, so `immune` needs no policy plug point.
+Later.
+
+**D-27 — The niche routing hook moves to Later, with the runtime (PQ-H).**
+MVP 3 has no live calls to route: the runtime library is Later (R-RDM-04). MVP 3 still keeps and proposes one fossil
+per niche. R-ORG-12 is now tagged `Later`. This narrows D-19's "only the runtime hook waits for MVP 3".
+
+**D-28 — The engine ships as separate role binaries in one download, behind one `sporo` command (PQ-G).**
+Users get one download. The judge, proposer and signer stay separate binaries, so the walls of `engine/25` hold at
+link time (ARCH-6).
+
+**D-29 — From MVP 1 the simulator is the owner's own process, in any language, behind one small protocol (Q-18).**
+Audience 1's game rules already exist in C#, GDScript, TypeScript, C++ or Python; making them compile to WASM puts the
+biggest cost on the biggest barrier. The sandbox exists to contain untrusted candidate code, and the simulator is the
+owner's own code that only ever sees a candidate's output (R-CORE-14). Determinism is checked, not enforced: the check
+before the first season (R-CORE-16) plus a sample re-run in a fresh process every season, and results are stored
+(D-21), so season replay reuses them. MVP 1 ships the protocol spec, a Python SDK and `sporo habitat check`; more SDKs
+follow demand (C# for Unity likely first). A WASM simulator adapter, deterministic by construction, stays a later
+option behind the same seam. Habitats where the candidate must act inside the simulation (an evolved bot) need
+callbacks and are out of MVP 1. → `concept/10` R-CORE-18..21, `engine/25` R-SEC-09, `docs/architecture` S-3.
+
+**D-30 — The MVP 0 game is Legends of Code and Magic 1.2, and the baseline is its published card values (Q-1).**
+A game invented for the test has no human baseline: the person who builds the search would also tune the numbers.
+Legends of Code and Magic (LOCM) 1.2 is a small two-player card game made for AI research. Its 160 cards (116
+creatures, 24 green items, 12 red items, 8 blue items) were tuned by its designers, and those published values are the
+baseline. Nobody in this project tunes them. What follows from it:
+
+- **The card list is vendored** from an MIT-licensed copy (the authors' repository
+  `acatai/Strategy-Card-Game-AI-Competition`, or `gym-locm`), with the MIT copyright notice and a citation of the LOCM
+  paper. It is never copied from `CodinGame/LegendsOfCodeAndMagic`, which has no license. → `mvp0/30` R-M0-14.
+- **Genes:** the cost, attack and defense of the 116 creatures, 348 genes. Ranges are those the published creatures
+  span: cost 0 to 12, attack 0 to 12, defense 1 to 12. Items keep their published values: an item's attack and defense
+  are signed changes (a red item's are negative), so one range cannot hold a creature's numbers and an item's.
+- **`sporo0` has its own small LOCM 1.2 battle engine** and does not use `gym-locm` at run time. `gym-locm` reads the
+  global `random` in some bots, reseeds without a seed when a state is cloned, ships a wheel without the card list, and
+  takes fixed decks only through private attributes. A parity test against `gym-locm`, for developers only, checks the
+  engine. → R-M0-15.
+- **Bots:** deterministic ports of `gym-locm`'s rule-based and max-attack battle agents. Both keep the reference
+  agent's order for equal choices (D-48). Neither uses randomness or search. There is no draft phase. A deck is a
+  fixed list of 30 card ids.
+- **Play styles**, set by a deck's cards (by published values, never a candidate's) and the bot that plays it: `fast`
+  (cheap creatures, the max-attack bot), `slow` (costly cards, Guard creatures and red or blue items, the rule-based
+  bot) and `combo` (green items on creatures with Lethal, Ward or Drain, the rule-based bot). → R-M0-03.
+- **`plan(input, senses)`** runs once for a candidate. Its input is the card list; its output is the card list with the
+  genes applied. A match is `simulate(tuned, pairing, match_seed) -> {winner, turns}` (`concept/10` R-CORE-14).
+
+The first plan, an invented 40-card game with a time-boxed hand-tuning step, is dropped. → `mvp0/30` R-M0-03,
+R-M0-14, R-M0-15, `concept/12` §3.
+
+**D-31 — `decks_played` is the effective number of decks under a fixed pick model (Q-2).**
+A deck's pick weight is `w = max(0, win_rate - 0.40)^2`, and `decks_played = (sum of w)^2 / (sum of w^2)` over all decks
+of the set (the inverse Simpson index). It runs from 1 to the number of decks and is never zero. One dominant deck
+lowers it sharply and a weak deck hardly counts, while `distance_from_50pct_win_rate` is linear and the same on both
+sides, so one goal is not counted twice. It uses only `+ - * /`, so no `exp` or `log` can differ between machines
+(R-QA-08). The cost is a made-up pick model with two fixed numbers. → `mvp0/30` R-M0-05.
+
+**D-32 — The score is a weighted mean of gains over the baseline; a zero baseline needs a `scale`; a `must` is a named
+check (Q-16).**
+For each `thrive` line, `n = value / baseline value`, so the baseline is exactly 1.0. The gain is `1 - n` for a `less`
+line and `n - 1` for a `more` line, and `score = sum(weight * gain) / sum(weight)`. The baseline scores 0 and higher is
+better. The sign form keeps a `less` line bounded; an inverse (`baseline / value`) grows without limit as the value
+nears zero. When the baseline's value is zero, the line must carry a `scale`, and `n = 1 + value / scale`; a zero
+baseline without a `scale` is refused. `changes_from_current_cards` is such a line. A `must` line is a named check with
+parameters, registered like a measure; free text is refused (R-LANG-04). The line `"every cost between 1 and 8"` could
+never fail, because the gene range already holds it, so the MVP 0 file gates on `cards_changed_at_most` instead. The
+baseline must pass every gate. → `engine/23` R-SEA-06, `concept/11` R-ORG-02, `concept/12` §3, `mvp0/30` R-M0-05.
+
+**D-33 — A niche is a play style's own archive and objective over whole card sets, and a run proposes one fossil
+(Q-15).**
+A candidate is always one full set of card numbers, scored once on every train match, because a game ships one set.
+Niche `s` ranks candidates by the score of D-32 with the distance line taken over the decks tagged `s`; the other lines
+cover the whole set, so a candidate that helps one style by breaking another still pays. Each niche has one pyribs
+`GridArchive` with one measure, the number of cards changed, in 10 cells, so a niche keeps its best answer for each
+size of patch. pyribs only stores: its emitters and its sampling are never used. A child enters only its own niche's
+archive, which keeps niches independent across seasons (AC-M0-09). A run proposes the one elite with the best overall
+score, so one promotion test is run, not three. The other choice, one archive of behaviour cells, would end "one archive
+per niche". → `mvp0/30` R-M0-06, R-M0-07.
+
+**D-34 — The search's details, the seed encodings and the generator are fixed (Q-17).**
+The generator is `sporo0`'s own: SHA-256 in counter mode, with integers by rejection. Python's `random.Random` promises
+the same `random()` across versions but not the same `shuffle` or `randrange`, and R-QA-08 needs 3.12 and 3.13 to
+agree. Every seed and stream key is SHA-256 over a tag and fixed-width fields. The first population is the baseline
+and mutated baselines: a random start would change every card and fail the gate of D-32. Each later season two
+children per niche are fresh mutated baselines (R-SEA-03). Parents are the top 20% of the niche's archive at the start
+of the season. A child takes each card whole from one parent. Mutation is a chance per gene, one step up or down.
+`population` is children per niche per season, and the season count is a new key, `[run] seasons`. By D-25 none of this
+binds the engine. → `mvp0/30` R-M0-06, R-M0-16, `engine/24` R-DET-02.
+
+**D-35 — The promotion test is a paired bootstrap over promotion decks of the whole score, once per promotion set
+(Q-10).**
+The paired unit is a promotion deck: the baseline and the candidate play the same seeded matches, so each deck has two
+win rates. Decks are resampled within each play style 10 000 times; each resample recomputes every `thrive` line for
+both sides and the score of D-32. The candidate passes if the 5th percentile of the score is above the minimum gain,
+0.05. One rule covers the confidence (95%, one-sided), the gain and the per-candidate line, which a sign test cannot.
+The set has 60 decks (changed by D-87), from a power estimate: with a per-deck spread of about 0.46 in score, a true
+gain of 0.20 is found four times in five. A run proposes one candidate (D-33), so several niches cannot inflate a pass.
+A promotion set is tested once: every test is a row in a log kept in git, and a new attempt needs a newly generated set
+(D-4, D-23). A test of the test checks that candidates no better than the baseline pass no more often than the
+confidence allows. A "no" is a result: it is logged, no fossil is written, and after three attempts that changed only
+`seasons` or `population` the answer "the search did not beat the published values" is recorded as a decision, and MVP 1
+then needs an RFC. Decks share matches, so they are not fully independent; the test of the test is the guard.
+→ `mvp0/30` R-M0-07, R-M0-11, R-M0-17, `engine/23` R-SEA-09.
+
+**D-36 — Matches run in parallel worker processes, and the run is sized for one to two hours on 8 cores.**
+A LOCM match takes about 1 to 2 ms in Python. Each match has its own seed and no state (R-M0-10), so matches are spread
+over worker processes and joined in input order; the worker count never changes a byte of any result. The train set is
+30 decks (10 per play style), every pair played 8 times, 3 480 matches for each candidate (changed by D-87). With 20
+children for each of 3 niches and 100 seasons, a run is at most 6 000 candidates, about 21 million matches: 6 to 12
+CPU-hours, so about one to two hours on 8 cores. The promotion set (60 decks, every pair played 6 times, 10 620 matches)
+is played only by the baseline and the one proposed candidate, so its size costs almost nothing and D-35's power
+estimate stands.
+→ `mvp0/30` R-M0-04, R-M0-13.
+
+**D-37 — `grow` is a deterministic, depth-capped expansion; its math waits for a template that needs it (Q-3).**
+A grow rule `part -> [smaller parts]` picks by gene value, stops at a depth cap, and the expanded tree, written as
+canonical bytes, is part of the genome hash. The number-tuning template (D-17) has no grow rules, so the exact math is
+written with the first template that has them. The math of `field` and `trail` is written when those organs are built
+(Later). → `engine/20` §2.
+
+**D-38 — No grammar is written before the engine works (Q-4).**
+The syntax of language Level 1 is a one-to-one surface of the TOML keys in use after MVP 1's two habitats, and it compiles to
+the same plan (R-LANG-07). → `concept/12` §5.
+
+**D-39 — A body template aims at a manifest and under 50 lines of code (Q-5).**
+`sporo template test` checks a template. The number-tuning template covers the first audience (D-17), so they write
+none; a second template waits for MVP 2. → `engine/20` §2.
+
+**D-40 — Real job and worker sizes are measured as an MVP 1 exit item (Q-12).**
+The estimate of `engine/26` §3 stays a hypothesis until then. MVP 1 measures a sandbox start, a simulator batch
+round trip and cases per second, and its defaults come from those numbers. One job stays one child (R-SCL-04).
+
+**D-41 — Prompt injection is a risk Sporo carries, not a blocker (Q-6).**
+The AI sees only made-up or redacted examples and never the promotion set, its answer is only source code for the build
+sandbox (INV-6), and every fossil waits for the owner's yes. → `engine/25`, §4.
+
+**D-42 — A lost owner key is not recovered; only the owner's key enrolls devices (Q-7).**
+A new key is a new root of trust, brought in by the offline recovery key. Fossils approved under the old key stay valid
+until their valid-until date. → `engine/25` (Later).
+
+**D-43 — Every saved real input has an end date and can be deleted by its hash; fossils hold no personal data (Q-8).**
+This is the default stance. Before the first real user, a lawyer checks deletion rules per country, and how a deletion
+request meets rows that are never edited (INV-8). → `engine/25` (Later).
+
+**D-44 — componentize-py builds are treated as not reproducible until a test shows otherwise (Q-9).**
+The test: build the same source twice in two clean microVMs and compare the hashes. Replay never rebuilds (R-DET-12),
+so the answer only limits the audit job. → `engine/24` (Python candidates, Later).
+
+**D-45 — Learner mode shows the plain word first; the reference docs show the nature word first (Q-11).**
+The parser accepts both (R-LRN-04). → `concept/14`.
+
+**D-46 — Routing stays a stretch test with a stated compute budget, and a loss is published (Q-13).**
+A small search may never beat OR-Tools on routing (P-7). Nothing is built for it before the stretch test is planned.
+
+**D-47 — The name is checked before the first release (Q-14).**
+The check covers web domains, the package registries (crates.io, PyPI, npm), the GitHub name and a trademark search by
+a lawyer. The crate and PyPI names are reserved early. → `reference/91`.
+
+**D-48 — MVP 0 battle reference and draw order.**
+MVP 0 follows LOCM 1.2, using `gym-locm==2.0.0b1` as its executable battle reference. Simultaneous lethal damage
+awards the second player the win. Turns count one-based battle rounds. The two battle bots preserve the reference
+agents' ordered choices, including stable attack ties, hand order and left-to-right lane order. Neither bot draws
+random numbers. A match makes one stream from its match key, shuffles copies of deck A then deck B in stored pairing
+order without resetting or aligning the stream, and draws from index zero. The first-player field assigns seats
+independently of shuffling. Parity bypasses shuffling in both engines. → `mvp0/30` R-M0-03, R-M0-10, R-M0-15, R-M0-16,
+AC-M0-18, AC-M0-21.
+
+**D-49 — MVP 0 input generation and identity.**
+
+1. Train uses seed 1. Promotion starts at 2 and advances by one per fresh attempt (R-M0-17). These unsigned 64-bit
+   generation parameters are independent of the project and season seeds and add no setup keys (R-LANG-04).
+2. Use one R-M0-16 stream per set keyed by SHA-256 of `"sporo0/inputs/v1\0" || name(set) || u64be(set_seed)`.
+   The set is exactly `train` or `promotion`. Start at block zero and retain unused words across all draws,
+   rejections and phases in serial order.
+3. Generate `combo`, `fast`, then `slow`, accepting 10 decks per style for train and 20 for promotion. Assign
+   consecutive integer ids from zero in acceptance order across styles.
+4. Rebuild each pool per attempt from the vendored published list, two adjacent copies per eligible card id in
+   ascending numeric order. Draw with `pool.pop(stream.below(len(pool)))`, keeping the remaining order.
+5. Draw 10 `itemGreen` then 20 creatures from separate pools for combo, 30 creatures for fast and 30 cards from
+   the full pool for slow. Finish the attempt before applying R-M0-03. Count each combo creature copy bearing
+   L, W or D once. A slow card can meet several minima at once.
+6. Store ids sorted numerically with multiplicities. This tuple alone identifies a deck. Reject duplicates within
+   the set and for promotion against train. Any rejection consumes all draws and retries the same slot.
+7. After all N decks, loop in ascending order over i from 0 to N−2, j from i+1 to N−1, then r from 0 to k−1
+   (k = 8 train, 6 promotion). Store `deck_a = i`, `deck_b = j`, `first = r mod 2` (0 means A). Seats take no
+   draws. Draw `match_seed = stream.u64()` until unused in this set and for promotion absent from train.
+   R-M0-16 and D-48 govern shuffling.
+8. Generate offline. Promotion regenerates train in memory for exclusions. Train never consults promotion.
+   Search imports only the train loader and shared pure definitions. Only the promotion test uses the promotion
+   loader. Search and its baseline cache have no dependency on promotion data.
+9. Write `data/<set>/decks.toml` and `data/<set>/pairings.toml`. Both start with `version = 1`, `set = "<set>"`,
+   `set_seed = "<decimal>"` in order. In generation order write `[[decks]]` with `id`, `style`, `cards` or
+   `[[pairings]]` with `deck_a`, `deck_b`, `first`, `match_seed` in that order.
+10. Use UTF-8 without BOM, LF only, one assignment per line with one space each side of `=`, one blank line
+    before each record and none elsewhere, exactly one final LF. Arrays use one line, `, ` separators and no
+    inner padding. Double-quote strings. Both seeds are unsigned decimal strings. Other numbers are decimal
+    integers. Never pad numbers with leading zeros. Allow no comments or extra keys.
+11. For exact deck and pairing file bytes D and P, record lowercase hexadecimal
+    `SHA256(u64be(len(D)) || D || u64be(len(P)) || P)`. Reject noncanonical bytes, inconsistent headers,
+    invalid styles, duplicate decks or seeds and any schedule deviation. Preserve inputs named by every fossil
+    and promotion log row.
+12. Consume decks by numeric id. Match index is zero-based record position and pair index is `match_index // k`.
+    Workers return results in match-index order. Require `habitat.matches_per_season` to equal the train match
+    count on disk. Bootstrap with the separate R-M0-16 promotion key within each style in ascending deck-id order.
+
+→ `mvp0/30` R-M0-03..05, R-M0-07, R-M0-10..13, R-M0-16..17, `engine/24` R-DET-01..03, AC-M0-04, AC-M0-05,
+AC-M0-15, AC-M0-16, AC-M0-17, AC-M0-20, AC-M0-22.
+
+**D-50 — MVP 0 baseline identity, storage and scoring order.**
+
+1. Score the baseline once per input set, card list, baseline genes and simulator and scoring versions. Use separate
+   untracked caches at `mvp0/data/<set>/baseline/<key>.toml`. Train uses the train path guard. Only the promotion
+   test loads the promotion set or touches its cache (INV-2).
+2. The key is lowercase hexadecimal SHA-256 of the ordered TOML identity fields: format version, simulator version,
+   scoring version, set name, `Inputs.set_hash`, SHA-256 of the published card records and the genome hash. Save
+   the identities, integer wins and matches in ascending deck id order, the three whole-set measures and, for
+   train only, distances in `combo`, `fast`, `slow` order. Use UTF-8, LF, fixed field order, one final LF and quoted
+   `float.hex()` for floats. Check the payload checksum, identity, schedule and measures on reload. Refuse an invalid
+   cache. Recompute normalized lines and scores from the current setup.
+3. Check gates before play, counting a creature once however many genes changed (INV-3). Use each pairing's stored
+   first seat and seed. Credit the winning deck id and retain zero-win decks. A style uses its decks' whole-schedule
+   records and its own baseline distance. If only one of the style and whole-set baseline distances is zero, refuse
+   the distance line and name the style. Require `scale` exactly on lines with a zero baseline.
+4. Require nonempty domains, positive matches per deck and positive integer line weights. Accumulate floats from
+   `0.0` in id order, then score `less` lines before `more`, each in file order. For `decks_played`, take
+   `x = max(0.0, wins / matches - 0.40)`, `w = x * x`, accumulate `w` and `w * w` and return
+   `(sum_w * sum_w) / sum_w2`. Refuse zero total pick weight.
+
+→ `mvp0/30` R-M0-05, R-M0-06, R-M0-10, AC-M0-06, AC-M0-07.
+
+**D-51 — MVP 0 search draw order, archive updates and winning ancestry.**
+
+A season freezes every niche's eligible parents before birth. Niches follow the input styles in name order, then
+children in ascending number. Each purpose uses one continuous stream per season, niche and child. The baseline consumes
+no draws. Mutated baseline copies use `fresh` for their entire mutation. Bred children use `parents`, `mix` and `mutate`
+separately.
+
+For `k` eligible parents, one parent supplies both places when `k = 1`, without a draw. Otherwise draw `a = below(k)`.
+When `k = 2`, take `b = 1 - a`. For larger pools draw `b = below(k - 1)` and increment it when `b >= a`. In creature id
+order, `below(2)` selects parent zero or one for the whole triple. For mutation, visit cost, attack and defense in
+creature id order. Each successful `below(100) < mutate_pct` immediately consumes `below(2)`, zero for down and one for
+up. Reflect an outward step without a draw. With no change, draw `below(348)` and then the direction. A gene range must
+permit a step.
+
+A rejected birth consumes its slot. One run shares train results by genome hash across every niche and season. Each
+birth is offered only to its own niche. Count changed creatures for the archive and gate, and absolute gene differences
+for the score. Resolve cell winners before refilling the same pyribs archive in cell order. Its unused generator
+receives the season-zero seed at construction and supplies no search draws.
+
+An identical incumbent keeps its birth record. Repeated winning genes retain the earliest birth by season, niche order
+and child number. A baseline has no parents, a fresh mutation names the baseline, and a bred child names both parents in
+draw order. The canonical search archive records the retained genes, scores and births and identifies the one final
+proposal.
+
+→ `mvp0/30` R-M0-05, R-M0-06, R-M0-08, R-M0-12, R-M0-13, R-M0-16, AC-M0-08..10, AC-M0-16, AC-M0-17, `engine/24`
+R-DET-02..03.
+
+**D-52 — MVP 0 promotion replay identity.**
+
+A promotion log row includes the search `run_id` in addition to R-M0-17's fields. It binds effective seasons and
+population, input identities and search, simulator and scoring versions. Before promotion simulation, compare the known
+identity, proposal and settings against any existing row for that set. Refuse a mismatch naming the set. An identical
+rerun recomputes the result and requires byte-identical row contents without appending. Preserve rows in attempt order.
+Verify the promotion files against the generator for their declared seed so a header edit cannot grant a fresh attempt.
+Name the set by its D-49 hash even when parsing or train exclusion checks fail. Encode finite floating-point values
+as quoted `float.hex()` strings. A nonfinite whole-set score or any nonfinite draw consumes the attempt with verdict
+`undefined` before sorting. Validate new rows with the same checks used on replay.
+
+→ R-M0-07, R-M0-11, R-M0-13, R-M0-17, AC-M0-22, D-50, D-51.
+
+**D-53 — MVP 0 fossil identity, canonical layout, immutable publication and replay.** Approved 2026-12-21.
+
+Use `sporo0-` plus SHA-256 of `"sporo0/fossil/v1\0"` followed by raw run, promotion and genome digests. Format 1 orders
+`fossil` (format, id, run_id, genome_hash, baseline_genome_hash), `run` (project_seed, seasons, population, then format,
+search, simulator and scoring versions), `birth` (season, season_seed, niche, child, kind, parents), `inputs` (setup,
+baseline, cards, train and promotion hashes), `versions` (sporo0, ribs, numpy, tomli_w), `genes` (values, parent_values),
+`train.winner`, `train.baseline`, then `promotion` (resamples, index, minimum_gain, lower, whole, verdict). Each train
+table holds distance_from_50pct_win_rate, changes_from_current_cards, decks_played, wins and matches in deck id order,
+then overall, combo, fast and slow with score and normalized lines in D-50 order. Niche tables start with distance.
+
+Use default tomli-w 1.2.0 bytes, UTF-8, one final LF, quoted finite `float.hex()`, quoted unpadded decimal u64 project
+seed and 64 lowercase hex digits for season seed and digests. Keep effective D-52 counts and D-51 birth snapshots
+of all 348 genes per direct parent in draw order, including repeats. Assemble in the main process with zero extra
+draws. Publish atomically after a logged pass. Accept identical bytes and refuse conflicts naming the fossil.
+Check format first (RFC 0001), exact canonical bytes, types, ranges, ancestry and parent hashes, derived identities
+and a pass under fixed settings. Replay checks inputs, gates and train records and scores, then reproduces promotion
+against the matching passing log row. Refuse any mismatch. Replay never appends or publishes.
+
+→ R-M0-08, R-M0-09, R-M0-11..13, R-M0-16..17, R-DET-01..03, R-DET-09, D-49..52, AC-M0-12..14, AC-M0-17, AC-M0-22.
+
+**D-54 — MVP 0 finite weight denominator.** Approved 2026-12-21.
+
+During setup validation, start at `0.0` and use `+= float(weight)` for each positive integer weight in D-50 order
+(`less` then `more`, each in file order). Refuse a conversion overflow or a nonfinite running total before simulation.
+Name the first offending key, including the direction and line index, for example `thrive.more[0].weight`.
+Apply the same check in `score()` for callers that construct the records directly. Keep the arithmetic for accepted
+setups unchanged.
+
+→ R-M0-02, R-M0-05, AC-M0-03, AC-M0-06, D-50.
+
+**D-55 — MVP 0 body arguments and planning gate.** Approved 2026-12-21.
+
+`plan(input, genes)` takes the published card list and the candidate's triples in creature id order. It uses no
+senses snapshot and makes no draws. The body raises `PlanError` when it cannot plan a candidate. Other exceptions
+propagate. A baseline planning failure refuses the run even when the match records are cached.
+
+Search treats `PlanError` like a failed `must` line. The child uses its slot, the rejection is memoized by genome
+hash and the candidate receives no matches, score or archive offer. Fossil replay refuses a rejected candidate
+before ranking. Promotion refuses a rejected proposal before bootstrap, writes no log row and leaves the set
+available for another attempt.
+
+→ R-M0-03, R-M0-05, R-M0-12, R-M0-17, AC-M0-07, AC-M0-12, AC-M0-22, INV-3, INV-5.

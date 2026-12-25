@@ -256,7 +256,10 @@ docs/spec/
   reference/
     90-glossary.md                words and plain twins
     91-background.md              prior work, the name, sources
-    92-decisions-questions.md     decisions D-n, open questions Q-n, review findings, risks
+    92-decisions-questions.md     index of decisions D-n, open questions Q-n, review findings, risks
+    92a-decisions-001-055.md      D-1 to D-55
+    92b-decisions-056-079.md      D-56 to D-79
+    92c-decisions-080-on.md       D-80 on
 
 docs/architecture/                how Sporo is built; design, not rules (it cites this tree and owns no ids)
   ARCHITECTURE.md                 index, goals, containers, trust boundaries; routes to its five child files
